@@ -58,8 +58,9 @@ public static class AutoSceneBuilder
         GameObject mapRoot = new GameObject("Map_Mirage");
         BuildMirageArena(mapRoot.transform, matFloor, matWall, matTrim, matWood, matMetal, matRug);
 
-        // 4. Spawn Points (CT Spawn & T/Mid/Site Bot Spawns) & Waypoints
+        // 4. Spawn Points (CT Spawn, T Spawn, Bot Spawns) & Waypoints
         Transform playerSpawn = CreateMarker("PlayerSpawn_CT", new Vector3(16f, 0.15f, -31f), Quaternion.identity, mapRoot.transform);
+        Transform tSpawn = CreateMarker("PlayerSpawn_T", new Vector3(16f, 0.15f, 31f), Quaternion.Euler(0, 180, 0), mapRoot.transform);
         Transform[] botSpawns = new Transform[]
         {
             CreateMarker("BotSpawn_TopMid", new Vector3(2f, 0.15f, 20f), Quaternion.Euler(0, 180, 0), mapRoot.transform),
@@ -68,6 +69,15 @@ public static class AutoSceneBuilder
             CreateMarker("BotSpawn_BApps", new Vector3(-33f, 2.75f, 12f), Quaternion.Euler(0, 180, 0), mapRoot.transform),
             CreateMarker("BotSpawn_Short", new Vector3(-13f, 0.95f, 7f), Quaternion.Euler(0, 160, 0), mapRoot.transform),
             CreateMarker("BotSpawn_TSpawn", new Vector3(16f, 0.15f, 31f), Quaternion.Euler(0, 180, 0), mapRoot.transform)
+        };
+        Transform[] ctBotSpawns = new Transform[]
+        {
+            CreateMarker("CTBotSpawn_Ticket", new Vector3(21f, 0.15f, -20f), Quaternion.identity, mapRoot.transform),
+            CreateMarker("CTBotSpawn_ASite", new Vector3(27f, 0.15f, -12f), Quaternion.identity, mapRoot.transform),
+            CreateMarker("CTBotSpawn_Jungle", new Vector3(11f, 0.70f, -11f), Quaternion.identity, mapRoot.transform),
+            CreateMarker("CTBotSpawn_Window", new Vector3(-1f, 2.35f, -14f), Quaternion.identity, mapRoot.transform),
+            CreateMarker("CTBotSpawn_BSite", new Vector3(-28f, 0.15f, -4f), Quaternion.identity, mapRoot.transform),
+            CreateMarker("CTBotSpawn_Market", new Vector3(-20f, 0.15f, -20f), Quaternion.identity, mapRoot.transform)
         };
 
         Transform[] waypoints = new Transform[]
@@ -112,7 +122,9 @@ public static class AutoSceneBuilder
         GameManager gm = gmObj.AddComponent<GameManager>();
         gm.botPrefab = botPrefab;
         gm.playerSpawnPoint = playerSpawn;
+        gm.tSpawnPoint = tSpawn;
         gm.botSpawnPoints = botSpawns;
+        gm.ctBotSpawnPoints = ctBotSpawns;
         gm.waypoints = waypoints;
         gm.bombSiteA = bombSiteA;
         gm.bombSiteB = bombSiteB;
@@ -1027,6 +1039,9 @@ public static class AutoSceneBuilder
         // ==================== CS2 MAIN MENU ====================
         BuildMainMenuUI(canvasObj.transform, uiFont, mainMenu);
 
+        // ==================== CS2 TEAM SELECT SCREEN ====================
+        BuildTeamSelectUI(canvasObj.transform, uiFont, mainMenu);
+
         // ==================== PAUSE MENU ====================
         BuildPauseMenuUI(canvasObj.transform, uiFont, mainMenu);
 
@@ -1284,6 +1299,44 @@ public static class AutoSceneBuilder
         // Bottom Footer Version Badge
         CreateUIText("FooterText", menuRoot.transform, uiFont, "CS2 PROTOTYPE  •  UNITY 6 CLI BUILD  •  DE_MIRAGE", 16, TextAnchor.LowerRight,
             new Vector2(1, 0), new Vector2(1, 0), new Vector2(-35, 22), new Vector2(600, 30), new Color(1f, 1f, 1f, 0.65f));
+    }
+
+    private static void BuildTeamSelectUI(Transform canvasTransform, Font uiFont, MainMenuController mainMenu)
+    {
+        GameObject teamRoot = CreatePanel("TeamSelectRoot", canvasTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Color(0.03f, 0.05f, 0.08f, 0.80f));
+        mainMenu.teamSelectRoot = teamRoot;
+
+        CreateUIText("TeamSelectTitle", teamRoot.transform, uiFont, "CHOOSE YOUR TEAM  —  DE_MIRAGE", 36, TextAnchor.MiddleCenter,
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -110), new Vector2(900, 60), Color.white);
+        CreateUIText("TeamSelectSub", teamRoot.transform, uiFont, "Select your side before the match begins", 20, TextAnchor.MiddleCenter,
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -155), new Vector2(700, 36), new Color(0.75f, 0.82f, 0.90f));
+
+        // Left Card: COUNTER-TERRORISTS (CT)
+        GameObject ctCard = CreatePanel("CT_SelectCard", teamRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(-430, -160), new Vector2(-30, 170), new Color(0.08f, 0.14f, 0.24f, 0.95f));
+        CreatePanel("CT_TopBar", ctCard.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -6), Vector2.zero, new Color(0.25f, 0.65f, 1.0f, 1f));
+        CreateUIText("CT_CardTitle", ctCard.transform, uiFont, "COUNTER-TERRORISTS", 26, TextAnchor.UpperCenter,
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -28), new Vector2(360, 40), new Color(0.45f, 0.80f, 1f));
+        CreateUIText("CT_CardDesc", ctCard.transform, uiFont, "• Spawn at CT Base\n• Defend Bombsites A & B\n• Defuse C4 with [E] / [X]", 19, TextAnchor.UpperLeft,
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -90), new Vector2(320, 120), new Color(0.88f, 0.92f, 0.96f));
+        mainMenu.chooseCtBtn = CreateStyledButton("Btn_JoinCT", ctCard.transform, uiFont, "JOIN CT",
+            new Vector2(0.5f, 0), new Vector2(0, 52), new Vector2(320, 60), new Color(0.16f, 0.44f, 0.78f, 1f), 24);
+
+        // Right Card: TERRORISTS (T)
+        GameObject tCard = CreatePanel("T_SelectCard", teamRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(30, -160), new Vector2(430, 170), new Color(0.20f, 0.13f, 0.06f, 0.95f));
+        CreatePanel("T_TopBar", tCard.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -6), Vector2.zero, new Color(0.95f, 0.60f, 0.12f, 1f));
+        CreateUIText("T_CardTitle", tCard.transform, uiFont, "TERRORISTS", 26, TextAnchor.UpperCenter,
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -28), new Vector2(360, 40), new Color(1f, 0.72f, 0.25f));
+        CreateUIText("T_CardDesc", tCard.transform, uiFont, "• Spawn at T Base\n• Attack Bombsites A & B\n• Plant C4 with [E] / [X]", 19, TextAnchor.UpperLeft,
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -90), new Vector2(320, 120), new Color(0.95f, 0.90f, 0.85f));
+        mainMenu.chooseTBtn = CreateStyledButton("Btn_JoinT", tCard.transform, uiFont, "JOIN T",
+            new Vector2(0.5f, 0), new Vector2(0, 52), new Vector2(320, 60), new Color(0.85f, 0.50f, 0.10f, 1f), 24);
+
+        mainMenu.teamSelectBackBtn = CreateStyledButton("Btn_TeamBack", teamRoot.transform, uiFont, "BACK TO MENU",
+            new Vector2(0.5f, 0), new Vector2(0, 72), new Vector2(260, 46), new Color(0.20f, 0.24f, 0.30f, 1f), 18);
+
+        teamRoot.SetActive(false);
     }
 
     private static void BuildPauseMenuUI(Transform canvasTransform, Font uiFont, MainMenuController mainMenu)

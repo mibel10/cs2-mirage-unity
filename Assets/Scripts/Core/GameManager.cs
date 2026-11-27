@@ -17,7 +17,9 @@ namespace CS2Prototype.Core
         [Header("Prefabs & Spawn Points")]
         public GameObject botPrefab;
         public Transform playerSpawnPoint;
+        public Transform tSpawnPoint;
         public Transform[] botSpawnPoints;
+        public Transform[] ctBotSpawnPoints;
         public Transform[] waypoints;
 
         [Header("Defuse Gamemode Sites")]
@@ -43,6 +45,8 @@ namespace CS2Prototype.Core
         public int TScore { get; private set; }
         public bool IsOnlineMatch { get; private set; }
         private string _onlineTeam = "CT";
+        private string _playerTeam = "CT";
+        private float _playerPlantProgress;
 
         private int _playerKills;
         private int _playerDeaths;
@@ -90,10 +94,11 @@ namespace CS2Prototype.Core
             }
         }
 
-        public void StartMatch(int botCount, float botInaccuracyDeg, float botFireInterval)
+        public void StartMatch(int botCount, float botInaccuracyDeg, float botFireInterval, string playerTeam = "CT")
         {
             StopAllCoroutines();
             IsOnlineMatch = false;
+            _playerTeam = playerTeam == "T" ? "T" : "CT";
             OnlineMultiplayerManager.Instance?.Disconnect();
             botsPerRound = botCount;
             _botInaccuracyDeg = botInaccuracyDeg;
@@ -244,8 +249,8 @@ namespace CS2Prototype.Core
                 return;
             }
 
-            // Priority 1: Defuse planted C4
-            if (_plantedBomb != null && !_plantedBomb.IsFinished)
+            // Priority 1: Defuse (CT) or Plant (T)
+            if (_playerTeam == "CT" && _plantedBomb != null && !_plantedBomb.IsFinished)
             {
                 float dist = Vector3.Distance(_playerMovement.transform.position, _plantedBomb.transform.position);
                 if (dist <= 3.5f)
@@ -262,8 +267,44 @@ namespace CS2Prototype.Core
                     _hud?.SetDefuseProgress(false, 0f);
                 }
             }
+            else if (_playerTeam == "T" && !IsOnlineMatch && _plantedBomb == null)
+            {
+                string nearSite = null;
+                if (bombSiteA != null && Vector3.Distance(_playerMovement.transform.position, bombSiteA.position) <= 5.5f) nearSite = "A";
+                else if (bombSiteB != null && Vector3.Distance(_playerMovement.transform.position, bombSiteB.position) <= 5.5f) nearSite = "B";
+
+                if (nearSite != null)
+                {
+                    bool holdingE = CrossPlatformInput.GetInteractHeld();
+                    if (holdingE)
+                    {
+                        _playerPlantProgress += Time.deltaTime / 2.5f;
+                        _hud?.SetInteractionPrompt($"PLANTING C4 AT SITE {nearSite}...");
+                        _hud?.SetDefuseProgress(true, _playerPlantProgress);
+                        if (_playerPlantProgress >= 1f)
+                        {
+                            _playerPlantProgress = 0f;
+                            _hud?.SetDefuseProgress(false, 0f);
+                            HandleBombPlanted(_playerMovement.transform.position, nearSite);
+                        }
+                    }
+                    else
+                    {
+                        _playerPlantProgress = 0f;
+                        _hud?.SetInteractionPrompt($"HOLD [E] / [X] TO PLANT C4 AT SITE {nearSite}");
+                        _hud?.SetDefuseProgress(false, 0f);
+                    }
+                    return;
+                }
+                else
+                {
+                    _playerPlantProgress = 0f;
+                    _hud?.SetDefuseProgress(false, 0f);
+                }
+            }
             else
             {
+                _playerPlantProgress = 0f;
                 _hud?.SetDefuseProgress(false, 0f);
             }
 
@@ -309,14 +350,19 @@ namespace CS2Prototype.Core
                 return;
             }
 
-            int ctAlive = (_playerHealth != null && !_playerHealth.IsDead) ? 1 : 0;
-            _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, ctAlive, _aliveBots, bombPlanted);
+            int playerAlive = (_playerHealth != null && !_playerHealth.IsDead) ? 1 : 0;
+            bool playerIsCt = _playerTeam == "CT";
+            int ctAlive = playerIsCt ? playerAlive : _aliveBots;
+            int tAlive = playerIsCt ? _aliveBots : playerAlive;
+            _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, ctAlive, tAlive, bombPlanted);
 
             StringBuilder ctSb = new StringBuilder();
-            string pStatus = ctAlive == 1 ? "<color=#55EE77>ALIVE</color>" : "<color=#FF5555>DEAD</color>";
-            ctSb.AppendLine($"You (CT)            K: {_playerKills}   D: {_playerDeaths}   HS: {_playerHeadshots}   ${PlayerMoney}   [{pStatus}]");
-
             StringBuilder tSb = new StringBuilder();
+            string pStatus = playerAlive == 1 ? "<color=#55EE77>ALIVE</color>" : "<color=#FF5555>DEAD</color>";
+            string pRow = $"You ({_playerTeam})            K: {_playerKills}   D: {_playerDeaths}   HS: {_playerHeadshots}   ${PlayerMoney}   [{pStatus}]";
+            if (playerIsCt) ctSb.AppendLine(pRow);
+            else tSb.AppendLine(pRow);
+
             for (int i = 0; i < _activeBots.Count; i++)
             {
                 GameObject bot = _activeBots[i];
@@ -328,7 +374,9 @@ namespace CS2Prototype.Core
                 BotAI ai = bot.GetComponent<BotAI>();
                 bool alive = bh != null && !bh.IsDead;
                 string tag = !alive ? "<color=#FF5555>DEAD</color>" : (ai != null && ai.isBombCarrier ? "<color=#E59819>ALIVE [C4]</color>" : "<color=#55EE77>ALIVE</color>");
-                tSb.AppendLine($"{bName,-18}  K: {bk}   D: {bd}   [{tag}]");
+                string bRow = $"{bName,-18}  K: {bk}   D: {bd}   [{tag}]";
+                if (playerIsCt) tSb.AppendLine(bRow);
+                else ctSb.AppendLine(bRow);
             }
 
             _hud?.UpdateTabScoreboard(CtScore, TScore, ctSb.ToString(), tSb.ToString());
@@ -356,10 +404,11 @@ namespace CS2Prototype.Core
             _killsThisRound = 0;
             _hud?.UpdateRoundKills(0);
 
-            // Reset Player
-            if (_playerMovement != null && playerSpawnPoint != null)
+            // Reset Player at CT or T Spawn
+            Transform activeSpawn = (_playerTeam == "T" && tSpawnPoint != null) ? tSpawnPoint : playerSpawnPoint;
+            if (_playerMovement != null && activeSpawn != null)
             {
-                _playerMovement.TeleportTo(playerSpawnPoint.position, playerSpawnPoint.rotation);
+                _playerMovement.TeleportTo(activeSpawn.position, activeSpawn.rotation);
                 _playerMovement.SetInputEnabled(true);
                 _playerMovement.SetMovementFrozen(false);
                 if (_playerMovement.cameraTransform != null)
@@ -407,7 +456,10 @@ namespace CS2Prototype.Core
                 yield return new WaitForSeconds(1f);
             }
 
-            _hud?.ShowRoundBanner("DEFEND BOMBSITES A & B!", new Color(0.35f, 0.78f, 1f));
+            string startMsg = _playerTeam == "T"
+                ? "PLANT THE C4 AT SITE A OR B!"
+                : "DEFEND BOMBSITES A & B!";
+            _hud?.ShowRoundBanner(startMsg, _playerTeam == "T" ? new Color(0.95f, 0.65f, 0.20f) : new Color(0.35f, 0.78f, 1f));
             _playerMovement?.SetMovementFrozen(false);
             _roundActive = true;
             SpawnBots();
@@ -418,22 +470,27 @@ namespace CS2Prototype.Core
 
         private void SpawnBots()
         {
-            if (botPrefab == null || botSpawnPoints == null || botSpawnPoints.Length == 0) return;
+            Transform[] spawns = (_playerTeam == "T" && ctBotSpawnPoints != null && ctBotSpawnPoints.Length > 0)
+                ? ctBotSpawnPoints
+                : botSpawnPoints;
 
-            int count = Mathf.Min(botsPerRound, botSpawnPoints.Length);
-            int carrierIdx = Random.Range(0, count);
+            if (botPrefab == null || spawns == null || spawns.Length == 0) return;
+
+            bool spawnTerroristBots = (_playerTeam == "CT");
+            int count = Mathf.Min(botsPerRound, spawns.Length);
+            int carrierIdx = spawnTerroristBots ? Random.Range(0, count) : -1;
             bool targetA = Random.value > 0.45f;
             Transform chosenSite = targetA ? bombSiteA : bombSiteB;
             string siteName = targetA ? "A" : "B";
 
             for (int i = 0; i < count; i++)
             {
-                Transform sp = botSpawnPoints[i];
+                Transform sp = spawns[i];
                 GameObject botObj = Instantiate(botPrefab, sp.position, sp.rotation);
                 _activeBots.Add(botObj);
                 _aliveBots++;
 
-                string botName = $"Bot_{i + 1}";
+                string botName = spawnTerroristBots ? $"T_Bot_{i + 1}" : $"CT_Bot_{i + 1}";
                 BotAI ai = botObj.GetComponent<BotAI>();
                 if (ai != null)
                 {
@@ -441,12 +498,23 @@ namespace CS2Prototype.Core
                     ai.fireInterval = _botFireInterval;
                     ai.Initialize(botName, waypoints, _playerMovement != null ? _playerMovement.transform : null);
 
-                    if (i == carrierIdx && chosenSite != null)
+                    if (spawnTerroristBots && i == carrierIdx && chosenSite != null)
                     {
                         ai.isBombCarrier = true;
                         ai.targetBombsite = chosenSite;
                         ai.targetSiteName = siteName;
                         ai.OnBombPlantedByBot = HandleBombPlanted;
+                    }
+                }
+
+                // Tint CT bots blue headband so they look like Counter-Terrorists
+                if (!spawnTerroristBots)
+                {
+                    Transform hb = botObj.transform.Find("Head/Headband");
+                    if (hb != null)
+                    {
+                        Renderer r = hb.GetComponent<Renderer>();
+                        if (r != null) r.material.color = new Color(0.20f, 0.62f, 1.0f);
                     }
                 }
 
@@ -549,13 +617,20 @@ namespace CS2Prototype.Core
 
             if (_roundActive && _aliveBots == 0)
             {
-                if (_plantedBomb != null && !_plantedBomb.IsFinished)
+                if (_playerTeam == "CT")
                 {
-                    _hud?.ShowWarningToast("ALL TERRORISTS ELIMINATED — DEFUSE THE BOMB!", new Color(1f, 0.75f, 0.22f), 4.0f);
+                    if (_plantedBomb != null && !_plantedBomb.IsFinished)
+                    {
+                        _hud?.ShowWarningToast("ALL TERRORISTS ELIMINATED — DEFUSE THE BOMB!", new Color(1f, 0.75f, 0.22f), 4.0f);
+                    }
+                    else
+                    {
+                        EndRound(true, "COUNTER-TERRORISTS WIN!");
+                    }
                 }
                 else
                 {
-                    EndRound(true, "COUNTER-TERRORISTS WIN!");
+                    EndRound(false, "ALL CTs ELIMINATED — TERRORISTS WIN!");
                 }
             }
         }
@@ -587,7 +662,11 @@ namespace CS2Prototype.Core
                 _botKills[attacker] = (_botKills.TryGetValue(attacker, out int k) ? k : 0) + 1;
             }
             _hud?.AddKillfeedEntry(attacker, weapon, isHeadshot, "You");
-            EndRound(false, attacker == "C4" ? "BOMB EXPLODED — TERRORISTS WIN!" : "YOU DIED — TERRORISTS WIN!");
+            bool ctWonRound = (_playerTeam == "T");
+            string deathMsg = attacker == "C4"
+                ? "BOMB EXPLODED — TERRORISTS WIN!"
+                : (ctWonRound ? "YOU DIED — COUNTER-TERRORISTS WIN!" : "YOU DIED — TERRORISTS WIN!");
+            EndRound(ctWonRound, deathMsg);
         }
 
         private void HandlePlayerHealthChanged(float hp, float armor)
@@ -606,23 +685,27 @@ namespace CS2Prototype.Core
             _hud?.SetDefuseProgress(false, 0f);
             _hud?.SetInteractionPrompt("");
 
-            if (ctWon)
+            bool playerTeamWon = (ctWon && _playerTeam == "CT") || (!ctWon && _playerTeam == "T");
+
+            if (ctWon) CtScore++;
+            else TScore++;
+
+            if (playerTeamWon)
             {
-                CtScore++;
                 AddMoney(roundWinReward);
-                _hud?.ShowRoundBanner(bannerMessage, new Color(0.35f, 0.78f, 1f));
-                _hud?.ShowWarningToast("COUNTER-TERRORISTS WIN THE ROUND! (+$3250)", new Color(0.35f, 0.85f, 1f), 3.2f);
+                _hud?.ShowRoundBanner(bannerMessage, ctWon ? new Color(0.35f, 0.78f, 1f) : new Color(0.95f, 0.68f, 0.22f));
+                _hud?.ShowWarningToast($"{(ctWon ? "COUNTER-TERRORISTS" : "TERRORISTS")} WIN THE ROUND! (+$3250)", new Color(0.35f, 0.90f, 0.55f), 3.2f);
             }
             else
             {
-                TScore++;
                 AddMoney(roundLossReward);
                 _hud?.ShowRoundBanner(bannerMessage, new Color(1f, 0.35f, 0.35f));
-                _hud?.ShowWarningToast("TERRORISTS WIN THE ROUND! (+$1400)", new Color(1f, 0.45f, 0.35f), 3.2f);
+                _hud?.ShowWarningToast($"{(ctWon ? "COUNTER-TERRORISTS" : "TERRORISTS")} WIN THE ROUND! (+$1400)", new Color(1f, 0.45f, 0.35f), 3.2f);
             }
 
             RefreshScoreboards(_roundTimer, _plantedBomb != null);
-            StartCoroutine(NextRoundRoutine(!ctWon));
+            bool resetWeapons = !playerTeamWon || (_playerHealth != null && _playerHealth.IsDead);
+            StartCoroutine(NextRoundRoutine(resetWeapons));
         }
 
         private IEnumerator NextRoundRoutine(bool resetWeapons)

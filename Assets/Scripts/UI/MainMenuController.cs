@@ -15,8 +15,14 @@ namespace CS2Prototype.UI
         public Camera menuCamera;
         public Camera playerCamera;
         public GameObject mainMenuRoot;
+        public GameObject teamSelectRoot;
         public GameObject gameplayHudRoot;
         public GameObject pauseMenuRoot;
+
+        [Header("Team Select Controls")]
+        public Button chooseCtBtn;
+        public Button chooseTBtn;
+        public Button teamSelectBackBtn;
 
         [Header("Tabs & Subpanels")]
         public GameObject playTabPanel;
@@ -231,6 +237,10 @@ namespace CS2Prototype.UI
 
             if (startMatchBtn != null) startMatchBtn.onClick.AddListener(OnStartMatchClicked);
             if (quitGameBtn != null) quitGameBtn.onClick.AddListener(QuitGame);
+
+            if (chooseCtBtn != null) chooseCtBtn.onClick.AddListener(() => LaunchMatchWithTeam("CT"));
+            if (chooseTBtn != null) chooseTBtn.onClick.AddListener(() => LaunchMatchWithTeam("T"));
+            if (teamSelectBackBtn != null) teamSelectBackBtn.onClick.AddListener(() => { PlayClick(); ShowMainMenu(); });
 
             if (skinButtons != null)
             {
@@ -649,6 +659,7 @@ namespace CS2Prototype.UI
             Time.timeScale = 1f;
 
             if (mainMenuRoot != null) mainMenuRoot.SetActive(true);
+            if (teamSelectRoot != null) teamSelectRoot.SetActive(false);
             if (gameplayHudRoot != null) gameplayHudRoot.SetActive(false);
             if (pauseMenuRoot != null) pauseMenuRoot.SetActive(false);
 
@@ -667,12 +678,29 @@ namespace CS2Prototype.UI
         private void OnStartMatchClicked()
         {
             PlayClick();
+            if (teamSelectRoot != null)
+            {
+                if (mainMenuRoot != null) mainMenuRoot.SetActive(false);
+                teamSelectRoot.SetActive(true);
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+            }
+            else
+            {
+                LaunchMatchWithTeam("CT");
+            }
+        }
+
+        private void LaunchMatchWithTeam(string team)
+        {
+            PlayClick();
             _inMainMenu = false;
             _isPaused = false;
             _listeningAction = null;
             Time.timeScale = 1f;
 
             if (mainMenuRoot != null) mainMenuRoot.SetActive(false);
+            if (teamSelectRoot != null) teamSelectRoot.SetActive(false);
             if (pauseMenuRoot != null) pauseMenuRoot.SetActive(false);
             if (gameplayHudRoot != null) gameplayHudRoot.SetActive(true);
 
@@ -686,7 +714,7 @@ namespace CS2Prototype.UI
             float inaccuracy = _selectedDifficulty == 0 ? 6.0f : (_selectedDifficulty == 1 ? 3.5f : 1.8f);
             float fireInterval = _selectedDifficulty == 0 ? 0.80f : (_selectedDifficulty == 1 ? 0.52f : 0.34f);
 
-            _gameManager?.StartMatch(botCount, inaccuracy, fireInterval);
+            _gameManager?.StartMatch(botCount, inaccuracy, fireInterval, team);
         }
 
         public void SetPaused(bool paused)

@@ -139,6 +139,11 @@ namespace CS2Prototype.UI
                 es.SetSelectedGameObject(_mainMenu.resumeBtn.gameObject);
                 return;
             }
+            if (_mainMenu != null && _mainMenu.teamSelectRoot != null && _mainMenu.teamSelectRoot.activeInHierarchy && _mainMenu.chooseCtBtn != null)
+            {
+                es.SetSelectedGameObject(_mainMenu.chooseCtBtn.gameObject);
+                return;
+            }
             if (_mainMenu != null && _mainMenu.playTabPanel != null && _mainMenu.playTabPanel.activeInHierarchy && _mainMenu.startMatchBtn != null)
             {
                 es.SetSelectedGameObject(_mainMenu.startMatchBtn.gameObject);
