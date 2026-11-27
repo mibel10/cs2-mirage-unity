@@ -1,0 +1,308 @@
+using UnityEngine;
+using CS2Prototype.Audio;
+using CS2Prototype.Core;
+
+namespace CS2Prototype.Player
+{
+    [RequireComponent(typeof(CharacterController))]
+    public class PlayerMovement : MonoBehaviour
+    {
+        [Header("References")]
+        public Transform cameraTransform;
+
+        [Header("CS2 / Source Tactical Movement & Bhop")]
+        public float runSpeed = 6.2f;          // ~250 u/s in CS2
+        public float walkSpeed = 3.25f;
+        public float crouchSpeed = 2.4f;
+        public float groundFriction = 5.6f;
+        public float groundAccelerate = 8.5f;
+        public float stopSpeed = 2.0f;
+
+        [Header("Air-Strafing & Bhopping")]
+        public float airAccelerate = 85f;
+        public float airWishSpeedCap = 1.15f;
+        public float maxBhopSpeed = 10.8f;     // ~435 u/s bhop cap
+        public float jumpForce = 6.1f;
+        public float gravity = -19.8f;
+        public float jumpBufferWindow = 0.14f;
+
+        [Header("Crouch Settings")]
+        public float standingHeight = 1.8f;
+        public float crouchHeight = 1.15f;
+        public float standingCamY = 1.58f;
+        public float crouchCamY = 0.95f;
+        public float crouchLerpSpeed = 14f;
+
+        [Header("Mouse Look")]
+        public float mouseSensitivity = 2.0f;
+        public float maxLookAngle = 88f;
+
+        private CharacterController _cc;
+        private Vector3 _horizontalVelocity;
+        private float _verticalVelocity;
+        private float _cameraPitch;
+        private float _recoilPitch;
+        private float _recoilYaw;
+        private float _sensitivityMultiplier = 1f;
+        private float _weaponSpeedMultiplier = 1f;
+        private bool _inputEnabled = true;
+        private bool _movementFrozen;
+        private float _jumpBufferTimer;
+        private float _stepTimer;
+        private ProceduralAudio _audio;
+
+        public float CurrentHorizontalSpeed => _horizontalVelocity.magnitude;
+        public float SourceUnitsSpeed => CurrentHorizontalSpeed * (250f / runSpeed);
+        public bool IsGrounded => _cc != null && _cc.isGrounded;
+        public bool IsCrouching { get; private set; }
+        public bool IsWalking { get; private set; }
+
+        public float MovementInaccuracyFactor
+        {
+            get
+            {
+                if (!IsGrounded) return 1.5f;
+                if (CurrentHorizontalSpeed < 0.45f) return 0f;
+                float normalized = Mathf.InverseLerp(0.45f, runSpeed, CurrentHorizontalSpeed);
+                if (IsCrouching) normalized *= 0.35f;
+                return normalized;
+            }
+        }
+
+        private void Awake()
+        {
+            _cc = GetComponent<CharacterController>();
+            _audio = FindFirstObjectByType<ProceduralAudio>();
+            if (cameraTransform == null)
+            {
+                Camera cam = GetComponentInChildren<Camera>();
+                if (cam != null) cameraTransform = cam.transform;
+            }
+        }
+
+        private void Start()
+        {
+            SetCursorLocked(_inputEnabled);
+        }
+
+        private void Update()
+        {
+            if (!_inputEnabled)
+            {
+                ApplyPassivePhysics();
+                return;
+            }
+
+            HandleMouseLook();
+            HandleMovement();
+            HandleCrouchVisuals();
+        }
+
+        public void SetCursorLocked(bool locked)
+        {
+            bool shouldLock = locked && !CrossPlatformInput.IsTouchUIActive;
+            Cursor.lockState = shouldLock ? CursorLockMode.Locked : CursorLockMode.None;
+            Cursor.visible = !shouldLock;
+        }
+
+        public void SetInputEnabled(bool enabled)
+        {
+            _inputEnabled = enabled;
+            SetCursorLocked(enabled);
+        }
+
+        public void SetSensitivityMultiplier(float mult)
+        {
+            _sensitivityMultiplier = Mathf.Clamp(mult, 0.1f, 2f);
+        }
+
+        public void SetWeaponSpeedMultiplier(float mult)
+        {
+            _weaponSpeedMultiplier = Mathf.Clamp(mult, 0.6f, 1.35f);
+        }
+
+        public void SetMovementFrozen(bool frozen)
+        {
+            _movementFrozen = frozen;
+            if (frozen) _horizontalVelocity = Vector3.zero;
+        }
+
+        public void AddRecoilKick(float pitchKick, float yawKick)
+        {
+            _recoilPitch += pitchKick;
+            _recoilYaw += yawKick;
+        }
+
+        public void TeleportTo(Vector3 position, Quaternion rotation)
+        {
+            if (_cc != null) _cc.enabled = false;
+            transform.position = position;
+            transform.rotation = rotation;
+            _horizontalVelocity = Vector3.zero;
+            _verticalVelocity = 0f;
+            _cameraPitch = 0f;
+            _recoilPitch = 0f;
+            _recoilYaw = 0f;
+            _jumpBufferTimer = 0f;
+            if (_cc != null) _cc.enabled = true;
+        }
+
+        private void HandleMouseLook()
+        {
+            Vector2 look = CrossPlatformInput.GetLookDelta(mouseSensitivity, _sensitivityMultiplier);
+            float mouseX = look.x;
+            float mouseY = look.y;
+
+            float recover = 10f * Time.deltaTime;
+            _recoilPitch = Mathf.Lerp(_recoilPitch, 0f, recover);
+            _recoilYaw = Mathf.Lerp(_recoilYaw, 0f, recover);
+
+            transform.Rotate(Vector3.up * (mouseX + _recoilYaw * Time.deltaTime * 4f));
+
+            _cameraPitch = Mathf.Clamp(_cameraPitch - mouseY, -maxLookAngle, maxLookAngle);
+            if (cameraTransform != null)
+            {
+                float totalPitch = Mathf.Clamp(_cameraPitch - _recoilPitch, -maxLookAngle, maxLookAngle);
+                cameraTransform.localRotation = Quaternion.Euler(totalPitch, 0f, 0f);
+            }
+        }
+
+        private void HandleMovement()
+        {
+            if (_movementFrozen)
+            {
+                ApplyPassivePhysics();
+                return;
+            }
+
+            IsCrouching = CrossPlatformInput.GetCrouchHeld();
+            IsWalking = CrossPlatformInput.GetWalkHeld() && !IsCrouching;
+
+            if (CrossPlatformInput.GetJumpDown())
+            {
+                _jumpBufferTimer = jumpBufferWindow;
+            }
+            else if (_jumpBufferTimer > 0f)
+            {
+                _jumpBufferTimer -= Time.deltaTime;
+            }
+
+            float maxGroundSpeed = runSpeed * _weaponSpeedMultiplier;
+            if (IsCrouching) maxGroundSpeed = crouchSpeed;
+            else if (IsWalking) maxGroundSpeed = walkSpeed * _weaponSpeedMultiplier;
+
+            Vector2 moveInput = CrossPlatformInput.GetMoveAxis();
+            Vector3 wishDir = transform.right * moveInput.x + transform.forward * moveInput.y;
+            wishDir.y = 0f;
+            if (wishDir.sqrMagnitude > 1f) wishDir.Normalize();
+
+            if (_cc.isGrounded)
+            {
+                if (_verticalVelocity < 0f) _verticalVelocity = -2f;
+
+                // Execute buffered bhop BEFORE applying ground friction to preserve momentum!
+                if (_jumpBufferTimer > 0f)
+                {
+                    _jumpBufferTimer = 0f;
+                    _verticalVelocity = jumpForce;
+                    // Small CS2-style bhop momentum nudge when strafing
+                    AirAccelerate(wishDir, airWishSpeedCap, airAccelerate * 0.5f);
+                }
+                else
+                {
+                    ApplyGroundFriction(Time.deltaTime);
+                    GroundAccelerate(wishDir, maxGroundSpeed, groundAccelerate);
+                }
+
+                // Audible footsteps only when running on ground
+                if (!IsWalking && !IsCrouching && _horizontalVelocity.magnitude > 3.6f && _verticalVelocity <= 0f)
+                {
+                    _stepTimer -= Time.deltaTime;
+                    if (_stepTimer <= 0f)
+                    {
+                        _audio?.PlaySound(SoundType.Footstep, 0.35f);
+                        _stepTimer = 0.34f;
+                    }
+                }
+            }
+            else
+            {
+                // True Source-engine Air-Strafing!
+                AirAccelerate(wishDir, airWishSpeedCap, airAccelerate);
+            }
+
+            // Soft speed cap for bhopping
+            if (_horizontalVelocity.magnitude > maxBhopSpeed)
+            {
+                _horizontalVelocity = _horizontalVelocity.normalized * maxBhopSpeed;
+            }
+
+            _verticalVelocity += gravity * Time.deltaTime;
+            _cc.Move((_horizontalVelocity + Vector3.up * _verticalVelocity) * Time.deltaTime);
+        }
+
+        private void ApplyGroundFriction(float dt)
+        {
+            float speed = _horizontalVelocity.magnitude;
+            if (speed < 0.05f)
+            {
+                _horizontalVelocity = Vector3.zero;
+                return;
+            }
+
+            float control = speed < stopSpeed ? stopSpeed : speed;
+            float drop = control * groundFriction * dt;
+            float newSpeed = Mathf.Max(0f, speed - drop);
+            _horizontalVelocity *= (newSpeed / speed);
+        }
+
+        private void GroundAccelerate(Vector3 wishDir, float wishSpeed, float accel)
+        {
+            if (wishDir.sqrMagnitude < 0.001f) return;
+
+            float currentSpeed = Vector3.Dot(_horizontalVelocity, wishDir);
+            float addSpeed = wishSpeed - currentSpeed;
+            if (addSpeed <= 0f) return;
+
+            // Extra counter-strafe responsiveness when reversing direction
+            float accelMult = Vector3.Dot(_horizontalVelocity.normalized, wishDir) < -0.25f ? 1.85f : 1.0f;
+            float accelSpeed = Mathf.Min(accel * accelMult * Time.deltaTime * wishSpeed, addSpeed);
+            _horizontalVelocity += wishDir * accelSpeed;
+        }
+
+        private void AirAccelerate(Vector3 wishDir, float wishSpeedCap, float accel)
+        {
+            if (wishDir.sqrMagnitude < 0.001f) return;
+
+            float currentSpeed = Vector3.Dot(_horizontalVelocity, wishDir);
+            float addSpeed = wishSpeedCap - currentSpeed;
+            if (addSpeed <= 0f) return;
+
+            float accelSpeed = Mathf.Min(accel * wishSpeedCap * Time.deltaTime, addSpeed);
+            _horizontalVelocity += wishDir * accelSpeed;
+        }
+
+        private void ApplyPassivePhysics()
+        {
+            ApplyGroundFriction(Time.deltaTime);
+            if (_cc.isGrounded && _verticalVelocity < 0f) _verticalVelocity = -2f;
+            _verticalVelocity += gravity * Time.deltaTime;
+            _cc.Move((_horizontalVelocity + Vector3.up * _verticalVelocity) * Time.deltaTime);
+        }
+
+        private void HandleCrouchVisuals()
+        {
+            float targetHeight = IsCrouching ? crouchHeight : standingHeight;
+            _cc.height = Mathf.Lerp(_cc.height, targetHeight, crouchLerpSpeed * Time.deltaTime);
+            _cc.center = new Vector3(0f, _cc.height * 0.5f, 0f);
+
+            if (cameraTransform != null)
+            {
+                float targetCamY = IsCrouching ? crouchCamY : standingCamY;
+                Vector3 camPos = cameraTransform.localPosition;
+                camPos.y = Mathf.Lerp(camPos.y, targetCamY, crouchLerpSpeed * Time.deltaTime);
+                cameraTransform.localPosition = camPos;
+            }
+        }
+    }
+}

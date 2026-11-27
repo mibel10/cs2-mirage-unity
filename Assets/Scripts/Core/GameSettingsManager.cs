@@ -1,0 +1,211 @@
+using System;
+using UnityEngine;
+
+namespace CS2Prototype.Core
+{
+    public static class GameSettingsManager
+    {
+        public static event Action OnSettingsChanged;
+
+        // Graphics
+        public static int QualityLevel { get; private set; } = 2; // 0=Low, 1=Med, 2=High
+        public static bool ShadowsEnabled { get; private set; } = true;
+        public static bool VSyncEnabled { get; private set; } = false;
+        public static int FpsCapIndex { get; private set; } = 2; // 0=60, 1=144, 2=240, 3=Unlimited
+        public static bool IsFullscreen { get; private set; } = true;
+
+        // Crosshair
+        public static int CrosshairColorIndex { get; private set; } = 0;
+        public static float CrosshairSize { get; private set; } = 10f;
+        public static float CrosshairThickness { get; private set; } = 2f;
+        public static float CrosshairGap { get; private set; } = 6f;
+        public static bool CrosshairDynamic { get; private set; } = true;
+        public static bool CrosshairDot { get; private set; } = false;
+
+        // Useful CS2 Extras
+        public static bool ShowFps { get; private set; } = true;
+        public static bool LeftHandedViewmodel { get; private set; } = false;
+        public static bool ShowSpeedometer { get; private set; } = true;
+        public static int TouchControlsMode { get; private set; } = 0; // 0=Auto, 1=On, 2=Off
+        public static readonly string[] TouchModeNames = { "AUTO (MOBILE)", "ALWAYS ON", "OFF" };
+
+        public static readonly string[] ColorNames = { "GREEN", "CYAN", "YELLOW", "RED", "WHITE", "MAGENTA" };
+        public static readonly Color[] Colors = {
+            new Color(0.15f, 1f, 0.25f, 0.95f),
+            new Color(0.15f, 0.95f, 1f, 0.95f),
+            new Color(1f, 0.92f, 0.15f, 0.95f),
+            new Color(1f, 0.22f, 0.20f, 0.95f),
+            new Color(1f, 1f, 1f, 0.95f),
+            new Color(1f, 0.25f, 0.85f, 0.95f)
+        };
+
+        public static readonly int[] FpsCaps = { 60, 144, 240, -1 };
+        public static readonly string[] FpsCapNames = { "60 FPS", "144 FPS", "240 FPS", "UNLIMITED" };
+        public static readonly string[] QualityNames = { "LOW", "MEDIUM", "HIGH" };
+
+        private static bool _loaded;
+
+        public static Color CurrentCrosshairColor => Colors[Mathf.Clamp(CrosshairColorIndex, 0, Colors.Length - 1)];
+
+        public static void LoadAndApply()
+        {
+            if (!_loaded)
+            {
+                _loaded = true;
+                QualityLevel = PlayerPrefs.GetInt("CS2_Set_Quality", 2);
+                ShadowsEnabled = PlayerPrefs.GetInt("CS2_Set_Shadows", 1) == 1;
+                VSyncEnabled = PlayerPrefs.GetInt("CS2_Set_VSync", 0) == 1;
+                FpsCapIndex = PlayerPrefs.GetInt("CS2_Set_FpsCap", 2);
+                IsFullscreen = PlayerPrefs.GetInt("CS2_Set_Fullscreen", 1) == 1;
+
+                CrosshairColorIndex = PlayerPrefs.GetInt("CS2_Set_CHColor", 0);
+                CrosshairSize = PlayerPrefs.GetFloat("CS2_Set_CHSize", 10f);
+                CrosshairThickness = PlayerPrefs.GetFloat("CS2_Set_CHThick", 2f);
+                CrosshairGap = PlayerPrefs.GetFloat("CS2_Set_CHGap", 6f);
+                CrosshairDynamic = PlayerPrefs.GetInt("CS2_Set_CHDyn", 1) == 1;
+                CrosshairDot = PlayerPrefs.GetInt("CS2_Set_CHDot", 0) == 1;
+
+                ShowFps = PlayerPrefs.GetInt("CS2_Set_ShowFps", 1) == 1;
+                LeftHandedViewmodel = PlayerPrefs.GetInt("CS2_Set_LeftHand", 0) == 1;
+                ShowSpeedometer = PlayerPrefs.GetInt("CS2_Set_ShowSpeed", 1) == 1;
+                TouchControlsMode = PlayerPrefs.GetInt("CS2_Set_TouchMode", 0);
+            }
+
+            ApplyGraphics();
+            OnSettingsChanged?.Invoke();
+        }
+
+        public static void CycleQuality()
+        {
+            QualityLevel = (QualityLevel + 1) % 3;
+            PlayerPrefs.SetInt("CS2_Set_Quality", QualityLevel);
+            ApplyAndNotify();
+        }
+
+        public static void ToggleShadows()
+        {
+            ShadowsEnabled = !ShadowsEnabled;
+            PlayerPrefs.SetInt("CS2_Set_Shadows", ShadowsEnabled ? 1 : 0);
+            ApplyAndNotify();
+        }
+
+        public static void ToggleVSync()
+        {
+            VSyncEnabled = !VSyncEnabled;
+            PlayerPrefs.SetInt("CS2_Set_VSync", VSyncEnabled ? 1 : 0);
+            ApplyAndNotify();
+        }
+
+        public static void CycleFpsCap()
+        {
+            FpsCapIndex = (FpsCapIndex + 1) % FpsCaps.Length;
+            PlayerPrefs.SetInt("CS2_Set_FpsCap", FpsCapIndex);
+            ApplyAndNotify();
+        }
+
+        public static void ToggleFullscreen()
+        {
+            IsFullscreen = !IsFullscreen;
+            PlayerPrefs.SetInt("CS2_Set_Fullscreen", IsFullscreen ? 1 : 0);
+            Screen.fullScreen = IsFullscreen;
+            ApplyAndNotify();
+        }
+
+        public static void CycleCrosshairColor()
+        {
+            CrosshairColorIndex = (CrosshairColorIndex + 1) % Colors.Length;
+            PlayerPrefs.SetInt("CS2_Set_CHColor", CrosshairColorIndex);
+            ApplyAndNotify();
+        }
+
+        public static void SetCrosshairSize(float size)
+        {
+            CrosshairSize = Mathf.Clamp(size, 4f, 22f);
+            PlayerPrefs.SetFloat("CS2_Set_CHSize", CrosshairSize);
+            OnSettingsChanged?.Invoke();
+        }
+
+        public static void SetCrosshairThickness(float thick)
+        {
+            CrosshairThickness = Mathf.Clamp(thick, 1f, 6f);
+            PlayerPrefs.SetFloat("CS2_Set_CHThick", CrosshairThickness);
+            OnSettingsChanged?.Invoke();
+        }
+
+        public static void SetCrosshairGap(float gap)
+        {
+            CrosshairGap = Mathf.Clamp(gap, 0f, 18f);
+            PlayerPrefs.SetFloat("CS2_Set_CHGap", CrosshairGap);
+            OnSettingsChanged?.Invoke();
+        }
+
+        public static void ToggleCrosshairDynamic()
+        {
+            CrosshairDynamic = !CrosshairDynamic;
+            PlayerPrefs.SetInt("CS2_Set_CHDyn", CrosshairDynamic ? 1 : 0);
+            ApplyAndNotify();
+        }
+
+        public static void ToggleCrosshairDot()
+        {
+            CrosshairDot = !CrosshairDot;
+            PlayerPrefs.SetInt("CS2_Set_CHDot", CrosshairDot ? 1 : 0);
+            ApplyAndNotify();
+        }
+
+        public static void ToggleShowFps()
+        {
+            ShowFps = !ShowFps;
+            PlayerPrefs.SetInt("CS2_Set_ShowFps", ShowFps ? 1 : 0);
+            ApplyAndNotify();
+        }
+
+        public static void ToggleLeftHanded()
+        {
+            LeftHandedViewmodel = !LeftHandedViewmodel;
+            PlayerPrefs.SetInt("CS2_Set_LeftHand", LeftHandedViewmodel ? 1 : 0);
+            ApplyAndNotify();
+        }
+
+        public static void ToggleShowSpeedometer()
+        {
+            ShowSpeedometer = !ShowSpeedometer;
+            PlayerPrefs.SetInt("CS2_Set_ShowSpeed", ShowSpeedometer ? 1 : 0);
+            ApplyAndNotify();
+        }
+
+        public static void CycleTouchControlsMode()
+        {
+            TouchControlsMode = (TouchControlsMode + 1) % 3;
+            PlayerPrefs.SetInt("CS2_Set_TouchMode", TouchControlsMode);
+            ApplyAndNotify();
+        }
+
+        private static void ApplyAndNotify()
+        {
+            PlayerPrefs.Save();
+            ApplyGraphics();
+            OnSettingsChanged?.Invoke();
+        }
+
+        private static void ApplyGraphics()
+        {
+            QualitySettings.vSyncCount = VSyncEnabled ? 1 : 0;
+            Application.targetFrameRate = VSyncEnabled ? -1 : FpsCaps[Mathf.Clamp(FpsCapIndex, 0, FpsCaps.Length - 1)];
+
+            RenderSettings.fog = QualityLevel >= 1;
+            QualitySettings.shadowDistance = QualityLevel == 0 ? 35f : (QualityLevel == 1 ? 75f : 140f);
+
+            Light[] lights = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
+            for (int i = 0; i < lights.Length; i++)
+            {
+                if (lights[i].type == LightType.Directional)
+                {
+                    lights[i].shadows = ShadowsEnabled
+                        ? (QualityLevel == 0 ? LightShadows.Hard : LightShadows.Soft)
+                        : LightShadows.None;
+                }
+            }
+        }
+    }
+}

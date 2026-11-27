@@ -1,0 +1,210 @@
+using UnityEngine;
+
+namespace CS2Prototype.Core
+{
+    /// <summary>
+    /// Unified input layer combining PC Keyboard/Mouse, Xbox One Controller, and Mobile Touch Controls.
+    /// </summary>
+    public static class CrossPlatformInput
+    {
+        // Mobile Touch Virtual State (updated by MobileTouchControls)
+        public static Vector2 TouchMoveAxis;
+        public static Vector2 TouchLookDelta;
+        public static bool TouchFireHeld;
+        public static bool TouchFireDown;
+        public static bool TouchAltFireDown;
+        public static bool TouchJumpDown;
+        public static bool TouchCrouchToggled;
+        public static bool TouchReloadDown;
+        public static bool TouchInteractHeld;
+        public static bool TouchInteractDown;
+        public static bool TouchDropDown;
+        public static bool TouchSwapDown;
+        public static bool TouchBuyDown;
+        public static bool TouchPauseDown;
+
+        // Xbox Trigger Edge Detection
+        private static bool _prevRtHeld;
+        private static bool _prevLtHeld;
+        private static bool _rtDownThisFrame;
+        private static bool _ltDownThisFrame;
+        private static int _lastTriggerFrame = -1;
+
+        public static bool IsTouchUIActive => GameSettingsManager.TouchControlsMode == 1 ||
+                                              (GameSettingsManager.TouchControlsMode == 0 && Application.isMobilePlatform);
+
+        private static void UpdateXboxTriggers()
+        {
+            if (_lastTriggerFrame == Time.frameCount) return;
+            _lastTriggerFrame = Time.frameCount;
+
+            bool rtNow = GetAxisSafe("XboxRT") > 0.35f;
+            bool ltNow = GetAxisSafe("XboxLT") > 0.35f;
+
+            _rtDownThisFrame = rtNow && !_prevRtHeld;
+            _ltDownThisFrame = ltNow && !_prevLtHeld;
+
+            _prevRtHeld = rtNow;
+            _prevLtHeld = ltNow;
+        }
+
+        public static void ConsumeTouchOneShots()
+        {
+            TouchLookDelta = Vector2.zero;
+            TouchFireDown = false;
+            TouchAltFireDown = false;
+            TouchJumpDown = false;
+            TouchReloadDown = false;
+            TouchInteractDown = false;
+            TouchDropDown = false;
+            TouchSwapDown = false;
+            TouchBuyDown = false;
+            TouchPauseDown = false;
+        }
+
+        public static Vector2 GetMoveAxis()
+        {
+            float h = Input.GetAxisRaw("Horizontal") + TouchMoveAxis.x;
+            float v = Input.GetAxisRaw("Vertical") + TouchMoveAxis.y;
+            Vector2 move = new Vector2(h, v);
+            if (move.sqrMagnitude > 1f) move.Normalize();
+            return move;
+        }
+
+        public static Vector2 GetLookDelta(float mouseSensitivity, float sensMultiplier)
+        {
+            // PC Mouse (ignored if touch UI is actively dragging to avoid double-input)
+            float mx = IsTouchUIActive ? 0f : Input.GetAxisRaw("Mouse X") * mouseSensitivity * sensMultiplier;
+            float my = IsTouchUIActive ? 0f : Input.GetAxisRaw("Mouse Y") * mouseSensitivity * sensMultiplier;
+
+            // Xbox One Right Stick (with 0.15 deadzone)
+            float rx = ApplyDeadzone(GetAxisSafe("XboxLookX"), 0.15f);
+            float ry = ApplyDeadzone(GetAxisSafe("XboxLookY"), 0.15f);
+            float stickSpeed = 145f * mouseSensitivity * 0.5f * sensMultiplier * Time.deltaTime;
+            mx += rx * stickSpeed;
+            my -= ry * stickSpeed; // Standard Y axis inversion on Xbox right stick
+
+            // Mobile Touch Drag
+            mx += TouchLookDelta.x * mouseSensitivity * 0.18f * sensMultiplier;
+            my += TouchLookDelta.y * mouseSensitivity * 0.18f * sensMultiplier;
+
+            return new Vector2(mx, my);
+        }
+
+        public static bool GetFireHeld()
+        {
+            UpdateXboxTriggers();
+            bool mouse = !IsTouchUIActive && Input.GetMouseButton(0);
+            return mouse || _prevRtHeld || TouchFireHeld;
+        }
+
+        public static bool GetFireDown()
+        {
+            UpdateXboxTriggers();
+            bool mouse = !IsTouchUIActive && Input.GetMouseButtonDown(0);
+            return mouse || _rtDownThisFrame || TouchFireDown;
+        }
+
+        public static bool GetAltFireDown()
+        {
+            UpdateXboxTriggers();
+            bool mouse = !IsTouchUIActive && Input.GetMouseButtonDown(1);
+            return mouse || _ltDownThisFrame || TouchAltFireDown;
+        }
+
+        public static bool GetJumpDown()
+        {
+            bool scrollJump = KeybindManager.ScrollWheelJump && Input.GetAxis("Mouse ScrollWheel") < -0.01f;
+            return KeybindManager.GetKeyDown(GameAction.Jump) ||
+                   scrollJump ||
+                   Input.GetKeyDown(KeyCode.JoystickButton0) || // Xbox A
+                   TouchJumpDown;
+        }
+
+        public static bool GetCrouchHeld()
+        {
+            return KeybindManager.GetKeyHeld(GameAction.Crouch) ||
+                   Input.GetKey(KeyCode.C) ||
+                   Input.GetKey(KeyCode.JoystickButton1) || // Xbox B
+                   TouchCrouchToggled;
+        }
+
+        public static bool GetWalkHeld()
+        {
+            return KeybindManager.GetKeyHeld(GameAction.Walk) ||
+                   Input.GetKey(KeyCode.JoystickButton4); // Xbox LB
+        }
+
+        public static bool GetReloadDown()
+        {
+            return KeybindManager.GetKeyDown(GameAction.Reload) ||
+                   Input.GetKeyDown(KeyCode.JoystickButton2) || // Xbox X
+                   TouchReloadDown;
+        }
+
+        public static bool GetInteractHeld()
+        {
+            return Input.GetKey(KeyCode.E) ||
+                   Input.GetKey(KeyCode.JoystickButton2) || // Xbox X (hold to defuse)
+                   TouchInteractHeld;
+        }
+
+        public static bool GetInteractDown()
+        {
+            return Input.GetKeyDown(KeyCode.E) ||
+                   Input.GetKeyDown(KeyCode.JoystickButton2) || // Xbox X
+                   TouchInteractDown;
+        }
+
+        public static bool GetDropDown()
+        {
+            return Input.GetKeyDown(KeyCode.G) ||
+                   Input.GetKeyDown(KeyCode.JoystickButton9) || // Xbox R3
+                   TouchDropDown;
+        }
+
+        public static bool GetQuickSwitchDown()
+        {
+            return KeybindManager.GetKeyDown(GameAction.QuickSwitch) ||
+                   Input.GetKeyDown(KeyCode.JoystickButton3) || // Xbox Y
+                   TouchSwapDown;
+        }
+
+        public static bool GetInspectDown()
+        {
+            return KeybindManager.GetKeyDown(GameAction.Inspect) ||
+                   Input.GetKeyDown(KeyCode.JoystickButton8); // Xbox L3
+        }
+
+        public static bool GetBuyMenuDown()
+        {
+            return KeybindManager.GetKeyDown(GameAction.BuyMenu) ||
+                   Input.GetKeyDown(KeyCode.JoystickButton5) || // Xbox RB
+                   TouchBuyDown;
+        }
+
+        public static bool GetScoreboardHeld()
+        {
+            return Input.GetKey(KeyCode.Tab) ||
+                   Input.GetKey(KeyCode.JoystickButton6); // Xbox View/Back
+        }
+
+        public static bool GetPauseDown()
+        {
+            return Input.GetKeyDown(KeyCode.Escape) ||
+                   Input.GetKeyDown(KeyCode.JoystickButton7) || // Xbox Menu/Start
+                   TouchPauseDown;
+        }
+
+        private static float ApplyDeadzone(float val, float dz)
+        {
+            return Mathf.Abs(val) < dz ? 0f : val;
+        }
+
+        private static float GetAxisSafe(string axisName)
+        {
+            try { return Input.GetAxisRaw(axisName); }
+            catch { return 0f; }
+        }
+    }
+}

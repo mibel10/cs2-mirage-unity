@@ -1,0 +1,987 @@
+using System.Collections;
+using UnityEngine;
+using CS2Prototype.Audio;
+using CS2Prototype.Combat;
+using CS2Prototype.Core;
+using CS2Prototype.Player;
+using CS2Prototype.UI;
+
+namespace CS2Prototype.Weapons
+{
+    public class WeaponController : MonoBehaviour
+    {
+        [Header("References")]
+        public Camera playerCamera;
+        public Transform weaponHolder;
+        public LayerMask hitMask = ~0;
+
+        [Header("Scope Settings (AWP)")]
+        public float defaultFov = 75f;
+        public float scopeFov1 = 38f;
+        public float scopeFov2 = 14f;
+
+        private class WeaponInstance
+        {
+            public WeaponDefinition def;
+            public int magAmmo;
+            public int reserveAmmo;
+            public GameObject viewModel;
+        }
+
+        private readonly WeaponInstance[] _slots = new WeaponInstance[3]; // 0 = Primary, 1 = Secondary, 2 = Melee
+        private int _activeSlot = 1;
+        private int _lastSlot = 2;
+        private float _nextFireTime;
+        private int _sprayIndex;
+        private float _lastShotTime;
+        private float _recoilBloom;
+        private bool _isReloading;
+        private int _scopeLevel;
+        private bool _canShoot = true;
+        private float _inspectTimer;
+
+        private PlayerMovement _movement;
+        private HUDController _hud;
+        private ProceduralAudio _audio;
+        private Vector3 _holderBasePos;
+        private Quaternion _holderBaseRot;
+        private float _bobTimer;
+        private GameObject _muzzleFlashObj;
+        private float _muzzleFlashHideTime;
+
+        private Material _matSteel;
+        private Material _matChrome;
+        private Material _matPolymer;
+        private Material _matWood;
+        private Material _matBakelite;
+        private Material _matAwpGreen;
+        private Material _matSleeve;
+        private Material _matGlove;
+        private Material _matLens;
+        private Material _matTracer;
+
+        private WeaponInstance ActiveWeapon => _slots[_activeSlot];
+
+        private void Awake()
+        {
+            _movement = GetComponent<PlayerMovement>();
+            _audio = FindFirstObjectByType<ProceduralAudio>();
+            _hud = FindFirstObjectByType<HUDController>();
+
+            if (playerCamera == null) playerCamera = GetComponentInChildren<Camera>();
+            if (weaponHolder != null)
+            {
+                _holderBasePos = weaponHolder.localPosition;
+                _holderBaseRot = weaponHolder.localRotation;
+            }
+        }
+
+        private void Start()
+        {
+            WeaponSkinManager.LoadSavedSkin();
+            WeaponSkinManager.OnSkinChanged += HandleSkinChanged;
+            GameSettingsManager.OnSettingsChanged += ApplyViewModelHand;
+            if (playerCamera != null) defaultFov = playerCamera.fieldOfView;
+            ApplyViewModelHand();
+            EnsureDefaultLoadout();
+            UpdateHUD();
+        }
+
+        private void OnDestroy()
+        {
+            WeaponSkinManager.OnSkinChanged -= HandleSkinChanged;
+            GameSettingsManager.OnSettingsChanged -= ApplyViewModelHand;
+        }
+
+        private void ApplyViewModelHand()
+        {
+            if (weaponHolder == null) return;
+            float absX = Mathf.Abs(_holderBasePos.x);
+            _holderBasePos.x = GameSettingsManager.LeftHandedViewmodel ? -absX : absX;
+            Vector3 s = weaponHolder.localScale;
+            s.x = GameSettingsManager.LeftHandedViewmodel ? -Mathf.Abs(s.x) : Mathf.Abs(s.x);
+            weaponHolder.localScale = s;
+        }
+
+        private void HandleSkinChanged(WeaponSkinId newSkin)
+        {
+            // Rebuild all equipped viewmodels with the newly selected skin
+            for (int i = 0; i < _slots.Length; i++)
+            {
+                if (_slots[i] == null) continue;
+                if (_slots[i].viewModel != null) Destroy(_slots[i].viewModel);
+                _slots[i].viewModel = CreateProceduralViewModel(_slots[i].def);
+                if (_slots[i].viewModel != null) _slots[i].viewModel.SetActive(i == _activeSlot && _scopeLevel == 0);
+            }
+        }
+
+        private void Update()
+        {
+            if (!_canShoot) return;
+
+            HandleWeaponSwitching();
+            HandleDropAndPickup();
+            HandleInspectInput();
+            HandleScope();
+            HandleReloadInput();
+            HandleFiring();
+            RecoverRecoil();
+            AnimateViewModel();
+            UpdateDynamicCrosshair();
+
+            if (_muzzleFlashObj != null && _muzzleFlashObj.activeSelf && Time.time >= _muzzleFlashHideTime)
+            {
+                _muzzleFlashObj.SetActive(false);
+            }
+        }
+
+        public void SetCanShoot(bool allowed)
+        {
+            _canShoot = allowed;
+            if (!allowed && _scopeLevel > 0) SetScopeLevel(0);
+        }
+
+        public void EnsureDefaultLoadout()
+        {
+            if (_slots[(int)WeaponSlot.Melee] == null) GiveWeapon(WeaponId.Knife, false);
+            if (_slots[(int)WeaponSlot.Secondary] == null) GiveWeapon(WeaponId.Glock, true);
+        }
+
+        public void ResetToPistolOnly()
+        {
+            ClearSlot(WeaponSlot.Primary);
+            ClearSlot(WeaponSlot.Secondary);
+            if (_slots[(int)WeaponSlot.Melee] == null) GiveWeapon(WeaponId.Knife, false);
+            GiveWeapon(WeaponId.Glock, true);
+        }
+
+        public void RefillAllAmmo()
+        {
+            foreach (var inst in _slots)
+            {
+                if (inst == null || inst.def.isMelee) continue;
+                inst.magAmmo = inst.def.magazineSize;
+                inst.reserveAmmo = inst.def.maxReserveAmmo;
+            }
+            UpdateHUD();
+        }
+
+        public void GiveWeapon(WeaponId id, bool equipNow = true)
+        {
+            WeaponDefinition def = WeaponDatabase.GetDefinition(id);
+            int slotIdx = (int)def.slot;
+
+            ClearSlot(def.slot);
+
+            WeaponInstance inst = new WeaponInstance
+            {
+                def = def,
+                magAmmo = def.magazineSize,
+                reserveAmmo = def.maxReserveAmmo,
+                viewModel = CreateProceduralViewModel(def)
+            };
+
+            _slots[slotIdx] = inst;
+
+            if (equipNow)
+            {
+                EquipSlot(slotIdx);
+            }
+            else if (inst.viewModel != null)
+            {
+                inst.viewModel.SetActive(false);
+            }
+
+            UpdateHUD();
+        }
+
+        private void ClearSlot(WeaponSlot slot)
+        {
+            int idx = (int)slot;
+            if (_slots[idx] != null && _slots[idx].viewModel != null)
+            {
+                Destroy(_slots[idx].viewModel);
+            }
+            _slots[idx] = null;
+        }
+
+        private void EquipSlot(int slotIdx)
+        {
+            if (slotIdx < 0 || slotIdx >= _slots.Length || _slots[slotIdx] == null) return;
+
+            if (_activeSlot != slotIdx) _lastSlot = _activeSlot;
+
+            StopAllCoroutines();
+            _isReloading = false;
+            _sprayIndex = 0;
+            _recoilBloom = 0f;
+            _inspectTimer = 0f;
+            SetScopeLevel(0);
+
+            _activeSlot = slotIdx;
+            for (int i = 0; i < _slots.Length; i++)
+            {
+                if (_slots[i] != null && _slots[i].viewModel != null)
+                {
+                    _slots[i].viewModel.SetActive(i == _activeSlot);
+                }
+            }
+
+            // Signature Karambit equip twirl!
+            if (ActiveWeapon.def.id == WeaponId.Knife)
+            {
+                _inspectTimer = 0.65f;
+            }
+
+            _movement?.SetWeaponSpeedMultiplier(ActiveWeapon.def.moveSpeedMultiplier);
+            UpdateHUD();
+        }
+
+        private void HandleWeaponSwitching()
+        {
+            if (KeybindManager.GetKeyDown(GameAction.Slot1) && _slots[0] != null) EquipSlot(0);
+            if (KeybindManager.GetKeyDown(GameAction.Slot2) && _slots[1] != null) EquipSlot(1);
+            if (KeybindManager.GetKeyDown(GameAction.Slot3) && _slots[2] != null) EquipSlot(2);
+
+            if (CrossPlatformInput.GetQuickSwitchDown())
+            {
+                if (_slots[_lastSlot] != null && _lastSlot != _activeSlot)
+                {
+                    EquipSlot(_lastSlot);
+                }
+                else
+                {
+                    // Cycle to next available slot (handy for Mobile Swap / Xbox Y)
+                    for (int step = 1; step <= _slots.Length; step++)
+                    {
+                        int cand = (_activeSlot + step) % _slots.Length;
+                        if (_slots[cand] != null) { EquipSlot(cand); break; }
+                    }
+                }
+            }
+
+            // Only use scroll wheel for weapon switching if ScrollWheelJump (bhop) is disabled
+            if (!KeybindManager.ScrollWheelJump)
+            {
+                float scroll = Input.GetAxis("Mouse ScrollWheel");
+                if (Mathf.Abs(scroll) > 0.01f)
+                {
+                    int dir = scroll > 0f ? -1 : 1;
+                    for (int step = 1; step <= _slots.Length; step++)
+                    {
+                        int candidate = (_activeSlot + dir * step + _slots.Length * 2) % _slots.Length;
+                        if (_slots[candidate] != null)
+                        {
+                            EquipSlot(candidate);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        private void HandleInspectInput()
+        {
+            if (CrossPlatformInput.GetInspectDown() && !_isReloading && _scopeLevel == 0)
+            {
+                _inspectTimer = 2.4f;
+            }
+        }
+
+        private void HandleDropAndPickup()
+        {
+            // Drop active Primary or Secondary with [G] / Xbox R3 / Mobile Drop
+            if (CrossPlatformInput.GetDropDown() && ActiveWeapon != null && !ActiveWeapon.def.isMelee)
+            {
+                DropActiveWeapon();
+                return;
+            }
+
+            // Detect nearest dropped weapon on the floor
+            DroppedWeapon nearest = FindNearestDroppedWeapon(3.0f);
+            if (nearest != null)
+            {
+                WeaponDefinition def = WeaponDatabase.GetDefinition(nearest.weaponId);
+                bool autoPickup = (def.slot == WeaponSlot.Primary && _slots[0] == null && Vector3.Distance(transform.position, nearest.transform.position) < 1.6f);
+
+                if (autoPickup || CrossPlatformInput.GetInteractDown())
+                {
+                    PickupDroppedWeapon(nearest);
+                }
+            }
+        }
+
+        public DroppedWeapon FindNearestDroppedWeapon(float maxDist)
+        {
+            DroppedWeapon[] all = FindObjectsByType<DroppedWeapon>(FindObjectsSortMode.None);
+            DroppedWeapon best = null;
+            float bestDist = maxDist;
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] == null) continue;
+                float d = Vector3.Distance(transform.position, all[i].transform.position);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = all[i];
+                }
+            }
+            return best;
+        }
+
+        private void DropActiveWeapon()
+        {
+            if (ActiveWeapon == null || ActiveWeapon.def.isMelee) return;
+
+            WeaponDefinition def = ActiveWeapon.def;
+            Vector3 dropOrigin = playerCamera != null
+                ? playerCamera.transform.position + playerCamera.transform.forward * 0.75f
+                : transform.position + Vector3.up * 1.2f + transform.forward * 0.75f;
+            Vector3 throwVel = (playerCamera != null ? playerCamera.transform.forward : transform.forward) * 5.2f + Vector3.up * 1.6f;
+
+            DroppedWeapon.Spawn(def.id, ActiveWeapon.magAmmo, ActiveWeapon.reserveAmmo, dropOrigin, throwVel);
+            _audio?.PlaySound(SoundType.WeaponDropPickup, 0.8f);
+            _hud?.ShowWarningToast($"DROPPED {def.displayName.ToUpper()}", new Color(0.95f, 0.75f, 0.25f));
+
+            ClearSlot(def.slot);
+
+            // Equip next available weapon (Primary -> Secondary -> Karambit)
+            if (_slots[0] != null) EquipSlot(0);
+            else if (_slots[1] != null) EquipSlot(1);
+            else EquipSlot(2);
+        }
+
+        private void PickupDroppedWeapon(DroppedWeapon dropped)
+        {
+            if (dropped == null) return;
+            WeaponDefinition def = WeaponDatabase.GetDefinition(dropped.weaponId);
+            int targetSlot = (int)def.slot;
+
+            // If we already hold a weapon in that slot, drop it first
+            if (_slots[targetSlot] != null)
+            {
+                WeaponInstance old = _slots[targetSlot];
+                DroppedWeapon.Spawn(old.def.id, old.magAmmo, old.reserveAmmo,
+                    transform.position + Vector3.up * 1.0f + transform.forward * 0.6f,
+                    transform.forward * 3.5f + Vector3.up * 1.2f);
+            }
+
+            GiveWeapon(dropped.weaponId, true);
+            if (_slots[targetSlot] != null)
+            {
+                _slots[targetSlot].magAmmo = dropped.magAmmo;
+                _slots[targetSlot].reserveAmmo = dropped.reserveAmmo;
+            }
+
+            _audio?.PlaySound(SoundType.WeaponDropPickup, 0.9f);
+            _hud?.ShowWarningToast($"PICKED UP {def.displayName.ToUpper()}", new Color(0.35f, 0.95f, 0.55f));
+            Destroy(dropped.gameObject);
+            UpdateHUD();
+        }
+
+        private void HandleScope()
+        {
+            if (ActiveWeapon == null || !ActiveWeapon.def.hasScope || _isReloading) return;
+
+            if (CrossPlatformInput.GetAltFireDown())
+            {
+                _inspectTimer = 0f;
+                int nextLevel = (_scopeLevel + 1) % 3;
+                SetScopeLevel(nextLevel);
+                _audio?.PlaySound(SoundType.ScopeClick, 0.7f);
+            }
+        }
+
+        private void SetScopeLevel(int level)
+        {
+            _scopeLevel = level;
+            if (playerCamera != null)
+            {
+                playerCamera.fieldOfView = level == 0 ? defaultFov : (level == 1 ? scopeFov1 : scopeFov2);
+            }
+
+            if (_movement != null)
+            {
+                _movement.SetSensitivityMultiplier(level == 0 ? 1f : (level == 1 ? 0.55f : 0.3f));
+            }
+
+            if (ActiveWeapon != null && ActiveWeapon.viewModel != null)
+            {
+                ActiveWeapon.viewModel.SetActive(level == 0);
+            }
+
+            _hud?.SetScopeOverlay(level > 0);
+        }
+
+        private void HandleReloadInput()
+        {
+            if (ActiveWeapon == null || _isReloading || ActiveWeapon.def.isMelee) return;
+
+            if (CrossPlatformInput.GetReloadDown() &&
+                ActiveWeapon.magAmmo < ActiveWeapon.def.magazineSize &&
+                ActiveWeapon.reserveAmmo > 0)
+            {
+                _inspectTimer = 0f;
+                StartCoroutine(ReloadRoutine());
+            }
+        }
+
+        private IEnumerator ReloadRoutine()
+        {
+            _isReloading = true;
+            SetScopeLevel(0);
+            _audio?.PlaySound(SoundType.Reload, 0.8f);
+            _hud?.SetReloading(true);
+
+            yield return new WaitForSeconds(ActiveWeapon.def.reloadTime);
+
+            if (ActiveWeapon != null)
+            {
+                int needed = ActiveWeapon.def.magazineSize - ActiveWeapon.magAmmo;
+                int taken = Mathf.Min(needed, ActiveWeapon.reserveAmmo);
+                ActiveWeapon.magAmmo += taken;
+                ActiveWeapon.reserveAmmo -= taken;
+            }
+
+            _isReloading = false;
+            _hud?.SetReloading(false);
+            UpdateHUD();
+        }
+
+        private void HandleFiring()
+        {
+            if (ActiveWeapon == null || _isReloading) return;
+
+            if (ActiveWeapon.def.isMelee)
+            {
+                bool lightSlash = CrossPlatformInput.GetFireDown();
+                bool heavyStab = CrossPlatformInput.GetAltFireDown();
+                if ((lightSlash || heavyStab) && Time.time >= _nextFireTime)
+                {
+                    FireMelee(heavyStab);
+                }
+                return;
+            }
+
+            bool trigger = ActiveWeapon.def.isAutomatic
+                ? CrossPlatformInput.GetFireHeld()
+                : CrossPlatformInput.GetFireDown();
+
+            if (!trigger || Time.time < _nextFireTime) return;
+
+            if (ActiveWeapon.magAmmo <= 0)
+            {
+                _nextFireTime = Time.time + 0.25f;
+                _audio?.PlaySound(SoundType.DryFire, 0.6f);
+                if (ActiveWeapon.reserveAmmo > 0) StartCoroutine(ReloadRoutine());
+                return;
+            }
+
+            FireWeapon();
+        }
+
+        private void FireMelee(bool heavyStab)
+        {
+            WeaponDefinition def = ActiveWeapon.def;
+            _inspectTimer = 0f;
+            _nextFireTime = Time.time + (heavyStab ? 0.85f : 0.42f);
+            _audio?.PlaySound(SoundType.KnifeSlash, 0.85f);
+
+            if (weaponHolder != null)
+            {
+                weaponHolder.localPosition = _holderBasePos + new Vector3(-0.08f, -0.02f, 0.16f);
+            }
+
+            Ray ray = new Ray(playerCamera.transform.position, playerCamera.transform.forward);
+            if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox))
+            {
+                if (hitbox != null)
+                {
+                    float dmg = heavyStab ? 100f : def.baseDamage;
+                    hitbox.ApplyHit(dmg, "Você", def.displayName);
+                    BulletImpact.Spawn(hit.point, hit.normal, true);
+                    _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
+                    _hud?.TriggerHitMarker(hitbox.isHead);
+                }
+                else
+                {
+                    BulletImpact.Spawn(hit.point, hit.normal, false);
+                }
+            }
+        }
+
+        private void FireWeapon()
+        {
+            WeaponDefinition def = ActiveWeapon.def;
+            _inspectTimer = 0f;
+            ActiveWeapon.magAmmo--;
+            _nextFireTime = Time.time + (1f / def.fireRate);
+            _lastShotTime = Time.time;
+
+            _audio?.PlaySound(def.fireSound, 0.85f);
+
+            float moveFactor = _movement != null ? _movement.MovementInaccuracyFactor : 0f;
+            float baseSpread = (def.hasScope && _scopeLevel == 0) ? def.unscopedSpread : def.standingSpread;
+            if (_movement != null && _movement.IsCrouching && _movement.IsGrounded)
+            {
+                baseSpread *= def.crouchSpreadMultiplier;
+            }
+
+            float airPenalty = (_movement != null && !_movement.IsGrounded) ? def.airSpreadPenalty : 0f;
+            float totalSpreadDeg = baseSpread + (moveFactor * def.moveSpreadPenalty) + airPenalty + _recoilBloom;
+
+            Vector2 sprayAngle = Vector2.zero;
+            if (def.sprayPattern != null && def.sprayPattern.Length > 0)
+            {
+                int idx = Mathf.Clamp(_sprayIndex, 0, def.sprayPattern.Length - 1);
+                sprayAngle = def.sprayPattern[idx];
+                _sprayIndex++;
+            }
+
+            Vector3 shotDir = CalculateSpreadDirection(playerCamera.transform.forward, totalSpreadDeg, sprayAngle);
+            Ray ray = new Ray(playerCamera.transform.position, shotDir);
+            Vector3 tracerStart = weaponHolder != null
+                ? weaponHolder.TransformPoint(new Vector3(0f, 0.03f, 0.45f))
+                : playerCamera.transform.position + playerCamera.transform.forward * 0.5f;
+            Vector3 tracerEnd = ray.origin + ray.direction * 70f;
+
+            if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox))
+            {
+                tracerEnd = hit.point;
+                if (hitbox != null)
+                {
+                    hitbox.ApplyHit(def.baseDamage, "Você", def.displayName);
+                    BulletImpact.Spawn(hit.point, hit.normal, true);
+                    _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
+                    _hud?.TriggerHitMarker(hitbox.isHead);
+                }
+                else
+                {
+                    BulletImpact.Spawn(hit.point, hit.normal, false);
+                }
+            }
+
+            SpawnBulletTracer(tracerStart, tracerEnd);
+
+            float yawKick = Random.Range(-def.recoilYawVariance, def.recoilYawVariance);
+            _movement?.AddRecoilKick(def.recoilPitch, yawKick);
+            _recoilBloom = Mathf.Min(_recoilBloom + (def.isAutomatic ? 0.35f : 0.75f), 4.5f);
+
+            if (weaponHolder != null)
+            {
+                weaponHolder.localPosition = _holderBasePos + new Vector3(0f, 0.015f, -0.07f);
+                TriggerMuzzleFlash(def.id == WeaponId.AWP ? 0.85f : (def.id == WeaponId.AK47 || def.id == WeaponId.M4A4 ? 0.65f : 0.35f));
+            }
+
+            if (def.hasScope && _scopeLevel > 0)
+            {
+                SetScopeLevel(0);
+            }
+
+            UpdateHUD();
+        }
+
+        private bool TryHitscanRaycast(Ray ray, float range, out RaycastHit bestHit, out Hitbox bestHitbox)
+        {
+            bestHit = default;
+            bestHitbox = null;
+
+            RaycastHit[] hits = Physics.RaycastAll(ray, range, hitMask, QueryTriggerInteraction.Ignore);
+            if (hits == null || hits.Length == 0) return false;
+
+            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Collider col = hits[i].collider;
+                if (col == null) continue;
+
+                // Ignore the player's own colliders and bot CharacterController movement capsules
+                if (col.transform.root == transform) continue;
+                if (col is CharacterController) continue;
+
+                Hitbox hb = col.GetComponent<Hitbox>();
+                if (hb != null)
+                {
+                    // If we hit Body, check if Head is right behind it within 0.45m (prefer headshot on graze!)
+                    if (!hb.isHead)
+                    {
+                        for (int j = i + 1; j < hits.Length && hits[j].distance - hits[i].distance < 0.45f; j++)
+                        {
+                            Hitbox nextHb = hits[j].collider != null ? hits[j].collider.GetComponent<Hitbox>() : null;
+                            if (nextHb != null && nextHb.isHead && nextHb.targetHealth == hb.targetHealth)
+                            {
+                                bestHit = hits[j];
+                                bestHitbox = nextHb;
+                                return true;
+                            }
+                        }
+                    }
+
+                    bestHit = hits[i];
+                    bestHitbox = hb;
+                    return true;
+                }
+
+                // Solid world wall/crate stops the bullet
+                bestHit = hits[i];
+                bestHitbox = null;
+                return true;
+            }
+
+            return false;
+        }
+
+        private void SpawnBulletTracer(Vector3 start, Vector3 end)
+        {
+            EnsureViewModelMaterials();
+            GameObject tracerObj = new GameObject("BulletTracer");
+            LineRenderer lr = tracerObj.AddComponent<LineRenderer>();
+            lr.positionCount = 2;
+            lr.SetPosition(0, start);
+            lr.SetPosition(1, end);
+            lr.startWidth = 0.018f;
+            lr.endWidth = 0.008f;
+            lr.sharedMaterial = _matTracer;
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            Destroy(tracerObj, 0.045f);
+        }
+
+        private Vector3 CalculateSpreadDirection(Vector3 forward, float spreadDeg, Vector2 sprayOffsetDeg)
+        {
+            float yaw = Random.Range(-spreadDeg, spreadDeg) + sprayOffsetDeg.x;
+            float pitch = Random.Range(-spreadDeg, spreadDeg) - sprayOffsetDeg.y;
+
+            Quaternion rot = Quaternion.AngleAxis(yaw, playerCamera.transform.up) *
+                             Quaternion.AngleAxis(pitch, playerCamera.transform.right);
+            return (rot * forward).normalized;
+        }
+
+        private void RecoverRecoil()
+        {
+            if (ActiveWeapon == null) return;
+            float rec = ActiveWeapon.def.recoilRecoverySpeed * Time.deltaTime;
+            _recoilBloom = Mathf.MoveTowards(_recoilBloom, 0f, rec);
+
+            if (Time.time - _lastShotTime > 0.22f)
+            {
+                _sprayIndex = Mathf.Max(0, Mathf.FloorToInt(Mathf.MoveTowards(_sprayIndex, 0f, 25f * Time.deltaTime)));
+            }
+        }
+
+        private void AnimateViewModel()
+        {
+            if (weaponHolder == null) return;
+
+            Vector3 bobOffset = Vector3.zero;
+            if (!_isReloading && _movement != null && _movement.IsGrounded && _movement.CurrentHorizontalSpeed > 0.5f)
+            {
+                float speedRatio = Mathf.Clamp01(_movement.CurrentHorizontalSpeed / _movement.runSpeed);
+                _bobTimer += Time.deltaTime * (7f + speedRatio * 5f);
+                bobOffset = new Vector3(
+                    Mathf.Cos(_bobTimer * 0.5f) * 0.009f * speedRatio,
+                    Mathf.Sin(_bobTimer) * 0.008f * speedRatio,
+                    0f
+                );
+            }
+
+            Vector3 targetPos = _isReloading
+                ? _holderBasePos + new Vector3(0f, -0.22f, 0.05f)
+                : _holderBasePos + bobOffset;
+
+            Quaternion targetRot = _holderBaseRot;
+            if (_inspectTimer > 0f)
+            {
+                _inspectTimer -= Time.deltaTime;
+                if (ActiveWeapon != null && ActiveWeapon.def.id == WeaponId.Knife)
+                {
+                    // Karambit finger-ring spin!
+                    targetPos += new Vector3(-0.05f, 0.04f, 0.03f);
+                    float spinAngle = _inspectTimer * 720f;
+                    targetRot = _holderBaseRot * Quaternion.Euler(0f, -20f, spinAngle);
+                }
+                else
+                {
+                    targetPos += new Vector3(-0.08f, 0.03f, 0.04f);
+                    targetRot = _holderBaseRot * Quaternion.Euler(-12f, -48f, 26f);
+                }
+            }
+
+            weaponHolder.localPosition = Vector3.Lerp(weaponHolder.localPosition, targetPos, 12f * Time.deltaTime);
+            weaponHolder.localRotation = Quaternion.Slerp(weaponHolder.localRotation, targetRot, 14f * Time.deltaTime);
+        }
+
+        private void TriggerMuzzleFlash(float forwardOffset)
+        {
+            if (_muzzleFlashObj == null && weaponHolder != null)
+            {
+                _muzzleFlashObj = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                _muzzleFlashObj.name = "MuzzleFlash";
+                Destroy(_muzzleFlashObj.GetComponent<Collider>());
+                _muzzleFlashObj.transform.SetParent(weaponHolder, false);
+                _muzzleFlashObj.transform.localScale = new Vector3(0.11f, 0.11f, 0.16f);
+
+                Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+                if (shader == null) shader = Shader.Find("Unlit/Color");
+                if (shader == null) shader = Shader.Find("Standard");
+                Material flashMat = new Material(shader);
+                flashMat.color = new Color(1f, 0.78f, 0.25f);
+                _muzzleFlashObj.GetComponent<Renderer>().sharedMaterial = flashMat;
+            }
+
+            if (_muzzleFlashObj != null)
+            {
+                _muzzleFlashObj.transform.localPosition = new Vector3(0f, 0.03f, forwardOffset);
+                _muzzleFlashObj.transform.localRotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+                _muzzleFlashObj.SetActive(true);
+                _muzzleFlashHideTime = Time.time + 0.045f;
+            }
+        }
+
+        private void UpdateDynamicCrosshair()
+        {
+            if (_hud == null || ActiveWeapon == null) return;
+            float moveFactor = _movement != null ? _movement.MovementInaccuracyFactor : 0f;
+            float gap = ActiveWeapon.def.isMelee ? 4f : (6f + moveFactor * 22f + _recoilBloom * 6f);
+            _hud.SetCrosshairGap(gap, !ActiveWeapon.def.hasScope || _scopeLevel == 0);
+        }
+
+        private void UpdateHUD()
+        {
+            if (_hud == null || ActiveWeapon == null) return;
+            _hud.UpdateWeaponInfo(ActiveWeapon.def.displayName, ActiveWeapon.magAmmo, ActiveWeapon.reserveAmmo, ActiveWeapon.def.isMelee);
+            string pName = _slots[0] != null ? _slots[0].def.displayName : "";
+            string sName = _slots[1] != null ? _slots[1].def.displayName : "";
+            _hud.UpdateWeaponSlots(pName, sName, _activeSlot);
+        }
+
+        private void EnsureViewModelMaterials()
+        {
+            if (_matSteel != null) return;
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) shader = Shader.Find("Standard");
+
+            _matSteel = MakeMat(shader, new Color(0.15f, 0.16f, 0.18f), 0.65f);
+            _matChrome = MakeMat(shader, new Color(0.76f, 0.78f, 0.82f), 0.88f);
+            _matPolymer = MakeMat(shader, new Color(0.10f, 0.10f, 0.11f), 0.25f);
+            _matWood = MakeMat(shader, new Color(0.52f, 0.28f, 0.12f), 0.25f);
+            _matBakelite = MakeMat(shader, new Color(0.58f, 0.24f, 0.10f), 0.35f);
+            _matAwpGreen = MakeMat(shader, new Color(0.22f, 0.31f, 0.20f), 0.25f);
+            _matSleeve = MakeMat(shader, new Color(0.15f, 0.20f, 0.29f), 0.10f);
+            _matGlove = MakeMat(shader, new Color(0.12f, 0.12f, 0.13f), 0.15f);
+            _matLens = MakeMat(shader, new Color(0.08f, 0.22f, 0.42f), 0.95f);
+
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit");
+            if (unlit == null) unlit = Shader.Find("Unlit/Color");
+            if (unlit == null) unlit = shader;
+            _matTracer = new Material(unlit);
+            _matTracer.color = new Color(1f, 0.88f, 0.42f, 0.85f);
+        }
+
+        private Material MakeMat(Shader shader, Color color, float smoothness)
+        {
+            Material m = new Material(shader);
+            m.color = color;
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
+            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
+            return m;
+        }
+
+        private GameObject CreateVMPart(PrimitiveType type, string partName, Transform parent, Vector3 localPos, Vector3 localScale, Quaternion localRot, Material mat)
+        {
+            GameObject go = GameObject.CreatePrimitive(type);
+            go.name = partName;
+            Destroy(go.GetComponent<Collider>());
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = localScale;
+            go.transform.localRotation = localRot;
+            go.GetComponent<Renderer>().sharedMaterial = mat;
+            return go;
+        }
+
+        private GameObject CreateProceduralViewModel(WeaponDefinition def)
+        {
+            if (weaponHolder == null) return null;
+            EnsureViewModelMaterials();
+
+            Material skinMat = WeaponSkinManager.GetSkinMaterial(WeaponSkinManager.ActiveSkin);
+            Material glockSlideMat = skinMat != null ? skinMat : _matSteel;
+            Material deagleBodyMat = skinMat != null ? skinMat : _matChrome;
+            Material m4BodyMat = skinMat != null ? skinMat : _matPolymer;
+            Material akBodyMat = skinMat != null ? skinMat : _matSteel;
+            Material awpChassisMat = skinMat != null ? skinMat : _matAwpGreen;
+            Material karambitBladeMat = skinMat != null ? skinMat : _matChrome;
+
+            GameObject root = new GameObject("VM_" + def.id);
+            root.transform.SetParent(weaponHolder, false);
+
+            CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_R", root.transform, new Vector3(0.07f, -0.14f, -0.22f), new Vector3(0.075f, 0.075f, 0.34f), Quaternion.Euler(22f, -16f, 0f), _matSleeve);
+            CreateVMPart(PrimitiveType.Cube, "CT_Glove_R", root.transform, new Vector3(0.01f, -0.06f, -0.01f), new Vector3(0.065f, 0.065f, 0.09f), Quaternion.Euler(14f, 0f, 0f), _matGlove);
+
+            if (def.id == WeaponId.Knife)
+            {
+                // Sleek Procedural Curved CS2 Karambit (Custom Curved Blade Mesh + Hollow Ring + Ergonomic Grip)
+                GameObject kRoot = new GameObject("KarambitMeshRoot");
+                kRoot.transform.SetParent(root.transform, false);
+                kRoot.transform.localPosition = new Vector3(-0.02f, -0.02f, 0.08f);
+                kRoot.transform.localRotation = Quaternion.Euler(10f, -18f, 12f);
+
+                // Hollow Finger Ring (8-segment torus approximation)
+                for (int s = 0; s < 8; s++)
+                {
+                    float a = (s / 8f) * Mathf.PI * 2f;
+                    Vector3 rPos = new Vector3(0f, -0.045f + Mathf.Sin(a) * 0.024f, -0.055f + Mathf.Cos(a) * 0.024f);
+                    CreateVMPart(PrimitiveType.Cube, "Ring_" + s, kRoot.transform, rPos, new Vector3(0.012f, 0.010f, 0.018f), Quaternion.Euler(a * Mathf.Rad2Deg, 0f, 0f), _matSteel);
+                }
+
+                // Curved Ergonomic Reverse-Grip Handle (3 smooth overlapping segments)
+                CreateVMPart(PrimitiveType.Cube, "Grip1", kRoot.transform, new Vector3(0f, -0.036f, -0.012f), new Vector3(0.018f, 0.026f, 0.046f), Quaternion.Euler(-16f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Grip2", kRoot.transform, new Vector3(0f, -0.018f, 0.028f), new Vector3(0.019f, 0.027f, 0.048f), Quaternion.Euler(-28f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Grip3", kRoot.transform, new Vector3(0f, 0.006f, 0.064f), new Vector3(0.018f, 0.028f, 0.042f), Quaternion.Euler(-10f, 0f, 0f), _matPolymer);
+
+                // Continuous Procedural Curved Claw Blade Mesh!
+                GameObject bladeObj = new GameObject("Karambit_CurvedBlade");
+                bladeObj.transform.SetParent(kRoot.transform, false);
+                bladeObj.transform.localPosition = new Vector3(0f, 0.014f, 0.082f);
+                MeshFilter mf = bladeObj.AddComponent<MeshFilter>();
+                MeshRenderer mr = bladeObj.AddComponent<MeshRenderer>();
+                mf.sharedMesh = BuildKarambitBladeMesh();
+                mr.sharedMaterial = karambitBladeMat;
+            }
+            else if (def.id == WeaponId.Glock)
+            {
+                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.01f, 0.09f), new Vector3(0.044f, 0.032f, 0.23f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Slide", root.transform, new Vector3(0f, 0.022f, 0.09f), new Vector3(0.042f, 0.036f, 0.24f), Quaternion.identity, glockSlideMat);
+                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.07f, 0.00f), new Vector3(0.042f, 0.11f, 0.058f), Quaternion.Euler(16f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "MagBase", root.transform, new Vector3(0f, -0.125f, -0.015f), new Vector3(0.044f, 0.016f, 0.062f), Quaternion.Euler(16f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.044f, 0.195f), new Vector3(0.008f, 0.010f, 0.012f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "RearSight", root.transform, new Vector3(0f, 0.044f, -0.015f), new Vector3(0.024f, 0.010f, 0.012f), Quaternion.identity, _matChrome);
+            }
+            else if (def.id == WeaponId.Deagle)
+            {
+                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.008f, 0.12f), new Vector3(0.048f, 0.032f, 0.28f), Quaternion.identity, deagleBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "HeavySlide", root.transform, new Vector3(0f, 0.026f, 0.13f), new Vector3(0.046f, 0.044f, 0.31f), Quaternion.identity, deagleBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "BarrelTip", root.transform, new Vector3(0f, 0.028f, 0.295f), new Vector3(0.038f, 0.038f, 0.05f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.075f, 0.005f), new Vector3(0.046f, 0.12f, 0.066f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.054f, 0.27f), new Vector3(0.009f, 0.012f, 0.016f), Quaternion.identity, _matSteel);
+            }
+            else if (def.id == WeaponId.M4A4)
+            {
+                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f), _matSleeve);
+                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity, _matGlove);
+
+                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.008f, 0.08f), new Vector3(0.058f, 0.085f, 0.28f), Quaternion.identity, m4BodyMat);
+                CreateVMPart(PrimitiveType.Cube, "QuadRail", root.transform, new Vector3(0f, 0.015f, 0.33f), new Vector3(0.054f, 0.060f, 0.24f), Quaternion.identity, m4BodyMat);
+                CreateVMPart(PrimitiveType.Cube, "CarryHandle", root.transform, new Vector3(0f, 0.068f, 0.07f), new Vector3(0.034f, 0.036f, 0.20f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, 0.002f, -0.17f), new Vector3(0.046f, 0.088f, 0.22f), Quaternion.identity, m4BodyMat);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.016f, 0.54f), new Vector3(0.022f, 0.14f, 0.022f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSightTriangle", root.transform, new Vector3(0f, 0.052f, 0.49f), new Vector3(0.018f, 0.055f, 0.028f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.10f, 0.13f), new Vector3(0.036f, 0.16f, 0.066f), Quaternion.Euler(8f, 0f, 0f), _matSteel);
+            }
+            else if (def.id == WeaponId.AK47)
+            {
+                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f), _matSleeve);
+                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.23f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity, _matGlove);
+
+                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.005f, 0.08f), new Vector3(0.058f, 0.082f, 0.30f), Quaternion.identity, akBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "DustCover", root.transform, new Vector3(0f, 0.052f, 0.07f), new Vector3(0.050f, 0.022f, 0.26f), Quaternion.identity, akBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "WoodStock", root.transform, new Vector3(0f, -0.025f, -0.17f), new Vector3(0.048f, 0.085f, 0.24f), Quaternion.Euler(6f, 0f, 0f), skinMat != null ? skinMat : _matWood);
+                CreateVMPart(PrimitiveType.Cube, "WoodHandguard", root.transform, new Vector3(0f, 0.002f, 0.33f), new Vector3(0.054f, 0.065f, 0.22f), Quaternion.identity, skinMat != null ? skinMat : _matWood);
+                CreateVMPart(PrimitiveType.Cylinder, "GasTube", root.transform, new Vector3(0f, 0.042f, 0.34f), new Vector3(0.024f, 0.11f, 0.024f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.015f, 0.54f), new Vector3(0.022f, 0.15f, 0.022f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSightPost", root.transform, new Vector3(0f, 0.045f, 0.62f), new Vector3(0.016f, 0.045f, 0.018f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "PistolGrip", root.transform, new Vector3(0f, -0.065f, -0.01f), new Vector3(0.042f, 0.095f, 0.052f), Quaternion.Euler(18f, 0f, 0f), _matWood);
+                CreateVMPart(PrimitiveType.Cube, "Mag_Upper", root.transform, new Vector3(0f, -0.09f, 0.13f), new Vector3(0.038f, 0.12f, 0.068f), Quaternion.Euler(14f, 0f, 0f), _matBakelite);
+                CreateVMPart(PrimitiveType.Cube, "Mag_Lower", root.transform, new Vector3(0f, -0.18f, 0.16f), new Vector3(0.036f, 0.10f, 0.064f), Quaternion.Euler(28f, 0f, 0f), _matBakelite);
+            }
+            else if (def.id == WeaponId.AWP)
+            {
+                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f), _matSleeve);
+                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.25f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity, _matGlove);
+
+                CreateVMPart(PrimitiveType.Cube, "Chassis", root.transform, new Vector3(0f, -0.005f, 0.16f), new Vector3(0.062f, 0.078f, 0.46f), Quaternion.identity, awpChassisMat);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.02f, -0.18f), new Vector3(0.054f, 0.088f, 0.26f), Quaternion.identity, awpChassisMat);
+                CreateVMPart(PrimitiveType.Cube, "CheekRest", root.transform, new Vector3(0f, 0.035f, -0.18f), new Vector3(0.050f, 0.028f, 0.14f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "HeavyBarrel", root.transform, new Vector3(0f, 0.022f, 0.56f), new Vector3(0.028f, 0.26f, 0.028f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "MuzzleBrake", root.transform, new Vector3(0f, 0.022f, 0.83f), new Vector3(0.036f, 0.036f, 0.06f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.055f, 0.12f), new Vector3(0.044f, 0.055f, 0.095f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "BoltHandle", root.transform, new Vector3(0.042f, 0.025f, 0.03f), new Vector3(0.015f, 0.035f, 0.015f), Quaternion.Euler(0f, 0f, 90f), _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "ScopeMount_F", root.transform, new Vector3(0f, 0.048f, 0.20f), new Vector3(0.026f, 0.035f, 0.025f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "ScopeMount_R", root.transform, new Vector3(0f, 0.048f, 0.06f), new Vector3(0.026f, 0.035f, 0.025f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeTube", root.transform, new Vector3(0f, 0.082f, 0.13f), new Vector3(0.044f, 0.14f, 0.044f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeBell", root.transform, new Vector3(0f, 0.082f, 0.27f), new Vector3(0.058f, 0.045f, 0.058f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeLens", root.transform, new Vector3(0f, 0.082f, -0.012f), new Vector3(0.038f, 0.005f, 0.038f), Quaternion.Euler(90f, 0f, 0f), _matLens);
+            }
+
+            return root;
+        }
+
+        /// <summary>
+        /// Generates a smooth, continuous 3D curved Karambit claw blade mesh with beveled thickness and UVs for skins.
+        /// </summary>
+        private Mesh BuildKarambitBladeMesh()
+        {
+            const int segs = 12;
+            Mesh mesh = new Mesh { name = "ProceduralKarambitBlade" };
+            var verts = new System.Collections.Generic.List<Vector3>();
+            var uvs = new System.Collections.Generic.List<Vector2>();
+            var tris = new System.Collections.Generic.List<int>();
+
+            // Swept arc from handle forward (+Z) then curving sharply downward (-Y) like a real Karambit claw
+            for (int i = 0; i <= segs; i++)
+            {
+                float t = (float)i / segs;
+                float angle = t * 1.48f; // ~85 degree claw sweep
+                float rOuter = 0.145f;
+                float bladeWidth = Mathf.Lerp(0.036f, 0.002f, Mathf.Pow(t, 1.35f));
+                float halfThick = Mathf.Lerp(0.0045f, 0.0008f, t);
+
+                // Arc center is below the blade base so outer spine curves forward & down
+                Vector3 spine = new Vector3(0f, -rOuter + Mathf.Cos(angle) * rOuter, Mathf.Sin(angle) * rOuter);
+                Vector3 inward = new Vector3(0f, -Mathf.Cos(angle), -Mathf.Sin(angle));
+                Vector3 edge = spine + inward * bladeWidth;
+
+                // 4 verts per ring: spine-left, spine-right, edge-left (razor), edge-right (razor)
+                verts.Add(spine + new Vector3(-halfThick, 0f, 0f));
+                verts.Add(spine + new Vector3( halfThick, 0f, 0f));
+                verts.Add(edge  + new Vector3(-halfThick * 0.25f, 0f, 0f));
+                verts.Add(edge  + new Vector3( halfThick * 0.25f, 0f, 0f));
+
+                uvs.Add(new Vector2(t, 1f));
+                uvs.Add(new Vector2(t, 1f));
+                uvs.Add(new Vector2(t, 0f));
+                uvs.Add(new Vector2(t, 0f));
+            }
+
+            for (int i = 0; i < segs; i++)
+            {
+                int b = i * 4;
+                int n = (i + 1) * 4;
+
+                // Left face (spineL -> edgeL)
+                tris.Add(b + 0); tris.Add(n + 0); tris.Add(n + 2);
+                tris.Add(b + 0); tris.Add(n + 2); tris.Add(b + 2);
+
+                // Right face (spineR -> edgeR)
+                tris.Add(b + 1); tris.Add(n + 3); tris.Add(n + 1);
+                tris.Add(b + 1); tris.Add(b + 3); tris.Add(n + 3);
+
+                // Top spine (spineL -> spineR)
+                tris.Add(b + 0); tris.Add(b + 1); tris.Add(n + 1);
+                tris.Add(b + 0); tris.Add(n + 1); tris.Add(n + 0);
+
+                // Inner razor edge (edgeL -> edgeR)
+                tris.Add(b + 2); tris.Add(n + 2); tris.Add(n + 3);
+                tris.Add(b + 2); tris.Add(n + 3); tris.Add(b + 3);
+            }
+
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+    }
+}

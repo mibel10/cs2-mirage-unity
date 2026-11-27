@@ -1,0 +1,538 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using UnityEngine;
+using CS2Prototype.AI;
+using CS2Prototype.Audio;
+using CS2Prototype.Combat;
+using CS2Prototype.Player;
+using CS2Prototype.UI;
+using CS2Prototype.Weapons;
+
+namespace CS2Prototype.Core
+{
+    public class GameManager : MonoBehaviour
+    {
+        [Header("Prefabs & Spawn Points")]
+        public GameObject botPrefab;
+        public Transform playerSpawnPoint;
+        public Transform[] botSpawnPoints;
+        public Transform[] waypoints;
+
+        [Header("Defuse Gamemode Sites")]
+        public Transform bombSiteA;
+        public Transform bombSiteB;
+
+        [Header("Match Settings")]
+        public int startingMoney = 800;
+        public int maxMoney = 16000;
+        public int killReward = 300;
+        public int roundWinReward = 3250;
+        public int roundLossReward = 1400;
+        public float roundDuration = 115f;
+        public int botsPerRound = 5;
+        public bool startInMainMenu = true;
+
+        private float _botInaccuracyDeg = 3.5f;
+        private float _botFireInterval = 0.52f;
+
+        public int PlayerMoney { get; private set; }
+        public int RoundNumber { get; private set; }
+        public int CtScore { get; private set; }
+        public int TScore { get; private set; }
+
+        private int _playerKills;
+        private int _playerDeaths;
+        private int _playerHeadshots;
+        private readonly Dictionary<string, int> _botKills = new Dictionary<string, int>();
+        private readonly Dictionary<string, int> _botDeaths = new Dictionary<string, int>();
+
+        private float _roundTimer;
+        private bool _roundActive;
+        private readonly List<GameObject> _activeBots = new List<GameObject>();
+        private int _aliveBots;
+        private int _killsThisRound;
+        private float _lastPlayerHealth = 100f;
+        private PlantedBomb _plantedBomb;
+
+        private PlayerMovement _playerMovement;
+        private HealthSystem _playerHealth;
+        private WeaponController _weaponController;
+        private HUDController _hud;
+        private ProceduralAudio _audio;
+
+        private void Start()
+        {
+            _playerMovement = FindFirstObjectByType<PlayerMovement>();
+            _weaponController = FindFirstObjectByType<WeaponController>();
+            _hud = FindFirstObjectByType<HUDController>();
+            _audio = FindFirstObjectByType<ProceduralAudio>();
+
+            if (_playerMovement != null)
+            {
+                _playerHealth = _playerMovement.GetComponent<HealthSystem>();
+                if (_playerHealth != null)
+                {
+                    _playerHealth.OnHealthChanged += HandlePlayerHealthChanged;
+                    _playerHealth.OnDied += HandlePlayerDied;
+                }
+            }
+
+            PlayerMoney = startingMoney;
+            _hud?.UpdateMoney(PlayerMoney);
+
+            if (!startInMainMenu)
+            {
+                StartMatch(botsPerRound, _botInaccuracyDeg, _botFireInterval);
+            }
+        }
+
+        public void StartMatch(int botCount, float botInaccuracyDeg, float botFireInterval)
+        {
+            StopAllCoroutines();
+            botsPerRound = botCount;
+            _botInaccuracyDeg = botInaccuracyDeg;
+            _botFireInterval = botFireInterval;
+            RoundNumber = 0;
+            CtScore = 0;
+            TScore = 0;
+            _playerKills = 0;
+            _playerDeaths = 0;
+            _playerHeadshots = 0;
+            _botKills.Clear();
+            _botDeaths.Clear();
+            PlayerMoney = startingMoney;
+            _hud?.UpdateMoney(PlayerMoney);
+            StartRound(true);
+        }
+
+        public void ReturnToMainMenu()
+        {
+            StopAllCoroutines();
+            _roundActive = false;
+            _playerMovement?.SetMovementFrozen(false);
+            ClearRoundEntities();
+        }
+
+        private void ClearRoundEntities()
+        {
+            foreach (GameObject bot in _activeBots)
+            {
+                if (bot != null) Destroy(bot);
+            }
+            _activeBots.Clear();
+            _aliveBots = 0;
+
+            if (_plantedBomb != null)
+            {
+                Destroy(_plantedBomb.gameObject);
+                _plantedBomb = null;
+            }
+
+            foreach (DroppedWeapon dw in FindObjectsByType<DroppedWeapon>(FindObjectsSortMode.None))
+            {
+                if (dw != null) Destroy(dw.gameObject);
+            }
+
+            _hud?.SetDefuseProgress(false, 0f);
+            _hud?.SetInteractionPrompt("");
+        }
+
+        private void OnDestroy()
+        {
+            if (_playerHealth != null)
+            {
+                _playerHealth.OnHealthChanged -= HandlePlayerHealthChanged;
+                _playerHealth.OnDied -= HandlePlayerDied;
+            }
+        }
+
+        private void Update()
+        {
+            if (!_roundActive) return;
+
+            bool bombPlanted = _plantedBomb != null && !_plantedBomb.IsFinished;
+            float displayTime = bombPlanted ? _plantedBomb.TimeRemaining : _roundTimer;
+
+            if (!bombPlanted)
+            {
+                _roundTimer -= Time.deltaTime;
+                if (_roundTimer <= 0f)
+                {
+                    EndRound(true, "TIME EXPIRED — COUNTER-TERRORISTS WIN!");
+                    return;
+                }
+            }
+
+            UpdateInteractionAndDefuse();
+            RefreshScoreboards(displayTime, bombPlanted);
+        }
+
+        private void UpdateInteractionAndDefuse()
+        {
+            if (_playerMovement == null || (_playerHealth != null && _playerHealth.IsDead))
+            {
+                _hud?.SetInteractionPrompt("");
+                _hud?.SetDefuseProgress(false, 0f);
+                return;
+            }
+
+            // Priority 1: Defuse planted C4
+            if (_plantedBomb != null && !_plantedBomb.IsFinished)
+            {
+                float dist = Vector3.Distance(_playerMovement.transform.position, _plantedBomb.transform.position);
+                if (dist <= 3.5f)
+                {
+                    bool holdingE = CrossPlatformInput.GetInteractHeld();
+                    _plantedBomb.UpdateDefuse(holdingE, Time.deltaTime);
+                    _hud?.SetInteractionPrompt(holdingE ? "DEFUSING BOMB..." : "HOLD [E] / [X] TO DEFUSE BOMB");
+                    _hud?.SetDefuseProgress(holdingE, _plantedBomb.DefuseProgress);
+                    return;
+                }
+                else
+                {
+                    _plantedBomb.UpdateDefuse(false, Time.deltaTime);
+                    _hud?.SetDefuseProgress(false, 0f);
+                }
+            }
+            else
+            {
+                _hud?.SetDefuseProgress(false, 0f);
+            }
+
+            // Priority 2: Nearby dropped weapon on the floor
+            if (_weaponController != null)
+            {
+                DroppedWeapon nearby = _weaponController.FindNearestDroppedWeapon(3.0f);
+                if (nearby != null)
+                {
+                    _hud?.SetInteractionPrompt($"PRESS [E] TO PICK UP {nearby.displayName.ToUpper()}");
+                    return;
+                }
+            }
+
+            _hud?.SetInteractionPrompt("");
+        }
+
+        private void RefreshScoreboards(float displayTime, bool bombPlanted)
+        {
+            int ctAlive = (_playerHealth != null && !_playerHealth.IsDead) ? 1 : 0;
+            _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, ctAlive, _aliveBots, bombPlanted);
+
+            StringBuilder ctSb = new StringBuilder();
+            string pStatus = ctAlive == 1 ? "<color=#55EE77>ALIVE</color>" : "<color=#FF5555>DEAD</color>";
+            ctSb.AppendLine($"You (CT)            K: {_playerKills}   D: {_playerDeaths}   HS: {_playerHeadshots}   ${PlayerMoney}   [{pStatus}]");
+
+            StringBuilder tSb = new StringBuilder();
+            for (int i = 0; i < _activeBots.Count; i++)
+            {
+                GameObject bot = _activeBots[i];
+                if (bot == null) continue;
+                string bName = bot.name;
+                int bk = _botKills.TryGetValue(bName, out int kv) ? kv : 0;
+                int bd = _botDeaths.TryGetValue(bName, out int dv) ? dv : 0;
+                HealthSystem bh = bot.GetComponent<HealthSystem>();
+                BotAI ai = bot.GetComponent<BotAI>();
+                bool alive = bh != null && !bh.IsDead;
+                string tag = !alive ? "<color=#FF5555>DEAD</color>" : (ai != null && ai.isBombCarrier ? "<color=#E59819>ALIVE [C4]</color>" : "<color=#55EE77>ALIVE</color>");
+                tSb.AppendLine($"{bName,-18}  K: {bk}   D: {bd}   [{tag}]");
+            }
+
+            _hud?.UpdateTabScoreboard(CtScore, TScore, ctSb.ToString(), tSb.ToString());
+        }
+
+        public bool SpendMoney(int amount)
+        {
+            if (PlayerMoney < amount) return false;
+            PlayerMoney -= amount;
+            _hud?.UpdateMoney(PlayerMoney);
+            return true;
+        }
+
+        public void AddMoney(int amount)
+        {
+            PlayerMoney = Mathf.Min(maxMoney, PlayerMoney + amount);
+            _hud?.UpdateMoney(PlayerMoney);
+        }
+
+        private void StartRound(bool isFirstRound)
+        {
+            RoundNumber++;
+            _roundTimer = roundDuration;
+            _roundActive = false;
+            _killsThisRound = 0;
+            _hud?.UpdateRoundKills(0);
+
+            // Reset Player
+            if (_playerMovement != null && playerSpawnPoint != null)
+            {
+                _playerMovement.TeleportTo(playerSpawnPoint.position, playerSpawnPoint.rotation);
+                _playerMovement.SetInputEnabled(true);
+                _playerMovement.SetMovementFrozen(false);
+                if (_playerMovement.cameraTransform != null)
+                {
+                    _playerMovement.cameraTransform.localPosition = new Vector3(0f, _playerMovement.standingCamY, 0f);
+                    _playerMovement.cameraTransform.localRotation = Quaternion.identity;
+                }
+            }
+
+            if (_weaponController != null)
+            {
+                _weaponController.SetCanShoot(true);
+            }
+
+            if (_playerHealth != null)
+            {
+                float keptArmor = (!isFirstRound && !_playerHealth.IsDead) ? _playerHealth.CurrentArmor : 0f;
+                _lastPlayerHealth = _playerHealth.maxHealth;
+                _playerHealth.ResetHealth(keptArmor);
+            }
+
+            if (_weaponController != null)
+            {
+                if (isFirstRound)
+                    _weaponController.ResetToPistolOnly();
+                else
+                    _weaponController.RefillAllAmmo();
+            }
+
+            ClearRoundEntities();
+            RefreshScoreboards(_roundTimer, false);
+            _hud?.UpdateMoney(PlayerMoney);
+
+            StartCoroutine(FreezeTimeRoutine());
+        }
+
+        private IEnumerator FreezeTimeRoutine()
+        {
+            _playerMovement?.SetMovementFrozen(true);
+
+            for (int sec = 3; sec >= 1; sec--)
+            {
+                _hud?.ShowRoundBanner($"FREEZE TIME: {sec}  (Press [B] to Buy)", new Color(0.95f, 0.72f, 0.22f));
+                _audio?.PlaySound(SoundType.ScopeClick, 0.5f);
+                yield return new WaitForSeconds(1f);
+            }
+
+            _hud?.ShowRoundBanner("DEFEND BOMBSITES A & B!", new Color(0.35f, 0.78f, 1f));
+            _playerMovement?.SetMovementFrozen(false);
+            _roundActive = true;
+            SpawnBots();
+
+            yield return new WaitForSeconds(1.5f);
+            if (_roundActive && _plantedBomb == null) _hud?.ShowRoundBanner("", Color.white);
+        }
+
+        private void SpawnBots()
+        {
+            if (botPrefab == null || botSpawnPoints == null || botSpawnPoints.Length == 0) return;
+
+            int count = Mathf.Min(botsPerRound, botSpawnPoints.Length);
+            int carrierIdx = Random.Range(0, count);
+            bool targetA = Random.value > 0.45f;
+            Transform chosenSite = targetA ? bombSiteA : bombSiteB;
+            string siteName = targetA ? "A" : "B";
+
+            for (int i = 0; i < count; i++)
+            {
+                Transform sp = botSpawnPoints[i];
+                GameObject botObj = Instantiate(botPrefab, sp.position, sp.rotation);
+                _activeBots.Add(botObj);
+                _aliveBots++;
+
+                string botName = $"Bot_{i + 1}";
+                BotAI ai = botObj.GetComponent<BotAI>();
+                if (ai != null)
+                {
+                    ai.aimInaccuracyDeg = _botInaccuracyDeg;
+                    ai.fireInterval = _botFireInterval;
+                    ai.Initialize(botName, waypoints, _playerMovement != null ? _playerMovement.transform : null);
+
+                    if (i == carrierIdx && chosenSite != null)
+                    {
+                        ai.isBombCarrier = true;
+                        ai.targetBombsite = chosenSite;
+                        ai.targetSiteName = siteName;
+                        ai.OnBombPlantedByBot = HandleBombPlanted;
+                    }
+                }
+
+                HealthSystem botHealth = botObj.GetComponent<HealthSystem>();
+                if (botHealth != null)
+                {
+                    botHealth.ResetHealth(0f);
+                    botHealth.OnDied += HandleBotDied;
+                }
+            }
+        }
+
+        private void HandleBombPlanted(Vector3 plantPos, string siteName)
+        {
+            if (!_roundActive || _plantedBomb != null) return;
+
+            _plantedBomb = PlantedBomb.Spawn(plantPos, siteName);
+            _plantedBomb.OnExploded += HandleBombExploded;
+            _plantedBomb.OnDefused += HandleBombDefused;
+
+            _hud?.ShowRoundBanner($"THE BOMB HAS BEEN PLANTED AT SITE {siteName}!", new Color(1f, 0.25f, 0.20f));
+            _hud?.ShowWarningToast($"BOMB PLANTED AT SITE {siteName} — HOLD [E] TO DEFUSE!", new Color(1f, 0.35f, 0.25f), 4.5f);
+            StartCoroutine(ClearBannerAfter(2.8f));
+        }
+
+        private IEnumerator ClearBannerAfter(float delay)
+        {
+            yield return new WaitForSeconds(delay);
+            if (_roundActive) _hud?.ShowRoundBanner("", Color.white);
+        }
+
+        private void HandleBombDefused()
+        {
+            if (!_roundActive) return;
+            EndRound(true, "BOMB HAS BEEN DEFUSED — COUNTER-TERRORISTS WIN!");
+        }
+
+        private void HandleBombExploded()
+        {
+            if (!_roundActive) return;
+
+            Vector3 blastPos = _plantedBomb != null ? _plantedBomb.transform.position : Vector3.zero;
+            const float blastRadius = 32f;
+
+            // Deal lethal/heavy C4 blast damage to Player based on distance
+            if (_playerMovement != null && _playerHealth != null && !_playerHealth.IsDead)
+            {
+                float dist = Vector3.Distance(_playerMovement.transform.position, blastPos);
+                if (dist <= blastRadius)
+                {
+                    float dmg = Mathf.Lerp(500f, 35f, dist / blastRadius);
+                    _playerHealth.TakeDamage(dmg, "C4", "C4 Explosion", false);
+                }
+            }
+
+            // Also damage any nearby bots caught in the explosion
+            for (int i = 0; i < _activeBots.Count; i++)
+            {
+                if (_activeBots[i] == null) continue;
+                HealthSystem bh = _activeBots[i].GetComponent<HealthSystem>();
+                if (bh != null && !bh.IsDead)
+                {
+                    float d = Vector3.Distance(_activeBots[i].transform.position, blastPos);
+                    if (d <= blastRadius)
+                    {
+                        bh.TakeDamage(Mathf.Lerp(500f, 35f, d / blastRadius), "C4", "C4 Explosion", false);
+                    }
+                }
+            }
+
+            _hud?.TriggerDamageFlash();
+            if (_roundActive)
+            {
+                EndRound(false, "BOMB EXPLODED — TERRORISTS WIN!");
+            }
+        }
+
+        private void HandleBotDied(HealthSystem botHealth, string attacker, string weapon, bool isHeadshot)
+        {
+            botHealth.OnDied -= HandleBotDied;
+            _aliveBots = Mathf.Max(0, _aliveBots - 1);
+            _killsThisRound++;
+            _playerKills++;
+            if (isHeadshot) _playerHeadshots++;
+
+            string bName = botHealth.gameObject.name;
+            _botDeaths[bName] = (_botDeaths.TryGetValue(bName, out int d) ? d : 0) + 1;
+
+            BotAI ai = botHealth.GetComponent<BotAI>();
+            if (ai != null && ai.isBombCarrier && _plantedBomb == null)
+            {
+                ai.isBombCarrier = false;
+                _hud?.ShowWarningToast("BOMB CARRIER ELIMINATED!", new Color(0.35f, 0.85f, 1f), 3.0f);
+            }
+
+            AddMoney(killReward);
+            _audio?.PlaySound(SoundType.KillChime, 0.75f);
+            _hud?.UpdateRoundKills(_killsThisRound);
+            _hud?.AddKillfeedEntry(attacker, weapon, isHeadshot, bName);
+
+            if (_roundActive && _aliveBots == 0)
+            {
+                if (_plantedBomb != null && !_plantedBomb.IsFinished)
+                {
+                    _hud?.ShowWarningToast("ALL TERRORISTS ELIMINATED — DEFUSE THE BOMB!", new Color(1f, 0.75f, 0.22f), 4.0f);
+                }
+                else
+                {
+                    EndRound(true, "COUNTER-TERRORISTS WIN!");
+                }
+            }
+        }
+
+        private void HandlePlayerDied(HealthSystem playerHealth, string attacker, string weapon, bool isHeadshot)
+        {
+            // Immediately freeze movement, disable input & shooting, and drop camera view!
+            _playerMovement?.SetInputEnabled(false);
+            _playerMovement?.SetMovementFrozen(true);
+            _weaponController?.SetCanShoot(false);
+            if (_playerMovement != null && _playerMovement.cameraTransform != null)
+            {
+                _playerMovement.cameraTransform.localPosition = new Vector3(0f, 0.35f, 0f);
+                _playerMovement.cameraTransform.localRotation = Quaternion.Euler(0f, 0f, 38f);
+            }
+            _hud?.TriggerDamageFlash();
+
+            if (!_roundActive) return;
+            _playerDeaths++;
+            if (!string.IsNullOrEmpty(attacker) && attacker != "C4")
+            {
+                _botKills[attacker] = (_botKills.TryGetValue(attacker, out int k) ? k : 0) + 1;
+            }
+            _hud?.AddKillfeedEntry(attacker, weapon, isHeadshot, "You");
+            EndRound(false, attacker == "C4" ? "BOMB EXPLODED — TERRORISTS WIN!" : "YOU DIED — TERRORISTS WIN!");
+        }
+
+        private void HandlePlayerHealthChanged(float hp, float armor)
+        {
+            if (hp < _lastPlayerHealth)
+            {
+                _hud?.TriggerDamageFlash();
+            }
+            _lastPlayerHealth = hp;
+            _hud?.UpdateHealth(hp, armor);
+        }
+
+        private void EndRound(bool ctWon, string bannerMessage)
+        {
+            _roundActive = false;
+            _hud?.SetDefuseProgress(false, 0f);
+            _hud?.SetInteractionPrompt("");
+
+            if (ctWon)
+            {
+                CtScore++;
+                AddMoney(roundWinReward);
+                _hud?.ShowRoundBanner(bannerMessage, new Color(0.35f, 0.78f, 1f));
+                _hud?.ShowWarningToast("COUNTER-TERRORISTS WIN THE ROUND! (+$3250)", new Color(0.35f, 0.85f, 1f), 3.2f);
+            }
+            else
+            {
+                TScore++;
+                AddMoney(roundLossReward);
+                _hud?.ShowRoundBanner(bannerMessage, new Color(1f, 0.35f, 0.35f));
+                _hud?.ShowWarningToast("TERRORISTS WIN THE ROUND! (+$1400)", new Color(1f, 0.45f, 0.35f), 3.2f);
+            }
+
+            RefreshScoreboards(_roundTimer, _plantedBomb != null);
+            StartCoroutine(NextRoundRoutine(!ctWon));
+        }
+
+        private IEnumerator NextRoundRoutine(bool resetWeapons)
+        {
+            yield return new WaitForSeconds(3.5f);
+            if (resetWeapons && _weaponController != null)
+            {
+                _weaponController.ResetToPistolOnly();
+            }
+            StartRound(false);
+        }
+    }
+}

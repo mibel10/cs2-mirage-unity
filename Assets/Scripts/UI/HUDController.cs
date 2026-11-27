@@ -1,0 +1,466 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+using CS2Prototype.AI;
+using CS2Prototype.Core;
+using CS2Prototype.Player;
+
+namespace CS2Prototype.UI
+{
+    public class HUDController : MonoBehaviour
+    {
+        [Header("Crosshair & Feedback")]
+        public RectTransform crosshairTop;
+        public RectTransform crosshairBottom;
+        public RectTransform crosshairLeft;
+        public RectTransform crosshairRight;
+        public RectTransform crosshairDot;
+        public GameObject crosshairRoot;
+        public GameObject scopeOverlay;
+        public Image hitmarkerImage;
+        public Image damageVignetteImage;
+        public Text fpsCounterText;
+
+        [Header("Player Stats & CS2 Weapon HUD")]
+        public Text healthText;
+        public Image healthBarFill;
+        public Text armorText;
+        public Image armorBarFill;
+        public Text moneyText;
+        public Text weaponNameText;
+        public Text ammoText;
+        public Image ammoBarFill;
+        public Text weaponSlotsText;
+        public Image[] slotCardBgs;
+        public Text[] slotCardTexts;
+        public Text speedText;
+        public Text reloadPromptText;
+        public Text roundKillsText;
+
+        [Header("Top CS2 Scoreboard & Match Info")]
+        public Text roundText;
+        public Text timerText;
+        public Text scoreText;
+        public Text ctScoreText;
+        public Text tScoreText;
+        public Text ctAliveText;
+        public Text tAliveText;
+        public GameObject bombPlantedBadge;
+        public Text roundBannerText;
+
+        [Header("On-Screen Warnings & Prompts")]
+        public Text warningToastText;
+        public Text interactionPromptText;
+        public GameObject defuseBarRoot;
+        public Image defuseBarFill;
+
+        [Header("TAB Full Scoreboard")]
+        public GameObject tabScoreboardRoot;
+        public Text tabScoreboardHeaderText;
+        public Text tabCtRowsText;
+        public Text tabTRowsText;
+
+        [Header("Killfeed")]
+        public Text killfeedText;
+
+        [Header("CS2 Radar (Top-Left)")]
+        public RectTransform radarContainer;
+        public RectTransform radarPlayerArrow;
+        public RectTransform radarBombIcon;
+        public RectTransform[] radarBotDots;
+        public float radarRange = 42f;
+
+        private struct KillEntry
+        {
+            public string text;
+            public float expiresAt;
+        }
+
+        private readonly List<KillEntry> _killfeed = new List<KillEntry>();
+        private float _hitmarkerTimer;
+        private float _damageFlashAlpha;
+        private float _warningToastTimer;
+        private float _fpsTimer;
+        private int _fpsFrames;
+        private Transform _playerTransform;
+        private PlayerMovement _playerMovement;
+
+        private void Start()
+        {
+            GameSettingsManager.OnSettingsChanged += ApplyVisualSettings;
+            ApplyVisualSettings();
+        }
+
+        private void OnDestroy()
+        {
+            GameSettingsManager.OnSettingsChanged -= ApplyVisualSettings;
+        }
+
+        public void ApplyVisualSettings()
+        {
+            Color col = GameSettingsManager.CurrentCrosshairColor;
+            float size = GameSettingsManager.CrosshairSize;
+            float thick = GameSettingsManager.CrosshairThickness;
+
+            ApplyCrosshairBar(crosshairTop, new Vector2(thick, size), col);
+            ApplyCrosshairBar(crosshairBottom, new Vector2(thick, size), col);
+            ApplyCrosshairBar(crosshairLeft, new Vector2(size, thick), col);
+            ApplyCrosshairBar(crosshairRight, new Vector2(size, thick), col);
+
+            if (crosshairDot != null)
+            {
+                crosshairDot.gameObject.SetActive(GameSettingsManager.CrosshairDot);
+                crosshairDot.sizeDelta = new Vector2(thick + 1f, thick + 1f);
+                Image img = crosshairDot.GetComponent<Image>();
+                if (img != null) img.color = col;
+            }
+
+            if (fpsCounterText != null) fpsCounterText.gameObject.SetActive(GameSettingsManager.ShowFps);
+            if (speedText != null) speedText.gameObject.SetActive(GameSettingsManager.ShowSpeedometer);
+        }
+
+        private void ApplyCrosshairBar(RectTransform rt, Vector2 sizeDelta, Color color)
+        {
+            if (rt == null) return;
+            rt.sizeDelta = sizeDelta;
+            Image img = rt.GetComponent<Image>();
+            if (img != null) img.color = color;
+        }
+
+        private void Update()
+        {
+            if (_killfeed.Count > 0)
+            {
+                bool changed = false;
+                for (int i = _killfeed.Count - 1; i >= 0; i--)
+                {
+                    if (Time.time >= _killfeed[i].expiresAt)
+                    {
+                        _killfeed.RemoveAt(i);
+                        changed = true;
+                    }
+                }
+                if (changed) RefreshKillfeedText();
+            }
+
+            if (hitmarkerImage != null && _hitmarkerTimer > 0f)
+            {
+                _hitmarkerTimer -= Time.deltaTime;
+                if (_hitmarkerTimer <= 0f) hitmarkerImage.gameObject.SetActive(false);
+            }
+
+            if (damageVignetteImage != null && _damageFlashAlpha > 0f)
+            {
+                _damageFlashAlpha = Mathf.MoveTowards(_damageFlashAlpha, 0f, 1.8f * Time.deltaTime);
+                Color c = damageVignetteImage.color;
+                c.a = _damageFlashAlpha;
+                damageVignetteImage.color = c;
+            }
+
+            if (warningToastText != null && _warningToastTimer > 0f)
+            {
+                _warningToastTimer -= Time.deltaTime;
+                if (_warningToastTimer <= 0f) warningToastText.gameObject.SetActive(false);
+            }
+
+            if (tabScoreboardRoot != null)
+            {
+                tabScoreboardRoot.SetActive(CrossPlatformInput.GetScoreboardHeld());
+            }
+
+            UpdateRadar();
+            UpdateSpeedometer();
+            UpdateFpsCounter();
+        }
+
+        private void UpdateFpsCounter()
+        {
+            if (fpsCounterText == null || !GameSettingsManager.ShowFps) return;
+            _fpsFrames++;
+            _fpsTimer += Time.unscaledDeltaTime;
+            if (_fpsTimer >= 0.25f)
+            {
+                int fps = Mathf.RoundToInt(_fpsFrames / _fpsTimer);
+                fpsCounterText.text = $"FPS: {fps}";
+                fpsCounterText.color = fps >= 60 ? new Color(0.45f, 0.95f, 0.45f) : new Color(1f, 0.72f, 0.22f);
+                _fpsFrames = 0;
+                _fpsTimer = 0f;
+            }
+        }
+
+        public void ShowWarningToast(string message, Color color, float duration = 2.6f)
+        {
+            if (warningToastText == null) return;
+            warningToastText.text = message;
+            warningToastText.color = color;
+            warningToastText.gameObject.SetActive(true);
+            _warningToastTimer = duration;
+        }
+
+        public void SetInteractionPrompt(string prompt)
+        {
+            if (interactionPromptText == null) return;
+            bool show = !string.IsNullOrEmpty(prompt);
+            interactionPromptText.gameObject.SetActive(show);
+            if (show) interactionPromptText.text = prompt;
+        }
+
+        public void SetDefuseProgress(bool active, float progress01)
+        {
+            if (defuseBarRoot != null) defuseBarRoot.SetActive(active);
+            if (defuseBarFill != null) defuseBarFill.fillAmount = Mathf.Clamp01(progress01);
+        }
+
+        public void UpdateTopScoreboard(int roundNumber, float timeRemaining, int ctScore, int tScore, int ctAlive, int tAlive, bool bombPlanted)
+        {
+            UpdateRoundInfo(roundNumber, timeRemaining, ctScore, tScore);
+            if (ctScoreText != null) ctScoreText.text = ctScore.ToString();
+            if (tScoreText != null) tScoreText.text = tScore.ToString();
+            if (ctAliveText != null) ctAliveText.text = $"{ctAlive} ALIVE";
+            if (tAliveText != null) tAliveText.text = $"{tAlive} ALIVE";
+            if (bombPlantedBadge != null) bombPlantedBadge.SetActive(bombPlanted);
+            if (timerText != null) timerText.color = bombPlanted ? new Color(1f, 0.25f, 0.22f) : Color.white;
+        }
+
+        public void UpdateTabScoreboard(int ctScore, int tScore, string ctRows, string tRows)
+        {
+            if (tabScoreboardHeaderText != null)
+                tabScoreboardHeaderText.text = $"DE_MIRAGE  —  BOMB DEFUSAL   |   CT  {ctScore}  :  {tScore}  T";
+            if (tabCtRowsText != null) tabCtRowsText.text = ctRows;
+            if (tabTRowsText != null) tabTRowsText.text = tRows;
+        }
+
+        private void UpdateSpeedometer()
+        {
+            if (speedText == null) return;
+            if (_playerMovement == null) _playerMovement = FindFirstObjectByType<PlayerMovement>();
+            if (_playerMovement == null) return;
+
+            int uSpeed = Mathf.RoundToInt(_playerMovement.SourceUnitsSpeed);
+            speedText.text = $"{uSpeed} u/s";
+            speedText.color = uSpeed > 265 ? new Color(0.25f, 0.95f, 1f) : (uSpeed > 240 ? new Color(0.95f, 0.72f, 0.22f) : new Color(0.85f, 0.85f, 0.85f));
+        }
+
+        public void SetCrosshairGap(float dynamicGapPx, bool visible)
+        {
+            if (crosshairRoot != null) crosshairRoot.SetActive(visible);
+            if (!visible) return;
+
+            float baseGap = GameSettingsManager.CrosshairGap + (GameSettingsManager.CrosshairSize * 0.5f);
+            float finalGap = GameSettingsManager.CrosshairDynamic
+                ? baseGap + Mathf.Max(0f, dynamicGapPx - 6f)
+                : baseGap;
+
+            if (crosshairTop != null) crosshairTop.anchoredPosition = new Vector2(0f, finalGap);
+            if (crosshairBottom != null) crosshairBottom.anchoredPosition = new Vector2(0f, -finalGap);
+            if (crosshairLeft != null) crosshairLeft.anchoredPosition = new Vector2(-finalGap, 0f);
+            if (crosshairRight != null) crosshairRight.anchoredPosition = new Vector2(finalGap, 0f);
+        }
+
+        public void TriggerHitMarker(bool isHeadshot)
+        {
+            if (hitmarkerImage == null) return;
+            hitmarkerImage.color = isHeadshot ? new Color(1f, 0.22f, 0.22f, 0.95f) : new Color(1f, 1f, 1f, 0.85f);
+            hitmarkerImage.gameObject.SetActive(true);
+            _hitmarkerTimer = isHeadshot ? 0.16f : 0.10f;
+        }
+
+        public void TriggerDamageFlash()
+        {
+            _damageFlashAlpha = 0.42f;
+        }
+
+        public void SetScopeOverlay(bool active)
+        {
+            if (scopeOverlay != null) scopeOverlay.SetActive(active);
+        }
+
+        public void UpdateHealth(float hp, float armor)
+        {
+            if (healthText != null)
+            {
+                healthText.text = $"{Mathf.CeilToInt(hp)}";
+                healthText.color = hp <= 25f ? new Color(1f, 0.3f, 0.3f) : Color.white;
+            }
+            if (healthBarFill != null) healthBarFill.fillAmount = Mathf.Clamp01(hp / 100f);
+            if (armorText != null) armorText.text = $"{Mathf.CeilToInt(armor)}";
+            if (armorBarFill != null) armorBarFill.fillAmount = Mathf.Clamp01(armor / 100f);
+        }
+
+        public void UpdateMoney(int money)
+        {
+            if (moneyText != null) moneyText.text = $"${money}";
+        }
+
+        public void UpdateWeaponInfo(string weaponName, int mag, int reserve, bool isMelee = false)
+        {
+            if (weaponNameText != null) weaponNameText.text = weaponName.ToUpper();
+            if (ammoText != null) ammoText.text = isMelee ? "∞" : $"{mag}  /  {reserve}";
+            if (ammoBarFill != null)
+            {
+                ammoBarFill.fillAmount = isMelee ? 1f : Mathf.Clamp01(mag / 30f);
+            }
+        }
+
+        public void UpdateWeaponSlots(string primaryName, string secondaryName, int activeSlot)
+        {
+            string[] names = new string[]
+            {
+                string.IsNullOrEmpty(primaryName) ? "---" : primaryName.ToUpper(),
+                string.IsNullOrEmpty(secondaryName) ? "---" : secondaryName.ToUpper(),
+                "KARAMBIT"
+            };
+
+            if (slotCardBgs != null && slotCardTexts != null)
+            {
+                for (int i = 0; i < 3 && i < slotCardBgs.Length && i < slotCardTexts.Length; i++)
+                {
+                    bool active = (i == activeSlot);
+                    if (slotCardBgs[i] != null)
+                    {
+                        slotCardBgs[i].color = active
+                            ? new Color(0.90f, 0.58f, 0.12f, 0.85f)
+                            : new Color(0.06f, 0.08f, 0.11f, 0.68f);
+                    }
+                    if (slotCardTexts[i] != null)
+                    {
+                        slotCardTexts[i].text = $"[{i + 1}]  {names[i]}";
+                        slotCardTexts[i].color = active ? Color.white : new Color(0.75f, 0.78f, 0.82f);
+                    }
+                }
+            }
+
+            if (weaponSlotsText != null)
+            {
+                weaponSlotsText.text = "";
+            }
+        }
+
+        public void UpdateRoundKills(int killsThisRound)
+        {
+            if (roundKillsText == null) return;
+            if (killsThisRound <= 0)
+            {
+                roundKillsText.text = "";
+                return;
+            }
+            string icons = "";
+            for (int i = 0; i < killsThisRound; i++) icons += "★ ";
+            roundKillsText.text = $"<color=#E59819>{icons.Trim()}</color>";
+        }
+
+        public void SetReloading(bool reloading)
+        {
+            if (reloadPromptText != null) reloadPromptText.gameObject.SetActive(reloading);
+        }
+
+        public void UpdateRoundInfo(int roundNumber, float timeRemaining, int ctScore, int tScore)
+        {
+            if (roundText != null) roundText.text = $"RODADA {roundNumber}";
+            if (scoreText != null) scoreText.text = $"CT {ctScore}  -  {tScore} T";
+
+            if (timerText != null)
+            {
+                int total = Mathf.Max(0, Mathf.CeilToInt(timeRemaining));
+                int mins = total / 60;
+                int secs = total % 60;
+                timerText.text = $"{mins:00}:{secs:00}";
+            }
+        }
+
+        public void ShowRoundBanner(string message, Color color)
+        {
+            if (roundBannerText == null) return;
+            roundBannerText.gameObject.SetActive(!string.IsNullOrEmpty(message));
+            roundBannerText.text = message;
+            roundBannerText.color = color;
+        }
+
+        public void AddKillfeedEntry(string killer, string weapon, bool isHeadshot, string victim)
+        {
+            string hsTag = isHeadshot ? " <color=#FF4444>[HS]</color>" : "";
+            string line = $"{killer} [{weapon}]{hsTag} {victim}";
+            _killfeed.Add(new KillEntry { text = line, expiresAt = Time.time + 5.5f });
+            if (_killfeed.Count > 5) _killfeed.RemoveAt(0);
+            RefreshKillfeedText();
+        }
+
+        private void RefreshKillfeedText()
+        {
+            if (killfeedText == null) return;
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            for (int i = 0; i < _killfeed.Count; i++)
+            {
+                sb.AppendLine(_killfeed[i].text);
+            }
+            killfeedText.text = sb.ToString();
+        }
+
+        private void UpdateRadar()
+        {
+            if (radarContainer == null) return;
+
+            if (_playerTransform == null)
+            {
+                GameObject p = GameObject.FindWithTag("Player");
+                if (p != null) _playerTransform = p.transform;
+            }
+
+            float halfW = (radarContainer.rect.width * 0.5f) - 8f;
+            float halfH = (radarContainer.rect.height * 0.5f) - 8f;
+
+            // Plot Player on full top-down Mirage map (-42..+42 X, -40..+40 Z)
+            if (radarPlayerArrow != null && _playerTransform != null)
+            {
+                radarPlayerArrow.anchoredPosition = WorldToRadarPos(_playerTransform.position, halfW, halfH);
+                radarPlayerArrow.localRotation = Quaternion.Euler(0f, 0f, -_playerTransform.eulerAngles.y);
+            }
+
+            // Plot Planted C4 Icon if planted
+            if (radarBombIcon != null)
+            {
+                PlantedBomb bomb = FindFirstObjectByType<PlantedBomb>();
+                if (bomb != null && !bomb.IsFinished)
+                {
+                    radarBombIcon.gameObject.SetActive(true);
+                    radarBombIcon.anchoredPosition = WorldToRadarPos(bomb.transform.position, halfW, halfH);
+                }
+                else
+                {
+                    radarBombIcon.gameObject.SetActive(false);
+                }
+            }
+
+            // Plot Alive Bots on Mirage map
+            if (radarBotDots != null && radarBotDots.Length > 0)
+            {
+                BotAI[] bots = FindObjectsByType<BotAI>(FindObjectsSortMode.None);
+                int dotIdx = 0;
+
+                for (int i = 0; i < bots.Length && dotIdx < radarBotDots.Length; i++)
+                {
+                    BotAI bot = bots[i];
+                    if (bot == null) continue;
+                    var hs = bot.GetComponent<CS2Prototype.Combat.HealthSystem>();
+                    if (hs != null && hs.IsDead) continue;
+
+                    radarBotDots[dotIdx].gameObject.SetActive(true);
+                    radarBotDots[dotIdx].anchoredPosition = WorldToRadarPos(bot.transform.position, halfW, halfH);
+                    dotIdx++;
+                }
+
+                for (int i = dotIdx; i < radarBotDots.Length; i++)
+                {
+                    if (radarBotDots[i] != null) radarBotDots[i].gameObject.SetActive(false);
+                }
+            }
+        }
+
+        private Vector2 WorldToRadarPos(Vector3 worldPos, float halfW, float halfH)
+        {
+            float nx = Mathf.Clamp(worldPos.x / 42f, -1f, 1f);
+            float ny = Mathf.Clamp(worldPos.z / 40f, -1f, 1f);
+            return new Vector2(nx * halfW, ny * halfH);
+        }
+    }
+}
