@@ -5,6 +5,7 @@ using UnityEngine;
 using CS2Prototype.AI;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
+using CS2Prototype.Multiplayer;
 using CS2Prototype.Player;
 using CS2Prototype.UI;
 using CS2Prototype.Weapons;
@@ -40,6 +41,8 @@ namespace CS2Prototype.Core
         public int RoundNumber { get; private set; }
         public int CtScore { get; private set; }
         public int TScore { get; private set; }
+        public bool IsOnlineMatch { get; private set; }
+        private string _onlineTeam = "CT";
 
         private int _playerKills;
         private int _playerDeaths;
@@ -90,6 +93,8 @@ namespace CS2Prototype.Core
         public void StartMatch(int botCount, float botInaccuracyDeg, float botFireInterval)
         {
             StopAllCoroutines();
+            IsOnlineMatch = false;
+            OnlineMultiplayerManager.Instance?.Disconnect();
             botsPerRound = botCount;
             _botInaccuracyDeg = botInaccuracyDeg;
             _botFireInterval = botFireInterval;
@@ -106,10 +111,72 @@ namespace CS2Prototype.Core
             StartRound(true);
         }
 
+        public void StartOnlineMatch(string team)
+        {
+            StopAllCoroutines();
+            IsOnlineMatch = true;
+            _onlineTeam = team == "T" ? "T" : "CT";
+            RoundNumber = 1;
+            CtScore = 0;
+            TScore = 0;
+            _roundTimer = 600f;
+            _roundActive = true;
+            PlayerMoney = 6000;
+            ClearRoundEntities();
+            RespawnLocalOnlinePlayer();
+            _hud?.UpdateMoney(PlayerMoney);
+            _hud?.ShowRoundBanner($"ONLINE MATCH ({_onlineTeam}) — PRESS [B] TO BUY!", new Color(0.35f, 0.85f, 1f));
+            StartCoroutine(ClearBannerAfter(2.8f));
+        }
+
+        private void RespawnLocalOnlinePlayer()
+        {
+            Vector3 spawnPos = _onlineTeam == "T" ? new Vector3(16f, 0.15f, 31f) : new Vector3(16f, 0.15f, -31f);
+            Quaternion spawnRot = _onlineTeam == "T" ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
+
+            if (_playerMovement != null)
+            {
+                _playerMovement.TeleportTo(spawnPos, spawnRot);
+                _playerMovement.SetInputEnabled(true);
+                _playerMovement.SetMovementFrozen(false);
+                if (_playerMovement.cameraTransform != null)
+                {
+                    _playerMovement.cameraTransform.localPosition = new Vector3(0f, _playerMovement.standingCamY, 0f);
+                    _playerMovement.cameraTransform.localRotation = Quaternion.identity;
+                }
+            }
+
+            if (_playerHealth != null)
+            {
+                _lastPlayerHealth = _playerHealth.maxHealth;
+                _playerHealth.ResetHealth(100f);
+            }
+
+            if (_weaponController != null)
+            {
+                _weaponController.SetCanShoot(true);
+                _weaponController.EnsureDefaultLoadout();
+                _weaponController.RefillAllAmmo();
+            }
+        }
+
+        private IEnumerator OnlineRespawnRoutine()
+        {
+            _hud?.ShowRoundBanner("YOU DIED — RESPAWNING IN 3s...", new Color(1f, 0.35f, 0.35f));
+            yield return new WaitForSeconds(3.0f);
+            if (IsOnlineMatch && _roundActive)
+            {
+                RespawnLocalOnlinePlayer();
+                _hud?.ShowRoundBanner("", Color.white);
+            }
+        }
+
         public void ReturnToMainMenu()
         {
             StopAllCoroutines();
             _roundActive = false;
+            IsOnlineMatch = false;
+            OnlineMultiplayerManager.Instance?.Disconnect();
             _playerMovement?.SetMovementFrozen(false);
             ClearRoundEntities();
         }
@@ -216,6 +283,32 @@ namespace CS2Prototype.Core
 
         private void RefreshScoreboards(float displayTime, bool bombPlanted)
         {
+            if (IsOnlineMatch && OnlineMultiplayerManager.Instance != null)
+            {
+                OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+                StringBuilder oCt = new StringBuilder();
+                StringBuilder oT = new StringBuilder();
+                int oCtAlive = 0, oTAlive = 0;
+
+                bool localAlive = _playerHealth == null || !_playerHealth.IsDead;
+                string localLine = $"{net.LocalPlayerName} (You)   K: {net.LocalOnlineKills}   D: {net.LocalOnlineDeaths}   ${PlayerMoney}   [{(localAlive ? "<color=#55EE77>ALIVE</color>" : "<color=#FF5555>DEAD</color>")}]";
+                if (net.LocalTeam == "CT") { oCt.AppendLine(localLine); if (localAlive) oCtAlive++; }
+                else { oT.AppendLine(localLine); if (localAlive) oTAlive++; }
+
+                foreach (var kv in net.RemotePlayers)
+                {
+                    RemotePlayerAvatar av = kv.Value;
+                    if (av == null) continue;
+                    string line = $"{av.playerName,-16} K: {av.kills}   D: {av.deaths}   [{(av.isAlive ? "<color=#55EE77>ALIVE</color>" : "<color=#FF5555>DEAD</color>")}]";
+                    if (av.team == "CT") { oCt.AppendLine(line); if (av.isAlive) oCtAlive++; }
+                    else { oT.AppendLine(line); if (av.isAlive) oTAlive++; }
+                }
+
+                _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, oCtAlive, oTAlive, false);
+                _hud?.UpdateTabScoreboard(CtScore, TScore, oCt.ToString(), oT.ToString());
+                return;
+            }
+
             int ctAlive = (_playerHealth != null && !_playerHealth.IsDead) ? 1 : 0;
             _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, ctAlive, _aliveBots, bombPlanted);
 
@@ -481,6 +574,13 @@ namespace CS2Prototype.Core
             _hud?.TriggerDamageFlash();
 
             if (!_roundActive) return;
+
+            if (IsOnlineMatch)
+            {
+                StartCoroutine(OnlineRespawnRoutine());
+                return;
+            }
+
             _playerDeaths++;
             if (!string.IsNullOrEmpty(attacker) && attacker != "C4")
             {

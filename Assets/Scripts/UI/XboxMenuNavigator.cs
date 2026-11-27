@@ -109,8 +109,8 @@ namespace CS2Prototype.UI
 
         private void CycleMainMenuTab(int dir)
         {
-            Button[] tabs = { _mainMenu.tabPlayBtn, _mainMenu.tabSkinsBtn, _mainMenu.tabSettingsBtn, _mainMenu.tabControlsBtn };
-            GameObject[] panels = { _mainMenu.playTabPanel, _mainMenu.skinsTabPanel, _mainMenu.settingsTabPanel, _mainMenu.controlsTabPanel };
+            Button[] tabs = { _mainMenu.tabPlayBtn, _mainMenu.tabOnlineBtn, _mainMenu.tabSkinsBtn, _mainMenu.tabSettingsBtn, _mainMenu.tabControlsBtn };
+            GameObject[] panels = { _mainMenu.playTabPanel, _mainMenu.onlineTabPanel, _mainMenu.skinsTabPanel, _mainMenu.settingsTabPanel, _mainMenu.controlsTabPanel };
 
             int current = 0;
             for (int i = 0; i < panels.Length; i++)

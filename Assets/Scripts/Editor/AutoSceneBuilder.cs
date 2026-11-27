@@ -12,6 +12,7 @@ using CS2Prototype.AI;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
 using CS2Prototype.Core;
+using CS2Prototype.Multiplayer;
 using CS2Prototype.Player;
 using CS2Prototype.UI;
 using CS2Prototype.Weapons;
@@ -107,6 +108,7 @@ public static class AutoSceneBuilder
 
         GameObject gmObj = new GameObject("GameManager");
         gmObj.AddComponent<ProceduralAudio>();
+        gmObj.AddComponent<OnlineMultiplayerManager>();
         GameManager gm = gmObj.AddComponent<GameManager>();
         gm.botPrefab = botPrefab;
         gm.playerSpawnPoint = playerSpawn;
@@ -1054,10 +1056,11 @@ public static class AutoSceneBuilder
         CreateUIText("BrandSub", topBar.transform, uiFont, "MIRAGE EDITION", 18, TextAnchor.MiddleLeft,
             new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(435, -3), new Vector2(220, 40), csAmber);
 
-        mainMenu.tabPlayBtn = CreateStyledButton("Tab_Play", topBar.transform, uiFont, "PLAY", new Vector2(0.5f, 0.5f), new Vector2(-245, 0), new Vector2(150, 54), csAmber, 20);
-        mainMenu.tabSkinsBtn = CreateStyledButton("Tab_Skins", topBar.transform, uiFont, "SKINS", new Vector2(0.5f, 0.5f), new Vector2(-80, 0), new Vector2(150, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 20);
-        mainMenu.tabSettingsBtn = CreateStyledButton("Tab_Settings", topBar.transform, uiFont, "SETTINGS", new Vector2(0.5f, 0.5f), new Vector2(95, 0), new Vector2(170, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 20);
-        mainMenu.tabControlsBtn = CreateStyledButton("Tab_Controls", topBar.transform, uiFont, "KEYBINDS", new Vector2(0.5f, 0.5f), new Vector2(280, 0), new Vector2(170, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 20);
+        mainMenu.tabPlayBtn = CreateStyledButton("Tab_Play", topBar.transform, uiFont, "PLAY", new Vector2(0.5f, 0.5f), new Vector2(-280, 0), new Vector2(130, 54), csAmber, 19);
+        mainMenu.tabOnlineBtn = CreateStyledButton("Tab_Online", topBar.transform, uiFont, "ONLINE", new Vector2(0.5f, 0.5f), new Vector2(-135, 0), new Vector2(140, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 19);
+        mainMenu.tabSkinsBtn = CreateStyledButton("Tab_Skins", topBar.transform, uiFont, "SKINS", new Vector2(0.5f, 0.5f), new Vector2(10, 0), new Vector2(130, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 19);
+        mainMenu.tabSettingsBtn = CreateStyledButton("Tab_Settings", topBar.transform, uiFont, "SETTINGS", new Vector2(0.5f, 0.5f), new Vector2(160, 0), new Vector2(150, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 19);
+        mainMenu.tabControlsBtn = CreateStyledButton("Tab_Controls", topBar.transform, uiFont, "KEYBINDS", new Vector2(0.5f, 0.5f), new Vector2(325, 0), new Vector2(155, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 19);
 
         // ---- TAB 1: PLAY ----
         GameObject playPanel = CreatePanel("PlayTabPanel", menuRoot.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(60, -340), new Vector2(640, 290), darkPanel);
@@ -1087,6 +1090,41 @@ public static class AutoSceneBuilder
 
         mainMenu.startMatchBtn = CreateStyledButton("Btn_StartMatch", playPanel.transform, uiFont, "JOGAR PARTIDA", new Vector2(0.5f, 0), new Vector2(0, 128), new Vector2(510, 68), csGreen, 28);
         mainMenu.quitGameBtn = CreateStyledButton("Btn_Quit", playPanel.transform, uiFont, "SAIR DO JOGO", new Vector2(0.5f, 0), new Vector2(0, 48), new Vector2(510, 46), new Color(0.45f, 0.16f, 0.16f, 0.95f), 20);
+
+        // ---- TAB 1B: ONLINE MULTIPLAYER ----
+        GameObject onlinePanel = CreatePanel("OnlineTabPanel", menuRoot.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(60, -350), new Vector2(690, 300), darkPanel);
+        CreatePanel("OnlineLeftAccent", onlinePanel.transform, new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(6, 0), new Color(0.25f, 0.78f, 1f, 1f));
+        mainMenu.onlineTabPanel = onlinePanel;
+
+        CreateUIText("OnlineHeader", onlinePanel.transform, uiFont, "ONLINE MULTIPLAYER (HOST / JOIN)", 28, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(34, -24), new Vector2(560, 42), Color.white);
+        CreateUIText("OnlineTip", onlinePanel.transform, uiFont, "Play with distant friends via Port Forward (TCP 7777), Radmin VPN, ZeroTier, or Playit.gg!", 15, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(34, -68), new Vector2(560, 34), new Color(0.75f, 0.88f, 1f));
+
+        CreateUIText("LblName", onlinePanel.transform, uiFont, "PLAYER NAME", 16, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(34, -112), new Vector2(240, 24), csAmber);
+        mainMenu.onlineNameInput = CreateUIInputField("Input_Name", onlinePanel.transform, uiFont, "Player", new Vector2(0, 1), new Vector2(304, -158), new Vector2(540, 44));
+
+        CreateUIText("LblIp", onlinePanel.transform, uiFont, "HOST IP / ADDRESS (e.g. 26.x.x.x or playit.gg)", 16, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(34, -196), new Vector2(380, 24), csAmber);
+        mainMenu.onlineIpInput = CreateUIInputField("Input_IP", onlinePanel.transform, uiFont, "127.0.0.1", new Vector2(0, 1), new Vector2(214, -242), new Vector2(360, 44));
+
+        CreateUIText("LblPort", onlinePanel.transform, uiFont, "PORT", 16, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(414, -196), new Vector2(140, 24), csAmber);
+        mainMenu.onlinePortInput = CreateUIInputField("Input_Port", onlinePanel.transform, uiFont, "7777", new Vector2(0, 1), new Vector2(494, -242), new Vector2(160, 44));
+
+        mainMenu.onlineTeamToggleBtn = CreateStyledButton("Btn_OnlineTeam", onlinePanel.transform, uiFont, "TEAM: COUNTER-TERRORIST (CT)",
+            new Vector2(0.5f, 1), new Vector2(0, -315), new Vector2(540, 48), new Color(0.16f, 0.30f, 0.50f, 1f), 18);
+
+        mainMenu.hostOnlineBtn = CreateStyledButton("Btn_HostOnline", onlinePanel.transform, uiFont, "HOST ONLINE MATCH",
+            new Vector2(0.5f, 1), new Vector2(0, -390), new Vector2(540, 60), csGreen, 24);
+        mainMenu.joinOnlineBtn = CreateStyledButton("Btn_JoinOnline", onlinePanel.transform, uiFont, "JOIN FRIEND'S MATCH",
+            new Vector2(0.5f, 1), new Vector2(0, -464), new Vector2(540, 56), csAmber, 22);
+
+        mainMenu.onlineStatusText = CreateUIText("OnlineStatus", onlinePanel.transform, uiFont, "Ready — Host a match or enter your friend's IP to join.", 17, TextAnchor.MiddleCenter,
+            new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 42), new Vector2(560, 44), new Color(0.90f, 0.92f, 0.95f));
+
+        onlinePanel.SetActive(false);
 
         // ---- TAB 2: SKINS / LOADOUT ----
         GameObject skinsPanel = CreatePanel("SkinsTabPanel", menuRoot.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(60, -330), new Vector2(660, 290), darkPanel);
@@ -1267,6 +1305,41 @@ public static class AutoSceneBuilder
         mainMenu.pauseQuitBtn = CreateStyledButton("Btn_PauseQuit", box.transform, uiFont, "QUIT GAME", new Vector2(0.5f, 0.5f), new Vector2(0, -134), new Vector2(360, 44), new Color(0.45f, 0.16f, 0.16f, 1f), 18);
 
         pauseRoot.SetActive(false);
+    }
+
+    private static InputField CreateUIInputField(string name, Transform parent, Font font, string defaultText, Vector2 anchor, Vector2 anchoredPos, Vector2 size)
+    {
+        GameObject go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        RectTransform rt = go.AddComponent<RectTransform>();
+        rt.anchorMin = anchor;
+        rt.anchorMax = anchor;
+        rt.sizeDelta = size;
+        rt.anchoredPosition = anchoredPos;
+
+        Image img = go.AddComponent<Image>();
+        img.color = new Color(0.14f, 0.17f, 0.22f, 1f);
+
+        InputField input = go.AddComponent<InputField>();
+
+        GameObject txtObj = new GameObject("Text");
+        txtObj.transform.SetParent(go.transform, false);
+        RectTransform tRt = txtObj.AddComponent<RectTransform>();
+        tRt.anchorMin = Vector2.zero;
+        tRt.anchorMax = Vector2.one;
+        tRt.offsetMin = new Vector2(14, 4);
+        tRt.offsetMax = new Vector2(-14, -4);
+
+        Text txt = txtObj.AddComponent<Text>();
+        txt.font = font;
+        txt.fontSize = 20;
+        txt.color = Color.white;
+        txt.alignment = TextAnchor.MiddleLeft;
+        txt.supportRichText = false;
+
+        input.textComponent = txt;
+        input.text = defaultText;
+        return input;
     }
 
     private static Button CreateStyledButton(string name, Transform parent, Font font, string label, Vector2 anchor, Vector2 anchoredPos, Vector2 size, Color bgColor, int fontSize)

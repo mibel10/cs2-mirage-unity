@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using CS2Prototype.Audio;
 using CS2Prototype.Core;
+using CS2Prototype.Multiplayer;
 using CS2Prototype.Player;
 using CS2Prototype.Weapons;
 
@@ -19,14 +20,25 @@ namespace CS2Prototype.UI
 
         [Header("Tabs & Subpanels")]
         public GameObject playTabPanel;
+        public GameObject onlineTabPanel;
         public GameObject skinsTabPanel;
         public GameObject settingsTabPanel;
         public GameObject controlsTabPanel;
 
         public Button tabPlayBtn;
+        public Button tabOnlineBtn;
         public Button tabSkinsBtn;
         public Button tabSettingsBtn;
         public Button tabControlsBtn;
+
+        [Header("Online Multiplayer Tab Controls")]
+        public InputField onlineNameInput;
+        public InputField onlineIpInput;
+        public InputField onlinePortInput;
+        public Button onlineTeamToggleBtn;
+        public Button hostOnlineBtn;
+        public Button joinOnlineBtn;
+        public Text onlineStatusText;
 
         [Header("Play Tab Controls")]
         public Button diffEasyBtn;
@@ -99,6 +111,7 @@ namespace CS2Prototype.UI
         private ProceduralAudio _audio;
 
         private int _selectedDifficulty = 1;
+        private string _selectedOnlineTeam = "CT";
         private bool _inMainMenu = true;
         private bool _isPaused;
         private float _orbitAngle;
@@ -195,9 +208,22 @@ namespace CS2Prototype.UI
         private void BindEvents()
         {
             if (tabPlayBtn != null) tabPlayBtn.onClick.AddListener(() => { PlayClick(); ShowTab(0); });
+            if (tabOnlineBtn != null) tabOnlineBtn.onClick.AddListener(() => { PlayClick(); ShowTab(4); });
             if (tabSkinsBtn != null) tabSkinsBtn.onClick.AddListener(() => { PlayClick(); ShowTab(1); });
             if (tabSettingsBtn != null) tabSettingsBtn.onClick.AddListener(() => { PlayClick(); ShowTab(2); });
             if (tabControlsBtn != null) tabControlsBtn.onClick.AddListener(() => { PlayClick(); ShowTab(3); });
+
+            if (onlineTeamToggleBtn != null)
+            {
+                onlineTeamToggleBtn.onClick.AddListener(() =>
+                {
+                    PlayClick();
+                    _selectedOnlineTeam = _selectedOnlineTeam == "CT" ? "T" : "CT";
+                    SetBtnText(onlineTeamToggleBtn, "TEAM: " + (_selectedOnlineTeam == "CT" ? "COUNTER-TERRORIST (CT)" : "TERRORIST (T)"));
+                });
+            }
+            if (hostOnlineBtn != null) hostOnlineBtn.onClick.AddListener(OnHostOnlineClicked);
+            if (joinOnlineBtn != null) joinOnlineBtn.onClick.AddListener(OnJoinOnlineClicked);
 
             if (diffEasyBtn != null) diffEasyBtn.onClick.AddListener(() => { PlayClick(); SelectDifficulty(0); });
             if (diffNormalBtn != null) diffNormalBtn.onClick.AddListener(() => { PlayClick(); SelectDifficulty(1); });
@@ -508,11 +534,76 @@ namespace CS2Prototype.UI
             if (skinsTabPanel != null) skinsTabPanel.SetActive(idx == 1);
             if (settingsTabPanel != null) settingsTabPanel.SetActive(idx == 2);
             if (controlsTabPanel != null) controlsTabPanel.SetActive(idx == 3);
+            if (onlineTabPanel != null) onlineTabPanel.SetActive(idx == 4);
 
             SetTabHighlight(tabPlayBtn, idx == 0);
             SetTabHighlight(tabSkinsBtn, idx == 1);
             SetTabHighlight(tabSettingsBtn, idx == 2);
             SetTabHighlight(tabControlsBtn, idx == 3);
+            SetTabHighlight(tabOnlineBtn, idx == 4);
+        }
+
+        private void OnHostOnlineClicked()
+        {
+            PlayClick();
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
+            if (net == null) return;
+
+            string pName = onlineNameInput != null && !string.IsNullOrWhiteSpace(onlineNameInput.text) ? onlineNameInput.text : "Host";
+            int port = 7777;
+            if (onlinePortInput != null) int.TryParse(onlinePortInput.text, out port);
+            if (port <= 0) port = 7777;
+
+            if (net.StartHost(pName, _selectedOnlineTeam, port))
+            {
+                EnterOnlineMatchGameplay();
+            }
+            else if (onlineStatusText != null)
+            {
+                onlineStatusText.text = net.StatusMessage;
+            }
+        }
+
+        private void OnJoinOnlineClicked()
+        {
+            PlayClick();
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
+            if (net == null) return;
+
+            string ip = onlineIpInput != null && !string.IsNullOrWhiteSpace(onlineIpInput.text) ? onlineIpInput.text : "127.0.0.1";
+            string pName = onlineNameInput != null && !string.IsNullOrWhiteSpace(onlineNameInput.text) ? onlineNameInput.text : "Friend";
+            int port = 7777;
+            if (onlinePortInput != null) int.TryParse(onlinePortInput.text, out port);
+            if (port <= 0) port = 7777;
+
+            if (onlineStatusText != null) onlineStatusText.text = $"Connecting to {ip}:{port}...";
+            if (net.JoinServer(ip, port, pName, _selectedOnlineTeam))
+            {
+                EnterOnlineMatchGameplay();
+            }
+            else if (onlineStatusText != null)
+            {
+                onlineStatusText.text = net.StatusMessage;
+            }
+        }
+
+        private void EnterOnlineMatchGameplay()
+        {
+            _inMainMenu = false;
+            _isPaused = false;
+            _listeningAction = null;
+            Time.timeScale = 1f;
+
+            if (mainMenuRoot != null) mainMenuRoot.SetActive(false);
+            if (pauseMenuRoot != null) pauseMenuRoot.SetActive(false);
+            if (gameplayHudRoot != null) gameplayHudRoot.SetActive(true);
+
+            if (menuCamera != null) menuCamera.gameObject.SetActive(false);
+            if (playerCamera != null) playerCamera.gameObject.SetActive(true);
+
+            _playerMovement?.SetInputEnabled(true);
+            _weaponController?.SetCanShoot(true);
+            _gameManager?.StartOnlineMatch(_selectedOnlineTeam);
         }
 
         private void SetTabHighlight(Button btn, bool active)

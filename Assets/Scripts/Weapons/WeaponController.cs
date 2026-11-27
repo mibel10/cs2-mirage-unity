@@ -3,6 +3,7 @@ using UnityEngine;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
 using CS2Prototype.Core;
+using CS2Prototype.Multiplayer;
 using CS2Prototype.Player;
 using CS2Prototype.UI;
 
@@ -493,7 +494,7 @@ namespace CS2Prototype.Weapons
             }
 
             Ray ray = new Ray(playerCamera.transform.position, playerCamera.transform.forward);
-            if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox))
+            if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox, out RemoteHitbox remoteHitbox))
             {
                 if (hitbox != null)
                 {
@@ -502,6 +503,14 @@ namespace CS2Prototype.Weapons
                     BulletImpact.Spawn(hit.point, hit.normal, true);
                     _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
                     _hud?.TriggerHitMarker(hitbox.isHead);
+                }
+                else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
+                {
+                    float dmg = (heavyStab ? 100f : def.baseDamage) * remoteHitbox.damageMultiplier;
+                    OnlineMultiplayerManager.Instance?.SendHitToRemote(remoteHitbox.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox.isHead);
+                    BulletImpact.Spawn(hit.point, hit.normal, true);
+                    _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
+                    _hud?.TriggerHitMarker(remoteHitbox.isHead);
                 }
                 else
                 {
@@ -519,6 +528,10 @@ namespace CS2Prototype.Weapons
             _lastShotTime = Time.time;
 
             _audio?.PlaySound(def.fireSound, 0.85f);
+            if (OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsOnlineActive)
+            {
+                OnlineMultiplayerManager.Instance.SendShootSound(transform.position + Vector3.up * 1.4f, def.fireSound);
+            }
 
             float moveFactor = _movement != null ? _movement.MovementInaccuracyFactor : 0f;
             float baseSpread = (def.hasScope && _scopeLevel == 0) ? def.unscopedSpread : def.standingSpread;
@@ -545,7 +558,7 @@ namespace CS2Prototype.Weapons
                 : playerCamera.transform.position + playerCamera.transform.forward * 0.5f;
             Vector3 tracerEnd = ray.origin + ray.direction * 70f;
 
-            if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox))
+            if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox, out RemoteHitbox remoteHitbox))
             {
                 tracerEnd = hit.point;
                 if (hitbox != null)
@@ -554,6 +567,14 @@ namespace CS2Prototype.Weapons
                     BulletImpact.Spawn(hit.point, hit.normal, true);
                     _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
                     _hud?.TriggerHitMarker(hitbox.isHead);
+                }
+                else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
+                {
+                    float dmg = def.baseDamage * remoteHitbox.damageMultiplier;
+                    OnlineMultiplayerManager.Instance?.SendHitToRemote(remoteHitbox.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox.isHead);
+                    BulletImpact.Spawn(hit.point, hit.normal, true);
+                    _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
+                    _hud?.TriggerHitMarker(remoteHitbox.isHead);
                 }
                 else
                 {
@@ -581,10 +602,11 @@ namespace CS2Prototype.Weapons
             UpdateHUD();
         }
 
-        private bool TryHitscanRaycast(Ray ray, float range, out RaycastHit bestHit, out Hitbox bestHitbox)
+        private bool TryHitscanRaycast(Ray ray, float range, out RaycastHit bestHit, out Hitbox bestHitbox, out RemoteHitbox bestRemoteHitbox)
         {
             bestHit = default;
             bestHitbox = null;
+            bestRemoteHitbox = null;
 
             RaycastHit[] hits = Physics.RaycastAll(ray, range, hitMask, QueryTriggerInteraction.Ignore);
             if (hits == null || hits.Length == 0) return false;
@@ -603,7 +625,6 @@ namespace CS2Prototype.Weapons
                 Hitbox hb = col.GetComponent<Hitbox>();
                 if (hb != null)
                 {
-                    // If we hit Body, check if Head is right behind it within 0.45m (prefer headshot on graze!)
                     if (!hb.isHead)
                     {
                         for (int j = i + 1; j < hits.Length && hits[j].distance - hits[i].distance < 0.45f; j++)
@@ -623,9 +644,30 @@ namespace CS2Prototype.Weapons
                     return true;
                 }
 
+                RemoteHitbox rhb = col.GetComponent<RemoteHitbox>();
+                if (rhb != null)
+                {
+                    if (!rhb.isHead)
+                    {
+                        for (int j = i + 1; j < hits.Length && hits[j].distance - hits[i].distance < 0.45f; j++)
+                        {
+                            RemoteHitbox nextRhb = hits[j].collider != null ? hits[j].collider.GetComponent<RemoteHitbox>() : null;
+                            if (nextRhb != null && nextRhb.isHead && nextRhb.ownerAvatar == rhb.ownerAvatar)
+                            {
+                                bestHit = hits[j];
+                                bestRemoteHitbox = nextRhb;
+                                return true;
+                            }
+                        }
+                    }
+
+                    bestHit = hits[i];
+                    bestRemoteHitbox = rhb;
+                    return true;
+                }
+
                 // Solid world wall/crate stops the bullet
                 bestHit = hits[i];
-                bestHitbox = null;
                 return true;
             }
 

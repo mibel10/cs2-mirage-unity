@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using CS2Prototype.AI;
 using CS2Prototype.Core;
+using CS2Prototype.Multiplayer;
 using CS2Prototype.Player;
 
 namespace CS2Prototype.UI
@@ -447,6 +448,19 @@ namespace CS2Prototype.UI
                     radarBotDots[dotIdx].gameObject.SetActive(true);
                     radarBotDots[dotIdx].anchoredPosition = WorldToRadarPos(bot.transform.position, halfW, halfH);
                     dotIdx++;
+                }
+
+                if (OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsOnlineActive)
+                {
+                    foreach (var kv in OnlineMultiplayerManager.Instance.RemotePlayers)
+                    {
+                        if (dotIdx >= radarBotDots.Length) break;
+                        RemotePlayerAvatar av = kv.Value;
+                        if (av == null || !av.isAlive) continue;
+                        radarBotDots[dotIdx].gameObject.SetActive(true);
+                        radarBotDots[dotIdx].anchoredPosition = WorldToRadarPos(av.transform.position, halfW, halfH);
+                        dotIdx++;
+                    }
                 }
 
                 for (int i = dotIdx; i < radarBotDots.Length; i++)
