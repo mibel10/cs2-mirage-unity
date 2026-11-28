@@ -34,77 +34,119 @@ public static class AutoSceneBuilder
 
         Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-        // 1. Procedural Textures & Materials
-        Texture2D texFloor = GenerateAndSaveTexture("Assets/Textures/Tex_SandstoneFloor.png", GenerateSandstoneFloorTex(256));
-        Texture2D texWall = GenerateAndSaveTexture("Assets/Textures/Tex_SandstoneWall.png", GenerateSandstoneWallTex(256));
-        Texture2D texTrim = GenerateAndSaveTexture("Assets/Textures/Tex_TerracottaTrim.png", GenerateTerracottaTex(256));
-        Texture2D texWood = GenerateAndSaveTexture("Assets/Textures/Tex_WoodCrate.png", GenerateWoodCrateTex(256));
-        Texture2D texMetal = GenerateAndSaveTexture("Assets/Textures/Tex_MetalCrate.png", GenerateMetalCrateTex(256));
+        // 1. Realistic Procedural PBR Textures + Normal Maps (512x512)
+        Texture2D texFloor = GenerateAndSaveTexture("Assets/Textures/Tex_SandstoneFloor.png", GenerateSandstoneFloorTex(512));
+        Texture2D texFloorN = GenerateAndSaveNormalMap("Assets/Textures/Tex_SandstoneFloor_N.png", texFloor, 2.2f);
+        Texture2D texWall = GenerateAndSaveTexture("Assets/Textures/Tex_SandstoneWall.png", GenerateSandstoneWallTex(512));
+        Texture2D texWallN = GenerateAndSaveNormalMap("Assets/Textures/Tex_SandstoneWall_N.png", texWall, 2.0f);
+        Texture2D texTrim = GenerateAndSaveTexture("Assets/Textures/Tex_TerracottaTrim.png", GenerateTerracottaTex(512));
+        Texture2D texWood = GenerateAndSaveTexture("Assets/Textures/Tex_WoodCrate.png", GenerateWoodCrateTex(512));
+        Texture2D texWoodN = GenerateAndSaveNormalMap("Assets/Textures/Tex_WoodCrate_N.png", texWood, 2.4f);
+        Texture2D texMetal = GenerateAndSaveTexture("Assets/Textures/Tex_MetalCrate.png", GenerateMetalCrateTex(512));
+        Texture2D texMetalN = GenerateAndSaveNormalMap("Assets/Textures/Tex_MetalCrate_N.png", texMetal, 2.0f);
         Texture2D texRug = GenerateAndSaveTexture("Assets/Textures/Tex_CarpetRug.png", GenerateMoroccanRugTex(256));
 
-        Material matFloor = CreateOrUpdateMaterial("Assets/Materials/Mat_SandstoneFloor.mat", Color.white, 0.12f, texFloor, new Vector2(24f, 24f));
-        Material matWall = CreateOrUpdateMaterial("Assets/Materials/Mat_SandstoneWall.mat", Color.white, 0.08f, texWall, new Vector2(4f, 2f));
-        Material matTrim = CreateOrUpdateMaterial("Assets/Materials/Mat_TrimAccent.mat", Color.white, 0.18f, texTrim, new Vector2(3f, 2f));
-        Material matWood = CreateOrUpdateMaterial("Assets/Materials/Mat_CrateWood.mat", Color.white, 0.18f, texWood, Vector2.one);
-        Material matMetal = CreateOrUpdateMaterial("Assets/Materials/Mat_CrateMetal.mat", Color.white, 0.55f, texMetal, Vector2.one);
-        Material matRug = CreateOrUpdateMaterial("Assets/Materials/Mat_CarpetRug.mat", Color.white, 0.05f, texRug, new Vector2(1f, 2f));
-        Material matBotBody = CreateOrUpdateMaterial("Assets/Materials/Mat_BotBody.mat", new Color(0.18f, 0.24f, 0.34f), 0.25f);
-        Material matBotHead = CreateOrUpdateMaterial("Assets/Materials/Mat_BotHead.mat", new Color(0.82f, 0.25f, 0.22f), 0.3f);
+        // Vertigo & Cache Realistic Textures
+        Texture2D texConcreteFloor = GenerateAndSaveTexture("Assets/Textures/Tex_ConcreteFloor.png", GenerateConcreteTex(512, false));
+        Texture2D texConcreteFloorN = GenerateAndSaveNormalMap("Assets/Textures/Tex_ConcreteFloor_N.png", texConcreteFloor, 2.2f);
+        Texture2D texConcreteWall = GenerateAndSaveTexture("Assets/Textures/Tex_ConcreteWall.png", GenerateConcreteTex(512, true));
+        Texture2D texConcreteWallN = GenerateAndSaveNormalMap("Assets/Textures/Tex_ConcreteWall_N.png", texConcreteWall, 2.4f);
+        Texture2D texHazard = GenerateAndSaveTexture("Assets/Textures/Tex_HazardTrim.png", GenerateHazardStripeTex(256));
+        Texture2D texAsphalt = GenerateAndSaveTexture("Assets/Textures/Tex_AsphaltFloor.png", GenerateAsphaltTex(512));
+        Texture2D texAsphaltN = GenerateAndSaveNormalMap("Assets/Textures/Tex_AsphaltFloor_N.png", texAsphalt, 2.6f);
+        Texture2D texIndWall = GenerateAndSaveTexture("Assets/Textures/Tex_IndustrialWall.png", GenerateIndustrialWallTex(512));
+        Texture2D texIndWallN = GenerateAndSaveNormalMap("Assets/Textures/Tex_IndustrialWall_N.png", texIndWall, 2.2f);
+        Texture2D texContainer = GenerateAndSaveTexture("Assets/Textures/Tex_ContainerGreen.png", GenerateContainerTex(512, new Color(0.22f, 0.28f, 0.22f)));
+        Texture2D texContainerRed = GenerateAndSaveTexture("Assets/Textures/Tex_ContainerRed.png", GenerateContainerTex(512, new Color(0.42f, 0.19f, 0.16f)));
 
-        // 2. Lighting & Atmospheric Desert Fog
-        CreateLighting();
+        Material matFloor = CreateOrUpdateMaterial("Assets/Materials/Mat_SandstoneFloor.mat", new Color(0.86f, 0.84f, 0.80f), 0.10f, texFloor, new Vector2(24f, 24f), texFloorN, 0.0f);
+        Material matWall = CreateOrUpdateMaterial("Assets/Materials/Mat_SandstoneWall.mat", new Color(0.88f, 0.85f, 0.80f), 0.06f, texWall, new Vector2(4f, 2f), texWallN, 0.0f);
+        Material matTrim = CreateOrUpdateMaterial("Assets/Materials/Mat_TrimAccent.mat", new Color(0.84f, 0.80f, 0.76f), 0.12f, texTrim, new Vector2(3f, 2f), null, 0.0f);
+        Material matWood = CreateOrUpdateMaterial("Assets/Materials/Mat_CrateWood.mat", new Color(0.84f, 0.80f, 0.75f), 0.12f, texWood, Vector2.one, texWoodN, 0.0f);
+        Material matMetal = CreateOrUpdateMaterial("Assets/Materials/Mat_CrateMetal.mat", new Color(0.86f, 0.88f, 0.90f), 0.42f, texMetal, Vector2.one, texMetalN, 0.65f);
+        Material matRug = CreateOrUpdateMaterial("Assets/Materials/Mat_CarpetRug.mat", new Color(0.82f, 0.80f, 0.78f), 0.04f, texRug, new Vector2(1f, 2f), null, 0.0f);
 
-        // 3. Full de_mirage-inspired Map + Architectural Details
-        GameObject mapRoot = new GameObject("Map_Mirage");
-        BuildMirageArena(mapRoot.transform, matFloor, matWall, matTrim, matWood, matMetal, matRug);
+        Material matVertigoFloor = CreateOrUpdateMaterial("Assets/Materials/Mat_VertigoFloor.mat", Color.white, 0.14f, texConcreteFloor, new Vector2(22f, 22f), texConcreteFloorN, 0.0f);
+        Material matVertigoWall = CreateOrUpdateMaterial("Assets/Materials/Mat_VertigoWall.mat", Color.white, 0.10f, texConcreteWall, new Vector2(4f, 2f), texConcreteWallN, 0.0f);
+        Material matVertigoSteel = CreateOrUpdateMaterial("Assets/Materials/Mat_VertigoSteel.mat", new Color(0.24f, 0.26f, 0.29f), 0.48f, texMetal, new Vector2(2f, 2f), texMetalN, 0.78f);
+        Material matVertigoHazard = CreateOrUpdateMaterial("Assets/Materials/Mat_VertigoHazard.mat", Color.white, 0.18f, texHazard, new Vector2(6f, 1f), null, 0.0f);
 
-        // 4. Spawn Points (CT Spawn, T Spawn, Bot Spawns) & Waypoints
-        Transform playerSpawn = CreateMarker("PlayerSpawn_CT", new Vector3(16f, 0.15f, -31f), Quaternion.identity, mapRoot.transform);
-        Transform tSpawn = CreateMarker("PlayerSpawn_T", new Vector3(16f, 0.15f, 31f), Quaternion.Euler(0, 180, 0), mapRoot.transform);
-        Transform[] botSpawns = new Transform[]
+        Material matCacheFloor = CreateOrUpdateMaterial("Assets/Materials/Mat_CacheFloor.mat", Color.white, 0.12f, texAsphalt, new Vector2(20f, 20f), texAsphaltN, 0.0f);
+        Material matCacheWall = CreateOrUpdateMaterial("Assets/Materials/Mat_CacheWall.mat", Color.white, 0.08f, texIndWall, new Vector2(4f, 2f), texIndWallN, 0.0f);
+        Material matCacheContainerG = CreateOrUpdateMaterial("Assets/Materials/Mat_CacheContainerGreen.mat", Color.white, 0.36f, texContainer, Vector2.one, texMetalN, 0.55f);
+        Material matCacheContainerR = CreateOrUpdateMaterial("Assets/Materials/Mat_CacheContainerRed.mat", Color.white, 0.36f, texContainerRed, Vector2.one, texMetalN, 0.55f);
+
+        Material matBotBody = CreateOrUpdateMaterial("Assets/Materials/Mat_BotBody.mat", new Color(0.20f, 0.22f, 0.24f), 0.12f);
+        Material matBotHead = CreateOrUpdateMaterial("Assets/Materials/Mat_BotHead.mat", new Color(0.54f, 0.22f, 0.18f), 0.14f);
+
+        // 2. Realistic Lighting & Atmosphere
+        Light sunLight = CreateLighting();
+
+        // 3. Build All 3 Playable Maps with Fixed Clustered T/CT Spawn Areas
+        // ---- MAP 0: DE_MIRAGE ----
+        GameObject mirageRoot = new GameObject("Map_Mirage");
+        BuildMirageArena(mirageRoot.transform, matFloor, matWall, matTrim, matWood, matMetal, matRug);
+        MapDefinition mirageDef = mirageRoot.AddComponent<MapDefinition>();
+        mirageDef.mapId = "mirage";
+        mirageDef.displayName = "DE_MIRAGE";
+        mirageDef.subtitle = "Marrocos • A Site • Palace • Mid • Window • B Apps • Market";
+        mirageDef.ctSpawnPoint = CreateMarker("PlayerSpawn_CT", new Vector3(16f, 0.15f, -31f), Quaternion.identity, mirageRoot.transform);
+        mirageDef.tSpawnPoint = CreateMarker("PlayerSpawn_T", new Vector3(16f, 0.15f, 31f), Quaternion.Euler(0, 180, 0), mirageRoot.transform);
+        mirageDef.tBotSpawnPoints = CreateClusteredSpawns("TBotSpawn", new Vector3(16f, 0.15f, 31f), Quaternion.Euler(0, 180, 0), mirageRoot.transform);
+        mirageDef.ctBotSpawnPoints = CreateClusteredSpawns("CTBotSpawn", new Vector3(16f, 0.15f, -31f), Quaternion.identity, mirageRoot.transform);
+        mirageDef.waypoints = new Transform[]
         {
-            CreateMarker("BotSpawn_TopMid", new Vector3(2f, 0.15f, 20f), Quaternion.Euler(0, 180, 0), mapRoot.transform),
-            CreateMarker("BotSpawn_ARamp", new Vector3(27f, 0.15f, 12f), Quaternion.Euler(0, 180, 0), mapRoot.transform),
-            CreateMarker("BotSpawn_Palace", new Vector3(34f, 3.35f, 4f), Quaternion.Euler(0, -90, 0), mapRoot.transform),
-            CreateMarker("BotSpawn_BApps", new Vector3(-33f, 2.75f, 12f), Quaternion.Euler(0, 180, 0), mapRoot.transform),
-            CreateMarker("BotSpawn_Short", new Vector3(-13f, 0.95f, 7f), Quaternion.Euler(0, 160, 0), mapRoot.transform),
-            CreateMarker("BotSpawn_TSpawn", new Vector3(16f, 0.15f, 31f), Quaternion.Euler(0, 180, 0), mapRoot.transform)
+            CreateMarker("WP_TopMid", new Vector3(1f, 0.1f, 18f), Quaternion.identity, mirageRoot.transform),
+            CreateMarker("WP_MidCenter", new Vector3(0f, 0.1f, 3f), Quaternion.identity, mirageRoot.transform),
+            CreateMarker("WP_Connector", new Vector3(12f, 0.1f, -3f), Quaternion.identity, mirageRoot.transform),
+            CreateMarker("WP_Jungle", new Vector3(11f, 0.1f, -13f), Quaternion.identity, mirageRoot.transform),
+            CreateMarker("WP_ASite", new Vector3(25f, 0.1f, -12f), Quaternion.identity, mirageRoot.transform),
+            CreateMarker("WP_ARamp", new Vector3(27f, 0.1f, 6f), Quaternion.identity, mirageRoot.transform),
+            CreateMarker("WP_Ticket", new Vector3(21f, 0.1f, -25f), Quaternion.identity, mirageRoot.transform),
+            CreateMarker("WP_Short", new Vector3(-14f, 0.9f, 5f), Quaternion.identity, mirageRoot.transform),
+            CreateMarker("WP_BSite", new Vector3(-27f, 0.1f, -5f), Quaternion.identity, mirageRoot.transform),
+            CreateMarker("WP_Market", new Vector3(-20f, 0.1f, -20f), Quaternion.identity, mirageRoot.transform),
+            CreateMarker("WP_CTMid", new Vector3(2f, 0.1f, -29f), Quaternion.identity, mirageRoot.transform)
         };
-        Transform[] ctBotSpawns = new Transform[]
-        {
-            CreateMarker("CTBotSpawn_Ticket", new Vector3(21f, 0.15f, -20f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("CTBotSpawn_ASite", new Vector3(27f, 0.15f, -12f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("CTBotSpawn_Jungle", new Vector3(11f, 0.70f, -11f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("CTBotSpawn_Window", new Vector3(-1f, 2.35f, -14f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("CTBotSpawn_BSite", new Vector3(-28f, 0.15f, -4f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("CTBotSpawn_Market", new Vector3(-20f, 0.15f, -20f), Quaternion.identity, mapRoot.transform)
-        };
+        mirageDef.bombSiteA = CreateMarker("BombSite_A", new Vector3(25f, 0.1f, -10f), Quaternion.identity, mirageRoot.transform);
+        mirageDef.bombSiteB = CreateMarker("BombSite_B", new Vector3(-28f, 0.1f, -4f), Quaternion.identity, mirageRoot.transform);
+        mirageDef.menuCamCenter = new Vector3(10f, 3f, -4f);
+        mirageDef.menuCamRadius = 28f;
+        mirageDef.menuCamHeight = 13f;
+        mirageDef.sunColor = new Color(1.0f, 0.91f, 0.78f);
+        mirageDef.sunIntensity = 1.25f;
+        mirageDef.sunEuler = new Vector3(44f, -36f, 0f);
+        mirageDef.skyColor = new Color(0.58f, 0.67f, 0.76f);
+        mirageDef.ambientSky = new Color(0.42f, 0.49f, 0.58f);
+        mirageDef.ambientEquator = new Color(0.42f, 0.37f, 0.31f);
+        mirageDef.ambientGround = new Color(0.18f, 0.16f, 0.13f);
+        mirageDef.fogColor = new Color(0.70f, 0.65f, 0.58f);
+        mirageDef.fogDensity = 0.0052f;
 
-        Transform[] waypoints = new Transform[]
-        {
-            CreateMarker("WP_TopMid", new Vector3(1f, 0.1f, 18f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("WP_MidCenter", new Vector3(0f, 0.1f, 3f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("WP_Connector", new Vector3(12f, 0.1f, -3f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("WP_Jungle", new Vector3(11f, 0.1f, -13f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("WP_ASite", new Vector3(25f, 0.1f, -12f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("WP_ARamp", new Vector3(27f, 0.1f, 6f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("WP_Ticket", new Vector3(21f, 0.1f, -25f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("WP_Short", new Vector3(-14f, 0.9f, 5f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("WP_BSite", new Vector3(-27f, 0.1f, -5f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("WP_Market", new Vector3(-20f, 0.1f, -20f), Quaternion.identity, mapRoot.transform),
-            CreateMarker("WP_CTMid", new Vector3(2f, 0.1f, -29f), Quaternion.identity, mapRoot.transform)
-        };
+        // ---- MAP 1: DE_VERTIGO ----
+        GameObject vertigoRoot = new GameObject("Map_Vertigo");
+        MapDefinition vertigoDef = BuildVertigoMap(vertigoRoot.transform, matVertigoFloor, matVertigoWall, matVertigoSteel, matVertigoHazard, matWood, matMetal);
+        vertigoRoot.SetActive(false);
+
+        // ---- MAP 2: DE_CACHE ----
+        GameObject cacheRoot = new GameObject("Map_Cache");
+        MapDefinition cacheDef = BuildCacheMap(cacheRoot.transform, matCacheFloor, matCacheWall, matVertigoSteel, matCacheContainerG, matCacheContainerR, matWood, matMetal);
+        cacheRoot.SetActive(false);
 
         // 5. Bot Prefab (separate Head 4x and Body 1x hitboxes)
         GameObject botPrefab = CreateBotPrefab(matBotBody, matBotHead);
 
         // 6. Player Rig & Cinematic Menu Camera
-        GameObject player = CreatePlayer(playerSpawn);
+        GameObject player = CreatePlayer(mirageDef.ctSpawnPoint);
         Camera playerCam = player.GetComponentInChildren<Camera>();
+        playerCam.clearFlags = CameraClearFlags.SolidColor;
+        playerCam.backgroundColor = mirageDef.skyColor;
 
         GameObject menuCamObj = new GameObject("MenuCamera");
         Camera menuCam = menuCamObj.AddComponent<Camera>();
         menuCam.fieldOfView = 60f;
+        menuCam.clearFlags = CameraClearFlags.SolidColor;
+        menuCam.backgroundColor = mirageDef.skyColor;
         menuCamObj.AddComponent<AudioListener>();
         menuCamObj.transform.position = new Vector3(32f, 14f, 14f);
         menuCamObj.transform.LookAt(new Vector3(12f, 3f, -4f));
@@ -112,22 +154,21 @@ public static class AutoSceneBuilder
         // 7. HUD + Buy Menu + CS2 Main Menu + Pause Menu + EventSystem
         CreateUIAndEventSystem(playerCam, menuCam, out HUDController hud, out BuyMenuController buyMenu);
 
-        // 8. GameManager + ProceduralAudio + Defuse Bombsite Markers
-        Transform bombSiteA = CreateMarker("BombSite_A", new Vector3(25f, 0.1f, -10f), Quaternion.identity, mapRoot.transform);
-        Transform bombSiteB = CreateMarker("BombSite_B", new Vector3(-28f, 0.1f, -4f), Quaternion.identity, mapRoot.transform);
-
+        // 8. GameManager + ProceduralAudio + Multi-Map Registry
         GameObject gmObj = new GameObject("GameManager");
         gmObj.AddComponent<ProceduralAudio>();
         gmObj.AddComponent<OnlineMultiplayerManager>();
         GameManager gm = gmObj.AddComponent<GameManager>();
+        gm.maps = new MapDefinition[] { mirageDef, vertigoDef, cacheDef };
+        gm.directionalSun = sunLight;
         gm.botPrefab = botPrefab;
-        gm.playerSpawnPoint = playerSpawn;
-        gm.tSpawnPoint = tSpawn;
-        gm.botSpawnPoints = botSpawns;
-        gm.ctBotSpawnPoints = ctBotSpawns;
-        gm.waypoints = waypoints;
-        gm.bombSiteA = bombSiteA;
-        gm.bombSiteB = bombSiteB;
+        gm.playerSpawnPoint = mirageDef.ctSpawnPoint;
+        gm.tSpawnPoint = mirageDef.tSpawnPoint;
+        gm.botSpawnPoints = mirageDef.tBotSpawnPoints;
+        gm.ctBotSpawnPoints = mirageDef.ctBotSpawnPoints;
+        gm.waypoints = mirageDef.waypoints;
+        gm.bombSiteA = mirageDef.bombSiteA;
+        gm.bombSiteB = mirageDef.bombSiteB;
 
         // Save Scene & Register in Build Settings
         EditorSceneManager.SaveScene(scene, ScenePath);
@@ -289,7 +330,172 @@ public static class AutoSceneBuilder
         return tex;
     }
 
-    private static Material CreateOrUpdateMaterial(string path, Color color, float smoothness, Texture2D mainTex = null, Vector2? tiling = null)
+    private static Texture2D GenerateAndSaveNormalMap(string assetPath, Texture2D sourceAlbedo, float strength)
+    {
+        // Read pixels from source asset file (sourceAlbedo may be non-readable after import)
+        string fullSrcPath = AssetDatabase.GetAssetPath(sourceAlbedo);
+        Texture2D readable = new Texture2D(2, 2, TextureFormat.RGB24, false);
+        readable.LoadImage(File.ReadAllBytes(fullSrcPath));
+
+        int w = readable.width;
+        int h = readable.height;
+        Texture2D normal = new Texture2D(w, h, TextureFormat.RGB24, true);
+
+        for (int y = 0; y < h; y++)
+        {
+            int ym = (y - 1 + h) % h;
+            int yp = (y + 1) % h;
+            for (int x = 0; x < w; x++)
+            {
+                int xm = (x - 1 + w) % w;
+                int xp = (x + 1) % w;
+                float hL = readable.GetPixel(xm, y).grayscale;
+                float hR = readable.GetPixel(xp, y).grayscale;
+                float hD = readable.GetPixel(x, ym).grayscale;
+                float hU = readable.GetPixel(x, yp).grayscale;
+
+                Vector3 n = new Vector3((hL - hR) * strength, (hD - hU) * strength, 1f).normalized;
+                normal.SetPixel(x, y, new Color(n.x * 0.5f + 0.5f, n.y * 0.5f + 0.5f, n.z * 0.5f + 0.5f));
+            }
+        }
+        normal.Apply();
+        byte[] png = normal.EncodeToPNG();
+        Object.DestroyImmediate(normal);
+        Object.DestroyImmediate(readable);
+
+        File.WriteAllBytes(assetPath, png);
+        AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+        TextureImporter importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+        if (importer != null)
+        {
+            importer.textureType = TextureImporterType.NormalMap;
+            importer.wrapMode = TextureWrapMode.Repeat;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.anisoLevel = 4;
+            importer.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+    }
+
+    private static Texture2D GenerateConcreteTex(int size, bool wallPanels)
+    {
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGB24, true);
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float n1 = Mathf.PerlinNoise(x * 0.025f + 3f, y * 0.025f + 7f) * 0.14f;
+                float n2 = Mathf.PerlinNoise(x * 0.11f + 11f, y * 0.11f + 2f) * 0.07f;
+                float grain = Mathf.PerlinNoise(x * 0.35f, y * 0.35f) * 0.04f;
+                float stain = Mathf.PerlinNoise(x * 0.012f + 20f, y * 0.04f) * 0.08f;
+                float seam = 0f;
+                if (wallPanels)
+                {
+                    if ((x % 128 < 3) || (y % 128 < 3)) seam = -0.10f;
+                    // Formwork tie holes
+                    int lx = x % 128, ly = y % 128;
+                    if ((lx > 28 && lx < 34 && ly > 28 && ly < 34) || (lx > 92 && lx < 98 && ly > 92 && ly < 98)) seam = -0.14f;
+                }
+                else
+                {
+                    if ((x % 128 < 2) || (y % 128 < 2)) seam = -0.07f;
+                }
+                float baseTone = wallPanels ? 0.50f : 0.44f;
+                float v = Mathf.Clamp01(baseTone + n1 + n2 + grain - stain + seam - 0.08f);
+                tex.SetPixel(x, y, new Color(v, v * 0.99f, v * 0.97f));
+            }
+        }
+        tex.Apply();
+        return tex;
+    }
+
+    private static Texture2D GenerateHazardStripeTex(int size)
+    {
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGB24, true);
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float grit = Mathf.PerlinNoise(x * 0.15f, y * 0.15f) * 0.10f - 0.05f;
+                bool yellow = ((x + y) / 28) % 2 == 0;
+                Color c = yellow
+                    ? new Color(Mathf.Clamp01(0.72f + grit), Mathf.Clamp01(0.56f + grit), Mathf.Clamp01(0.14f + grit))
+                    : new Color(Mathf.Clamp01(0.15f + grit), Mathf.Clamp01(0.15f + grit), Mathf.Clamp01(0.16f + grit));
+                tex.SetPixel(x, y, c);
+            }
+        }
+        tex.Apply();
+        return tex;
+    }
+
+    private static Texture2D GenerateAsphaltTex(int size)
+    {
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGB24, true);
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float macro = Mathf.PerlinNoise(x * 0.02f + 1f, y * 0.02f + 4f) * 0.10f;
+                float gravel = Mathf.PerlinNoise(x * 0.42f, y * 0.42f) * 0.09f;
+                float crack = Mathf.Abs(Mathf.PerlinNoise(x * 0.05f + 9f, y * 0.05f + 9f) - 0.5f) < 0.012f ? -0.10f : 0f;
+                float v = Mathf.Clamp01(0.26f + macro + gravel + crack - 0.05f);
+                tex.SetPixel(x, y, new Color(v * 0.97f, v * 0.99f, v * 1.02f));
+            }
+        }
+        tex.Apply();
+        return tex;
+    }
+
+    private static Texture2D GenerateIndustrialWallTex(int size)
+    {
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGB24, true);
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float plaster = Mathf.PerlinNoise(x * 0.03f + 2f, y * 0.03f + 8f) * 0.13f;
+                float grime = Mathf.PerlinNoise(x * 0.18f, y * 0.18f) * 0.06f;
+                float lowerBand = y < 140 ? -0.10f : 0f;
+                bool stripe = y >= 140 && y < 152;
+                float bottomDirt = y < 48 ? -0.09f * (1f - y / 48f) : 0f;
+                if (stripe)
+                {
+                    tex.SetPixel(x, y, new Color(0.24f + grime, 0.30f + grime, 0.25f + grime));
+                }
+                else
+                {
+                    float v = Mathf.Clamp01(0.55f + plaster + grime + lowerBand + bottomDirt - 0.08f);
+                    tex.SetPixel(x, y, new Color(v * 0.96f, v * 0.98f, v * 0.94f));
+                }
+            }
+        }
+        tex.Apply();
+        return tex;
+    }
+
+    private static Texture2D GenerateContainerTex(int size, Color tint)
+    {
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGB24, true);
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float rib = Mathf.Sin((x / (float)size) * Mathf.PI * 24f) * 0.06f;
+                float rust = Mathf.PerlinNoise(x * 0.08f + 5f, y * 0.08f + 3f);
+                bool frame = x < 16 || x > size - 17 || y < 16 || y > size - 17;
+                float f = frame ? -0.07f : rib;
+                Color c = new Color(
+                    Mathf.Clamp01(tint.r + f + (rust > 0.72f ? 0.10f : 0f)),
+                    Mathf.Clamp01(tint.g + f + (rust > 0.72f ? 0.03f : 0f)),
+                    Mathf.Clamp01(tint.b + f));
+                tex.SetPixel(x, y, c);
+            }
+        }
+        tex.Apply();
+        return tex;
+    }
+
+    private static Material CreateOrUpdateMaterial(string path, Color color, float smoothness, Texture2D mainTex = null, Vector2? tiling = null, Texture2D normalMap = null, float metallic = 0f)
     {
         Material existing = AssetDatabase.LoadAssetAtPath<Material>(path);
         Shader shader = Shader.Find("Universal Render Pipeline/Lit");
@@ -300,10 +506,11 @@ public static class AutoSceneBuilder
         mat.color = color;
         if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
         if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", smoothness);
+        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
 
+        Vector2 scale = tiling ?? Vector2.one;
         if (mainTex != null)
         {
-            Vector2 scale = tiling ?? Vector2.one;
             if (mat.HasProperty("_BaseMap"))
             {
                 mat.SetTexture("_BaseMap", mainTex);
@@ -316,6 +523,14 @@ public static class AutoSceneBuilder
             }
         }
 
+        if (normalMap != null && mat.HasProperty("_BumpMap"))
+        {
+            mat.EnableKeyword("_NORMALMAP");
+            mat.SetTexture("_BumpMap", normalMap);
+            mat.SetTextureScale("_BumpMap", scale);
+            if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", 0.85f);
+        }
+
         if (existing != null)
         {
             EditorUtility.SetDirty(mat);
@@ -326,25 +541,56 @@ public static class AutoSceneBuilder
         return mat;
     }
 
-    private static void CreateLighting()
+    private static Light CreateLighting()
     {
         GameObject lightObj = new GameObject("Directional Light");
         Light light = lightObj.AddComponent<Light>();
         light.type = LightType.Directional;
-        light.color = new Color(1.0f, 0.92f, 0.78f);
-        light.intensity = 1.35f;
+        light.color = new Color(1.0f, 0.91f, 0.78f);
+        light.intensity = 1.25f;
         light.shadows = LightShadows.Soft;
-        lightObj.transform.rotation = Quaternion.Euler(46f, -34f, 0f);
+        light.shadowStrength = 0.82f;
+        lightObj.transform.rotation = Quaternion.Euler(44f, -36f, 0f);
+
+        // Subtle cool sky-bounce fill light (no shadows) for grounded PBR depth
+        GameObject fillObj = new GameObject("SkyFillLight");
+        Light fill = fillObj.AddComponent<Light>();
+        fill.type = LightType.Directional;
+        fill.color = new Color(0.62f, 0.72f, 0.86f);
+        fill.intensity = 0.28f;
+        fill.shadows = LightShadows.None;
+        fillObj.transform.rotation = Quaternion.Euler(35f, 145f, 0f);
 
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(0.60f, 0.73f, 0.88f);
-        RenderSettings.ambientEquatorColor = new Color(0.58f, 0.51f, 0.42f);
-        RenderSettings.ambientGroundColor = new Color(0.32f, 0.27f, 0.21f);
+        RenderSettings.ambientSkyColor = new Color(0.42f, 0.49f, 0.58f);
+        RenderSettings.ambientEquatorColor = new Color(0.42f, 0.37f, 0.31f);
+        RenderSettings.ambientGroundColor = new Color(0.18f, 0.16f, 0.13f);
 
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogColor = new Color(0.84f, 0.77f, 0.66f);
-        RenderSettings.fogDensity = 0.0045f;
+        RenderSettings.fogColor = new Color(0.70f, 0.65f, 0.58f);
+        RenderSettings.fogDensity = 0.0052f;
+        return light;
+    }
+
+    private static Transform[] CreateClusteredSpawns(string prefix, Vector3 center, Quaternion rot, Transform parent)
+    {
+        // Fixed 2x3 tactical spawn formation inside the team's spawn zone (no scattered bots!)
+        Vector3[] offsets = new Vector3[]
+        {
+            new Vector3(-3.0f, 0f, -1.4f),
+            new Vector3( 0.0f, 0f, -1.4f),
+            new Vector3( 3.0f, 0f, -1.4f),
+            new Vector3(-3.0f, 0f,  1.4f),
+            new Vector3( 0.0f, 0f,  1.4f),
+            new Vector3( 3.0f, 0f,  1.4f)
+        };
+        Transform[] arr = new Transform[offsets.Length];
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            arr[i] = CreateMarker($"{prefix}_{i + 1}", center + offsets[i], rot, parent);
+        }
+        return arr;
     }
 
     private static void BuildMirageArena(Transform parent, Material matFloor, Material matWall, Material matTrim, Material matWood, Material matMetal, Material matRug)
@@ -577,6 +823,197 @@ public static class AutoSceneBuilder
         dome.transform.position = basePos + Vector3.up * height;
         dome.transform.localScale = new Vector3(width * 0.75f, width * 0.65f, width * 0.75f);
         dome.GetComponent<Renderer>().sharedMaterial = matTrim;
+    }
+
+    private static MapDefinition BuildVertigoMap(Transform parent, Material matFloor, Material matWall, Material matSteel, Material matHazard, Material matWood, Material matMetal)
+    {
+        // High-altitude Skyscraper Construction Rooftop (84m x 80m)
+        CreateBox("Vertigo_Deck", new Vector3(0f, -0.5f, 0f), new Vector3(84f, 1f, 80f), matFloor, parent);
+
+        // Perimeter Concrete Parapets & Steel Safety Rails (keeps players on the skyscraper)
+        CreateBox("Parapet_North", new Vector3(0f, 1.3f, 40f), new Vector3(84f, 2.6f, 1.0f), matWall, parent);
+        CreateBox("Parapet_South", new Vector3(0f, 1.3f, -40f), new Vector3(84f, 2.6f, 1.0f), matWall, parent);
+        CreateBox("Parapet_East", new Vector3(42f, 1.3f, 0f), new Vector3(1.0f, 2.6f, 80f), matWall, parent);
+        CreateBox("Parapet_West", new Vector3(-42f, 1.3f, 0f), new Vector3(1.0f, 2.6f, 80f), matWall, parent);
+        CreateBox("Hazard_North", new Vector3(0f, 0.08f, 39.2f), new Vector3(82f, 0.16f, 0.6f), matHazard, parent);
+        CreateBox("Hazard_South", new Vector3(0f, 0.08f, -39.2f), new Vector3(82f, 0.16f, 0.6f), matHazard, parent);
+
+        // Distant City Skyscrapers below the rooftop horizon for realistic high-altitude atmosphere
+        Vector3[] towerPos = new Vector3[]
+        {
+            new Vector3(-78f, -14f, 65f), new Vector3(-35f, -10f, 88f), new Vector3(32f, -12f, 92f),
+            new Vector3(82f, -16f, 55f), new Vector3(90f, -12f, -35f), new Vector3(-86f, -15f, -45f),
+            new Vector3(-20f, -18f, -92f), new Vector3(42f, -14f, -86f)
+        };
+        for (int i = 0; i < towerPos.Length; i++)
+        {
+            float w = 16f + (i % 3) * 6f;
+            float h = 38f + (i % 4) * 10f;
+            CreateBox("SkylineTower_" + i, towerPos[i], new Vector3(w, h, w), i % 2 == 0 ? matSteel : matWall, parent);
+        }
+
+        // ======================== A SITE & A RAMP (EAST) ========================
+        CreateBox("Vertigo_ASitePad", new Vector3(24f, 0.03f, -12f), new Vector3(16f, 0.06f, 16f), matHazard, parent);
+        // Elevated A Ramp walkway from T side
+        CreateBox("A_RampWall_West", new Vector3(16f, 2.6f, 10f), new Vector3(1.2f, 5.2f, 22f), matWall, parent);
+        CreateBox("A_RampWall_East", new Vector3(36f, 2.6f, 10f), new Vector3(1.2f, 5.2f, 22f), matWall, parent);
+        CreateBox("A_SandbagCover", new Vector3(26f, 0.75f, 4f), new Vector3(4.5f, 1.5f, 1.6f), matWood, parent);
+        // Scaffolding & Concrete Columns on A Site
+        CreateBox("A_ScaffoldingDeck", new Vector3(33f, 2.2f, -12f), new Vector3(5f, 0.35f, 12f), matSteel, parent);
+        CreateRamp("A_ScaffoldingRamp", new Vector3(33f, 1.1f, -20.5f), new Vector3(4f, 0.35f, 7.5f), Quaternion.Euler(18f, 0f, 0f), matSteel, parent);
+        CreateBox("A_DefaultCrate", new Vector3(23f, 0.9f, -11f), new Vector3(2.4f, 1.8f, 2.4f), matWood, parent);
+        CreateBox("A_Generator", new Vector3(29f, 1.0f, -15f), new Vector3(2.8f, 2.0f, 2.0f), matMetal, parent);
+        CreateBox("A_SteelBeam_1", new Vector3(20f, 2.8f, -18f), new Vector3(1.1f, 5.6f, 1.1f), matSteel, parent);
+        CreateBox("A_SteelBeam_2", new Vector3(20f, 2.8f, -4f), new Vector3(1.1f, 5.6f, 1.1f), matSteel, parent);
+
+        // ======================== MID & ELEVATOR CORE (CENTER) ========================
+        // Central concrete elevator core dividing Mid from CT Spawn
+        CreateBox("ElevatorCore_North", new Vector3(0f, 2.8f, -8f), new Vector3(10f, 5.6f, 1.2f), matWall, parent);
+        CreateBox("ElevatorCore_East", new Vector3(8f, 2.8f, -16f), new Vector3(1.2f, 5.6f, 14f), matWall, parent);
+        CreateBox("ElevatorCore_West", new Vector3(-8f, 2.8f, -16f), new Vector3(1.2f, 5.6f, 14f), matWall, parent);
+        CreateBox("Mid_Drywall_1", new Vector3(-2f, 1.8f, 8f), new Vector3(6f, 3.6f, 0.9f), matWall, parent);
+        CreateBox("Mid_MaterialStack", new Vector3(4f, 0.8f, 15f), new Vector3(3.2f, 1.6f, 2.2f), matWood, parent);
+        CreateBox("Mid_SteelPillar", new Vector3(-11f, 2.8f, 2f), new Vector3(1.2f, 5.6f, 1.2f), matSteel, parent);
+
+        // ======================== B SITE & B STAIRS (WEST) ========================
+        CreateBox("Vertigo_BSitePad", new Vector3(-26f, 0.03f, -10f), new Vector3(15f, 0.06f, 15f), matHazard, parent);
+        // Elevated B Stairs approach
+        CreateBox("B_StairsPlatform", new Vector3(-29f, 1.8f, 12f), new Vector3(10f, 0.4f, 10f), matWall, parent);
+        CreateRamp("B_StairsRamp_T", new Vector3(-29f, 0.9f, 21f), new Vector3(7f, 0.4f, 9f), Quaternion.Euler(12f, 0f, 0f), matWall, parent);
+        CreateRamp("B_StairsRamp_Site", new Vector3(-29f, 0.9f, 3f), new Vector3(7f, 0.4f, 9f), Quaternion.Euler(-12f, 0f, 0f), matWall, parent);
+        CreateBox("B_Wall_Divider", new Vector3(-17f, 2.6f, -10f), new Vector3(1.2f, 5.2f, 16f), matWall, parent);
+        CreateBox("B_ElectricBox_1", new Vector3(-26f, 1.05f, -9f), new Vector3(2.2f, 2.1f, 1.8f), matMetal, parent);
+        CreateBox("B_ElectricBox_2", new Vector3(-28.4f, 0.85f, -10f), new Vector3(1.8f, 1.7f, 1.8f), matMetal, parent);
+        CreateBox("B_PillarCover", new Vector3(-34f, 2.6f, -13f), new Vector3(2.2f, 5.2f, 2.2f), matWall, parent);
+        CreateBox("B_WoodCrate", new Vector3(-22f, 0.75f, -16f), new Vector3(2.2f, 1.5f, 2.0f), matWood, parent);
+
+        // Crane Tower Mast Accent (iconic Vertigo landmark)
+        CreateBox("Crane_Mast", new Vector3(-46f, 14f, -8f), new Vector3(3.2f, 34f, 3.2f), matHazard, parent);
+        CreateBox("Crane_Boom", new Vector3(-22f, 26f, -8f), new Vector3(52f, 2.2f, 2.4f), matHazard, parent);
+
+        // T Spawn & CT Spawn Divider Walls (clean cover at spawn)
+        CreateBox("TSpawn_Barrier", new Vector3(0f, 1.6f, 26f), new Vector3(14f, 3.2f, 1.2f), matWall, parent);
+        CreateBox("CTSpawn_Barrier", new Vector3(0f, 1.6f, -26f), new Vector3(14f, 3.2f, 1.2f), matWall, parent);
+
+        MapDefinition def = parent.gameObject.AddComponent<MapDefinition>();
+        def.mapId = "vertigo";
+        def.displayName = "DE_VERTIGO";
+        def.subtitle = "Arranha-Céu em Construção • Rampa A • Mid Elevador • Escadas B";
+        def.ctSpawnPoint = CreateMarker("Vertigo_CTSpawn", new Vector3(0f, 0.15f, -33f), Quaternion.identity, parent);
+        def.tSpawnPoint = CreateMarker("Vertigo_TSpawn", new Vector3(0f, 0.15f, 33f), Quaternion.Euler(0, 180, 0), parent);
+        def.tBotSpawnPoints = CreateClusteredSpawns("Vertigo_TBot", new Vector3(0f, 0.15f, 33f), Quaternion.Euler(0, 180, 0), parent);
+        def.ctBotSpawnPoints = CreateClusteredSpawns("Vertigo_CTBot", new Vector3(0f, 0.15f, -33f), Quaternion.identity, parent);
+        def.waypoints = new Transform[]
+        {
+            CreateMarker("V_WP_MidNorth", new Vector3(0f, 0.1f, 18f), Quaternion.identity, parent),
+            CreateMarker("V_WP_MidCenter", new Vector3(2f, 0.1f, 2f), Quaternion.identity, parent),
+            CreateMarker("V_WP_ARamp", new Vector3(26f, 0.1f, 12f), Quaternion.identity, parent),
+            CreateMarker("V_WP_ASite", new Vector3(24f, 0.1f, -11f), Quaternion.identity, parent),
+            CreateMarker("V_WP_CTEast", new Vector3(18f, 0.1f, -26f), Quaternion.identity, parent),
+            CreateMarker("V_WP_BStairs", new Vector3(-29f, 1.9f, 12f), Quaternion.identity, parent),
+            CreateMarker("V_WP_BSite", new Vector3(-26f, 0.1f, -10f), Quaternion.identity, parent),
+            CreateMarker("V_WP_CTWest", new Vector3(-18f, 0.1f, -26f), Quaternion.identity, parent)
+        };
+        def.bombSiteA = CreateMarker("Vertigo_BombSiteA", new Vector3(24f, 0.1f, -11f), Quaternion.identity, parent);
+        def.bombSiteB = CreateMarker("Vertigo_BombSiteB", new Vector3(-26f, 0.1f, -10f), Quaternion.identity, parent);
+        def.menuCamCenter = new Vector3(0f, 3f, -4f);
+        def.menuCamRadius = 34f;
+        def.menuCamHeight = 16f;
+        def.sunColor = new Color(0.95f, 0.96f, 1.0f);
+        def.sunIntensity = 1.28f;
+        def.sunEuler = new Vector3(40f, 28f, 0f);
+        def.skyColor = new Color(0.50f, 0.63f, 0.78f);
+        def.ambientSky = new Color(0.42f, 0.52f, 0.64f);
+        def.ambientEquator = new Color(0.38f, 0.41f, 0.46f);
+        def.ambientGround = new Color(0.20f, 0.21f, 0.23f);
+        def.fogColor = new Color(0.62f, 0.70f, 0.78f);
+        def.fogDensity = 0.0042f;
+        return def;
+    }
+
+    private static MapDefinition BuildCacheMap(Transform parent, Material matFloor, Material matWall, Material matSteel, Material matContainerG, Material matContainerR, Material matWood, Material matMetal)
+    {
+        // Chernobyl Industrial Yard & Warehouse Complex (84m x 80m)
+        CreateBox("Cache_AsphaltGround", new Vector3(0f, -0.5f, 0f), new Vector3(84f, 1f, 80f), matFloor, parent);
+
+        // Tall Industrial Concrete Perimeter Walls (6.5m)
+        CreateBox("Cache_WallN", new Vector3(0f, 3.25f, 40f), new Vector3(84f, 6.5f, 1.4f), matWall, parent);
+        CreateBox("Cache_WallS", new Vector3(0f, 3.25f, -40f), new Vector3(84f, 6.5f, 1.4f), matWall, parent);
+        CreateBox("Cache_WallE", new Vector3(42f, 3.25f, 0f), new Vector3(1.4f, 6.5f, 80f), matWall, parent);
+        CreateBox("Cache_WallW", new Vector3(-42f, 3.25f, 0f), new Vector3(1.4f, 6.5f, 80f), matWall, parent);
+
+        // ======================== A SITE, A MAIN & SQUEAKY (EAST) ========================
+        CreateBox("Cache_AMain_WallW", new Vector3(18f, 3.0f, 12f), new Vector3(1.4f, 6.0f, 22f), matWall, parent);
+        CreateBox("Cache_AMain_Roof", new Vector3(30f, 6.0f, 14f), new Vector3(24f, 0.5f, 18f), matSteel, parent);
+        // Iconic Red Shipping Container on A Site
+        CreateBox("Cache_ARedContainer", new Vector3(27f, 1.5f, -12f), new Vector3(3.2f, 3.0f, 7.2f), matContainerR, parent);
+        // Quad (A Site back corner cover) & Forklift
+        CreateBox("Cache_AQuad_1", new Vector3(35f, 1.3f, -18f), new Vector3(3.4f, 2.6f, 2.2f), matWall, parent);
+        CreateBox("Cache_AForklift", new Vector3(21f, 1.0f, -6f), new Vector3(2.2f, 2.0f, 3.0f), matMetal, parent);
+        CreateBox("Cache_AHighwayWall", new Vector3(16f, 2.6f, -20f), new Vector3(1.4f, 5.2f, 14f), matWall, parent);
+        CreateBox("Cache_ACrate", new Vector3(23f, 0.8f, -17f), new Vector3(2.0f, 1.6f, 2.0f), matWood, parent);
+
+        // ======================== MID, GARAGE & WHITE BOX (CENTER) ========================
+        CreateBox("Cache_GarageWall_W", new Vector3(-12f, 3.0f, 14f), new Vector3(1.4f, 6.0f, 16f), matWall, parent);
+        CreateBox("Cache_GarageRoof", new Vector3(2f, 5.8f, 16f), new Vector3(26f, 0.5f, 12f), matSteel, parent);
+        // Iconic White Box & Mid Container
+        CreateBox("Cache_MidWhiteBox", new Vector3(-3f, 0.95f, 2f), new Vector3(2.6f, 1.9f, 2.6f), matWall, parent);
+        CreateBox("Cache_MidGreenContainer", new Vector3(7f, 1.4f, -3f), new Vector3(2.8f, 2.8f, 6.4f), matContainerG, parent);
+        // Z Connector dividing Mid & CT Spawn
+        CreateBox("Cache_ZWall_W", new Vector3(-6f, 2.8f, -16f), new Vector3(1.4f, 5.6f, 14f), matWall, parent);
+        CreateBox("Cache_ZWall_E", new Vector3(6f, 2.8f, -16f), new Vector3(1.4f, 5.6f, 14f), matWall, parent);
+
+        // ======================== B SITE, CHECKERS & HEAVEN (WEST) ========================
+        CreateBox("Cache_BMain_WallE", new Vector3(-18f, 3.0f, 10f), new Vector3(1.4f, 6.0f, 22f), matWall, parent);
+        // Heaven elevated balcony overlooking B Site
+        CreateBox("Cache_BHeavenDeck", new Vector3(-22f, 3.0f, -21f), new Vector3(10f, 0.4f, 7f), matSteel, parent);
+        CreateRamp("Cache_BHeavenRamp", new Vector3(-14f, 1.5f, -23f), new Vector3(7f, 0.4f, 4.5f), Quaternion.Euler(0f, 0f, -22f), matSteel, parent);
+        CreateBox("Cache_BHeavenRail", new Vector3(-22f, 3.6f, -17.6f), new Vector3(10f, 0.9f, 0.35f), matSteel, parent);
+        // B Site Center Boxes & Green Container
+        CreateBox("Cache_BSiteBox_1", new Vector3(-28f, 1.0f, -10f), new Vector3(2.8f, 2.0f, 2.8f), matWood, parent);
+        CreateBox("Cache_BSiteBox_2", new Vector3(-31f, 0.7f, -10f), new Vector3(2.0f, 1.4f, 2.0f), matWood, parent);
+        CreateBox("Cache_BContainer", new Vector3(-35f, 1.4f, -3f), new Vector3(3.0f, 2.8f, 6.5f), matContainerG, parent);
+        CreateBox("Cache_BHeadshotWall", new Vector3(-24f, 1.0f, -14f), new Vector3(5.0f, 2.0f, 1.0f), matWall, parent);
+
+        // Industrial Cooling Towers / Chimneys outside perimeter for authentic Chernobyl silhouette
+        CreateBox("Chernobyl_Tower1", new Vector3(-56f, 14f, 25f), new Vector3(12f, 28f, 12f), matWall, parent);
+        CreateBox("Chernobyl_Tower2", new Vector3(58f, 16f, -22f), new Vector3(10f, 32f, 10f), matSteel, parent);
+
+        MapDefinition def = parent.gameObject.AddComponent<MapDefinition>();
+        def.mapId = "cache";
+        def.displayName = "DE_CACHE";
+        def.subtitle = "Complexo Industrial • A Main • Mid Garage • B Checkers & Heaven";
+        def.ctSpawnPoint = CreateMarker("Cache_CTSpawn", new Vector3(0f, 0.15f, -32f), Quaternion.identity, parent);
+        def.tSpawnPoint = CreateMarker("Cache_TSpawn", new Vector3(0f, 0.15f, 32f), Quaternion.Euler(0, 180, 0), parent);
+        def.tBotSpawnPoints = CreateClusteredSpawns("Cache_TBot", new Vector3(0f, 0.15f, 32f), Quaternion.Euler(0, 180, 0), parent);
+        def.ctBotSpawnPoints = CreateClusteredSpawns("Cache_CTBot", new Vector3(0f, 0.15f, -32f), Quaternion.identity, parent);
+        def.waypoints = new Transform[]
+        {
+            CreateMarker("C_WP_Garage", new Vector3(0f, 0.1f, 16f), Quaternion.identity, parent),
+            CreateMarker("C_WP_Mid", new Vector3(0f, 0.1f, 1f), Quaternion.identity, parent),
+            CreateMarker("C_WP_ZConn", new Vector3(0f, 0.1f, -15f), Quaternion.identity, parent),
+            CreateMarker("C_WP_AMain", new Vector3(28f, 0.1f, 10f), Quaternion.identity, parent),
+            CreateMarker("C_WP_ASite", new Vector3(26f, 0.1f, -12f), Quaternion.identity, parent),
+            CreateMarker("C_WP_Highway", new Vector3(19f, 0.1f, -26f), Quaternion.identity, parent),
+            CreateMarker("C_WP_BMain", new Vector3(-28f, 0.1f, 10f), Quaternion.identity, parent),
+            CreateMarker("C_WP_BSite", new Vector3(-28f, 0.1f, -10f), Quaternion.identity, parent),
+            CreateMarker("C_WP_Tree", new Vector3(-24f, 0.1f, -28f), Quaternion.identity, parent)
+        };
+        def.bombSiteA = CreateMarker("Cache_BombSiteA", new Vector3(26f, 0.1f, -12f), Quaternion.identity, parent);
+        def.bombSiteB = CreateMarker("Cache_BombSiteB", new Vector3(-28f, 0.1f, -10f), Quaternion.identity, parent);
+        def.menuCamCenter = new Vector3(0f, 3f, -4f);
+        def.menuCamRadius = 32f;
+        def.menuCamHeight = 14f;
+        def.sunColor = new Color(0.88f, 0.90f, 0.86f);
+        def.sunIntensity = 1.10f;
+        def.sunEuler = new Vector3(38f, -52f, 0f);
+        def.skyColor = new Color(0.46f, 0.50f, 0.49f);
+        def.ambientSky = new Color(0.36f, 0.40f, 0.39f);
+        def.ambientEquator = new Color(0.32f, 0.34f, 0.31f);
+        def.ambientGround = new Color(0.16f, 0.17f, 0.15f);
+        def.fogColor = new Color(0.52f, 0.55f, 0.52f);
+        def.fogDensity = 0.0062f;
+        return def;
     }
 
     private static GameObject CreateRamp(string name, Vector3 pos, Vector3 scale, Quaternion rot, Material mat, Transform parent)
@@ -1010,26 +1447,40 @@ public static class AutoSceneBuilder
         CreateUIText("BuyHint", gameplayHud.transform, uiFont, "[B] Buy | [G] Drop | [E] Pickup / Defuse | [TAB] Scoreboard | [F] Inspect | [ESC] Pause", 15, TextAnchor.UpperLeft,
             new Vector2(0, 1), new Vector2(0, 1), new Vector2(240, -18), new Vector2(760, 28), new Color(1f, 1f, 1f, 0.75f));
 
-        // Buy Menu Panel
+        // ==================== UPGRADED CS2 BUY MENU PANEL ====================
         GameObject buyPanel = CreatePanel("BuyMenuPanel", gameplayHud.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-            new Vector2(-290, -265), new Vector2(290, 265), new Color(0.08f, 0.10f, 0.14f, 0.94f));
-        CreatePanel("BuyTopAmber", buyPanel.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -4), Vector2.zero, new Color(0.90f, 0.58f, 0.12f, 1f));
+            new Vector2(-410, -285), new Vector2(410, 285), new Color(0.06f, 0.08f, 0.11f, 0.96f));
+        CreatePanel("BuyTopAmber", buyPanel.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -5), Vector2.zero, new Color(0.90f, 0.58f, 0.12f, 1f));
         buyMenu.panelRoot = buyPanel;
 
-        CreateUIText("BuyTitle", buyPanel.transform, uiFont, "MENU DE COMPRA (B)", 30, TextAnchor.UpperCenter,
-            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -18), new Vector2(460, 45), Color.white);
-        buyMenu.balanceText = CreateUIText("BuyBalance", buyPanel.transform, uiFont, "Saldo: $800", 24, TextAnchor.UpperCenter,
-            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -64), new Vector2(460, 35), new Color(0.45f, 0.95f, 0.45f));
+        CreateUIText("BuyTitle", buyPanel.transform, uiFont, "MENU DE COMPRA  [B]", 28, TextAnchor.MiddleLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -36), new Vector2(420, 42), Color.white);
+        buyMenu.balanceText = CreateUIText("BuyBalance", buyPanel.transform, uiFont, "$800", 30, TextAnchor.MiddleRight,
+            new Vector2(1, 1), new Vector2(1, 1), new Vector2(-30, -36), new Vector2(240, 42), new Color(0.42f, 0.94f, 0.48f));
+        buyMenu.loadoutSummaryText = CreateUIText("BuyLoadoutSummary", buyPanel.transform, uiFont, "EQUIPADO: Glock-18   |   COLETE: 0%", 16, TextAnchor.MiddleLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -74), new Vector2(740, 26), new Color(0.76f, 0.82f, 0.88f));
 
-        buyMenu.buyDeagleBtn = CreateUIButton("Btn_Deagle", buyPanel.transform, uiFont, "[1] Desert Eagle  -  $700", new Vector2(0, 110), new Vector2(440, 48));
-        buyMenu.buyM4a4Btn = CreateUIButton("Btn_M4A4", buyPanel.transform, uiFont, "[2] M4A4  -  $3100", new Vector2(0, 52), new Vector2(440, 48));
-        buyMenu.buyAk47Btn = CreateUIButton("Btn_AK47", buyPanel.transform, uiFont, "[3] AK-47  -  $2700", new Vector2(0, -6), new Vector2(440, 48));
-        buyMenu.buyAwpBtn = CreateUIButton("Btn_AWP", buyPanel.transform, uiFont, "[4] AWP  -  $4750", new Vector2(0, -64), new Vector2(440, 48));
-        buyMenu.buyArmorBtn = CreateUIButton("Btn_Armor", buyPanel.transform, uiFont, "[5] Colete Kevlar  -  $650", new Vector2(0, -122), new Vector2(440, 48));
-        buyMenu.closeBtn = CreateUIButton("Btn_Close", buyPanel.transform, uiFont, "Fechar (B / ESC)", new Vector2(0, -190), new Vector2(260, 42));
+        // Column headers
+        Color catAmber = new Color(0.90f, 0.62f, 0.20f, 1f);
+        CreateUIText("CatLeft", buyPanel.transform, uiFont, "PISTOLAS & RIFLES", 16, TextAnchor.MiddleLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -112), new Vector2(360, 24), catAmber);
+        CreateUIText("CatRight", buyPanel.transform, uiFont, "SNIPERS & EQUIPAMENTO", 16, TextAnchor.MiddleLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(425, -112), new Vector2(360, 24), catAmber);
 
-        buyMenu.statusText = CreateUIText("BuyStatus", buyPanel.transform, uiFont, "", 20, TextAnchor.LowerCenter,
-            new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 14), new Vector2(460, 30), new Color(1f, 0.85f, 0.35f));
+        // Left Column Cards: [1] Deagle, [2] M4A4, [3] AK-47
+        buyMenu.buyDeagleBtn = CreateBuyCard("Btn_Deagle", buyPanel.transform, uiFont, "[1] DESERT EAGLE", "$700", "58 DMG • Pistola Pesada • 7 Balas", new Vector2(-195, 72), new Vector2(368, 78));
+        buyMenu.buyM4a4Btn = CreateBuyCard("Btn_M4A4", buyPanel.transform, uiFont, "[2] M4A4", "$3100", "33 DMG • Rifle Auto • Precisão CT", new Vector2(-195, -18), new Vector2(368, 78));
+        buyMenu.buyAk47Btn = CreateBuyCard("Btn_AK47", buyPanel.transform, uiFont, "[3] AK-47", "$2700", "36 DMG • 1-Tap HS • Rifle T", new Vector2(-195, -108), new Vector2(368, 78));
+
+        // Right Column Cards: [4] Scout, [5] AWP, [6] Armor
+        buyMenu.buyScoutBtn = CreateBuyCard("Btn_Scout", buyPanel.transform, uiFont, "[4] SSG 08 (SCOUT)", "$1700", "65 DMG (2 Tiros) • Leve • Mira 2x", new Vector2(195, 72), new Vector2(368, 78));
+        buyMenu.buyAwpBtn = CreateBuyCard("Btn_AWP", buyPanel.transform, uiFont, "[5] AWP", "$4750", "115 DMG (1 Tiro) • Sniper Pesada", new Vector2(195, -18), new Vector2(368, 78));
+        buyMenu.buyArmorBtn = CreateBuyCard("Btn_Armor", buyPanel.transform, uiFont, "[6] COLETE KEVLAR", "$650", "+100 Armadura • Reduz Dano", new Vector2(195, -108), new Vector2(368, 78));
+
+        buyMenu.closeBtn = CreateStyledButton("Btn_Close", buyPanel.transform, uiFont, "FECHAR MENU (B / ESC)", new Vector2(0.5f, 0), new Vector2(0, 62), new Vector2(280, 42), new Color(0.20f, 0.24f, 0.30f, 1f), 17);
+
+        buyMenu.statusText = CreateUIText("BuyStatus", buyPanel.transform, uiFont, "", 18, TextAnchor.LowerCenter,
+            new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 14), new Vector2(740, 28), new Color(1f, 0.85f, 0.35f));
 
         buyPanel.SetActive(false);
 
@@ -1053,91 +1504,153 @@ public static class AutoSceneBuilder
 
     private static void BuildMainMenuUI(Transform canvasTransform, Font uiFont, MainMenuController mainMenu)
     {
-        Color csAmber = new Color(0.90f, 0.58f, 0.12f, 1f);
-        Color csGreen = new Color(0.18f, 0.65f, 0.32f, 1f);
-        Color darkGlass = new Color(0.06f, 0.08f, 0.11f, 0.86f);
-        Color darkPanel = new Color(0.09f, 0.11f, 0.15f, 0.92f);
+        Color csAmber = new Color(0.92f, 0.60f, 0.14f, 1f);
+        Color csBlue = new Color(0.24f, 0.66f, 0.96f, 1f);
+        Color csGreen = new Color(0.16f, 0.68f, 0.36f, 1f);
+        Color darkGlass = new Color(0.04f, 0.06f, 0.09f, 0.92f);
+        Color darkPanel = new Color(0.06f, 0.08f, 0.12f, 0.94f);
+        Color borderLine = new Color(0.26f, 0.34f, 0.44f, 0.48f);
 
-        // Fullscreen translucent backdrop over live 3D Mirage camera
-        GameObject menuRoot = CreatePanel("MainMenuRoot", canvasTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Color(0.04f, 0.06f, 0.09f, 0.42f));
+        // Fullscreen subtle cinematic scrim over live 3D orbiting map camera
+        GameObject menuRoot = CreatePanel("MainMenuRoot", canvasTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Color(0.02f, 0.03f, 0.05f, 0.34f));
         mainMenu.mainMenuRoot = menuRoot;
 
-        // Top Navigation Bar
-        GameObject topBar = CreatePanel("TopNavBar", menuRoot.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -96), Vector2.zero, darkGlass);
-        CreatePanel("TopAmberLine", topBar.transform, new Vector2(0, 0), new Vector2(1, 0), Vector2.zero, new Vector2(0, 4), csAmber);
+        // Top Navigation Bar (Sleek CS2 Header)
+        GameObject topBar = CreatePanel("TopNavBar", menuRoot.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -88), Vector2.zero, darkGlass);
+        CreatePanel("TopAmberLine", topBar.transform, new Vector2(0, 0), new Vector2(1, 0), Vector2.zero, new Vector2(0, 3), csAmber);
 
-        CreateUIText("BrandTitle", topBar.transform, uiFont, "COUNTER-STRIKE 2", 34, TextAnchor.MiddleLeft,
-            new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(45, 0), new Vector2(420, 60), Color.white);
-        CreateUIText("BrandSub", topBar.transform, uiFont, "MIRAGE EDITION", 18, TextAnchor.MiddleLeft,
-            new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(435, -3), new Vector2(220, 40), csAmber);
+        // CS2 Logo Badge
+        CreatePanel("LogoAccent", topBar.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(28, -22), new Vector2(36, 22), csAmber);
+        CreateUIText("BrandTitle", topBar.transform, uiFont, "COUNTER-STRIKE 2", 30, TextAnchor.MiddleLeft,
+            new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(52, 8), new Vector2(380, 38), Color.white);
+        CreateUIText("BrandSub", topBar.transform, uiFont, "TACTICAL EDITION  •  MIRAGE / VERTIGO / CACHE", 13, TextAnchor.MiddleLeft,
+            new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(52, -18), new Vector2(400, 22), csAmber);
 
-        mainMenu.tabPlayBtn = CreateStyledButton("Tab_Play", topBar.transform, uiFont, "PLAY", new Vector2(0.5f, 0.5f), new Vector2(-280, 0), new Vector2(130, 54), csAmber, 19);
-        mainMenu.tabOnlineBtn = CreateStyledButton("Tab_Online", topBar.transform, uiFont, "ONLINE", new Vector2(0.5f, 0.5f), new Vector2(-135, 0), new Vector2(140, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 19);
-        mainMenu.tabSkinsBtn = CreateStyledButton("Tab_Skins", topBar.transform, uiFont, "SKINS", new Vector2(0.5f, 0.5f), new Vector2(10, 0), new Vector2(130, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 19);
-        mainMenu.tabSettingsBtn = CreateStyledButton("Tab_Settings", topBar.transform, uiFont, "SETTINGS", new Vector2(0.5f, 0.5f), new Vector2(160, 0), new Vector2(150, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 19);
-        mainMenu.tabControlsBtn = CreateStyledButton("Tab_Controls", topBar.transform, uiFont, "KEYBINDS", new Vector2(0.5f, 0.5f), new Vector2(325, 0), new Vector2(155, 54), new Color(0.14f, 0.17f, 0.22f, 0.9f), 19);
+        // Navigation Tabs
+        Color tabIdle = new Color(0.11f, 0.14f, 0.19f, 0.92f);
+        mainMenu.tabPlayBtn = CreateStyledButton("Tab_Play", topBar.transform, uiFont, "JOGAR", new Vector2(0.5f, 0.5f), new Vector2(-180, 0), new Vector2(126, 48), csAmber, 18);
+        mainMenu.tabOnlineBtn = CreateStyledButton("Tab_Online", topBar.transform, uiFont, "ONLINE", new Vector2(0.5f, 0.5f), new Vector2(-42, 0), new Vector2(132, 48), tabIdle, 18);
+        mainMenu.tabSkinsBtn = CreateStyledButton("Tab_Skins", topBar.transform, uiFont, "SKINS", new Vector2(0.5f, 0.5f), new Vector2(96, 0), new Vector2(124, 48), tabIdle, 18);
+        mainMenu.tabSettingsBtn = CreateStyledButton("Tab_Settings", topBar.transform, uiFont, "CONFIG", new Vector2(0.5f, 0.5f), new Vector2(236, 0), new Vector2(136, 48), tabIdle, 18);
+        mainMenu.tabControlsBtn = CreateStyledButton("Tab_Controls", topBar.transform, uiFont, "TECLAS", new Vector2(0.5f, 0.5f), new Vector2(380, 0), new Vector2(136, 48), tabIdle, 18);
+
+        // Bottom Cinematic Info Bar
+        GameObject bottomBar = CreatePanel("BottomStatusBar", menuRoot.transform, new Vector2(0, 0), new Vector2(1, 0), Vector2.zero, new Vector2(0, 38), darkGlass);
+        CreatePanel("BottomTopLine", bottomBar.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -1), Vector2.zero, borderLine);
+        CreateUIText("BottomHints", bottomBar.transform, uiFont, "WASD Mover  •  B Comprar  •  E Plantar/Desarmar  •  G Dropar  •  F Inspecionar  •  TAB Placar  •  ESC Pausa", 13, TextAnchor.MiddleLeft,
+            new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(28, 0), new Vector2(960, 26), new Color(0.72f, 0.78f, 0.86f));
+        CreateUIText("BottomVersion", bottomBar.transform, uiFont, "BUILD 2.0  |  PC & ANDROID", 13, TextAnchor.MiddleRight,
+            new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-28, 0), new Vector2(320, 26), csAmber);
+
+        // Right-Side Floating CS2 Patch/Feature Card (leaves center 3D map open!)
+        GameObject newsCard = CreatePanel("NewsFeatureCard", menuRoot.transform, new Vector2(1, 0), new Vector2(1, 0), new Vector2(-430, 58), new Vector2(-32, 265), new Color(0.05f, 0.07f, 0.10f, 0.84f));
+        CreatePanel("NewsTopBar", newsCard.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -3), Vector2.zero, csBlue);
+        CreateUIText("NewsTitle", newsCard.transform, uiFont, "NOVIDADES — CS2 TACTICAL 2.0", 16, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -16), new Vector2(360, 24), csBlue);
+        CreateUIText("NewsBody", newsCard.transform, uiFont,
+            "• 3 Mapas jogáveis: Mirage, Vertigo e Cache\n" +
+            "• Online Defuse por código CS2-... (sem VPN/IP)\n" +
+            "• Nova SSG 08 (Scout) + Menu de Compra em cards\n" +
+            "• Gunplay CS2: spray AK/M4, counter-strafe 34%\n" +
+            "• Bots em spawn fixo + texturas PBR realistas", 14, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -48), new Vector2(364, 148), new Color(0.84f, 0.88f, 0.93f));
 
         // ---- TAB 1: PLAY ----
-        GameObject playPanel = CreatePanel("PlayTabPanel", menuRoot.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(60, -340), new Vector2(640, 290), darkPanel);
-        CreatePanel("PlayLeftAccent", playPanel.transform, new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(6, 0), csAmber);
+        GameObject playPanel = CreatePanel("PlayTabPanel", menuRoot.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(46, -335), new Vector2(626, 285), darkPanel);
+        CreatePanel("PlayLeftAccent", playPanel.transform, new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(5, 0), csAmber);
+        CreatePanel("PlayTopBorder", playPanel.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -1), Vector2.zero, borderLine);
+        CreatePanel("PlayRightBorder", playPanel.transform, new Vector2(1, 0), new Vector2(1, 1), new Vector2(-1, 0), Vector2.zero, borderLine);
         mainMenu.playTabPanel = playPanel;
 
-        CreateUIText("PlayHeader", playPanel.transform, uiFont, "PARTIDA COMPETITIVA", 32, TextAnchor.UpperLeft,
-            new Vector2(0, 1), new Vector2(0, 1), new Vector2(34, -28), new Vector2(520, 45), Color.white);
+        CreateUIText("PlayHeader", playPanel.transform, uiFont, "PARTIDA COMPETITIVA", 28, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -24), new Vector2(520, 40), Color.white);
+        CreateUIText("PlaySub", playPanel.transform, uiFont, "MODO DEFUSE  •  BOTS EM SPAWN FIXO", 13, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -60), new Vector2(480, 22), csAmber);
 
-        // Map Card
-        GameObject mapCard = CreatePanel("MapCard", playPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-255, -210), new Vector2(255, -90), new Color(0.14f, 0.17f, 0.22f, 0.95f));
-        CreatePanel("MapBadgeBar", mapCard.transform, new Vector2(0, 0), new Vector2(1, 0), Vector2.zero, new Vector2(0, 5), csAmber);
-        CreateUIText("MapName", mapCard.transform, uiFont, "DE_MIRAGE", 30, TextAnchor.UpperLeft,
-            new Vector2(0, 1), new Vector2(0, 1), new Vector2(22, -16), new Vector2(360, 42), csAmber);
-        CreateUIText("MapInfo", mapCard.transform, uiFont, "Mapa Clássico 3 Rotas  |  CT vs Bots Terroristas\nA Site • Palace • Mid • Window • B Apps • Market", 18, TextAnchor.UpperLeft,
-            new Vector2(0, 1), new Vector2(0, 1), new Vector2(22, -58), new Vector2(470, 55), new Color(0.85f, 0.88f, 0.92f));
+        // Map Card + Map Selector (Mirage / Vertigo / Cache)
+        GameObject mapCard = CreatePanel("MapCard", playPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-260, -184), new Vector2(260, -90), new Color(0.11f, 0.14f, 0.19f, 0.96f));
+        CreatePanel("MapBadgeBar", mapCard.transform, new Vector2(0, 0), new Vector2(1, 0), Vector2.zero, new Vector2(0, 3), csAmber);
+        mainMenu.playMapNameText = CreateUIText("MapName", mapCard.transform, uiFont, "DE_MIRAGE", 25, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -12), new Vector2(360, 32), csAmber);
+        mainMenu.playMapInfoText = CreateUIText("MapInfo", mapCard.transform, uiFont, "Marrocos • A Site • Palace • Mid • Window • B Apps • Market", 15, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -46), new Vector2(484, 40), new Color(0.84f, 0.88f, 0.92f));
 
-        CreateUIText("DiffLabel", playPanel.transform, uiFont, "DIFICULDADE DOS BOTS", 20, TextAnchor.UpperLeft,
-            new Vector2(0, 1), new Vector2(0, 1), new Vector2(34, -238), new Vector2(400, 32), new Color(0.75f, 0.80f, 0.86f));
+        mainMenu.playMapButtons = new Button[]
+        {
+            CreateStyledButton("Btn_PlayMap_Mirage", playPanel.transform, uiFont, "MIRAGE", new Vector2(0.5f, 1), new Vector2(-175, -216), new Vector2(164, 40), csAmber, 17),
+            CreateStyledButton("Btn_PlayMap_Vertigo", playPanel.transform, uiFont, "VERTIGO", new Vector2(0.5f, 1), new Vector2(0, -216), new Vector2(164, 40), new Color(0.14f, 0.18f, 0.24f, 0.95f), 17),
+            CreateStyledButton("Btn_PlayMap_Cache", playPanel.transform, uiFont, "CACHE", new Vector2(0.5f, 1), new Vector2(175, -216), new Vector2(164, 40), new Color(0.14f, 0.18f, 0.24f, 0.95f), 17)
+        };
 
-        mainMenu.diffEasyBtn = CreateStyledButton("Btn_Easy", playPanel.transform, uiFont, "FÁCIL", new Vector2(0.5f, 1), new Vector2(-172, -305), new Vector2(158, 48), new Color(0.18f, 0.22f, 0.28f, 1f), 20);
-        mainMenu.diffNormalBtn = CreateStyledButton("Btn_Normal", playPanel.transform, uiFont, "NORMAL", new Vector2(0.5f, 1), new Vector2(0, -305), new Vector2(158, 48), csAmber, 20);
-        mainMenu.diffHardBtn = CreateStyledButton("Btn_Hard", playPanel.transform, uiFont, "PRO", new Vector2(0.5f, 1), new Vector2(172, -305), new Vector2(158, 48), new Color(0.18f, 0.22f, 0.28f, 1f), 20);
+        CreatePanel("PlayDivider", playPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-260, -248), new Vector2(260, -247), borderLine);
 
-        mainMenu.difficultyDescText = CreateUIText("DiffDesc", playPanel.transform, uiFont, "NORMAL: 5 Bots | Combate equilibrado", 17, TextAnchor.MiddleCenter,
-            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -356), new Vector2(510, 32), new Color(0.85f, 0.85f, 0.85f));
+        CreateUIText("DiffLabel", playPanel.transform, uiFont, "DIFICULDADE DOS BOTS", 15, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -262), new Vector2(400, 24), new Color(0.75f, 0.80f, 0.86f));
 
-        mainMenu.startMatchBtn = CreateStyledButton("Btn_StartMatch", playPanel.transform, uiFont, "JOGAR PARTIDA", new Vector2(0.5f, 0), new Vector2(0, 128), new Vector2(510, 68), csGreen, 28);
-        mainMenu.quitGameBtn = CreateStyledButton("Btn_Quit", playPanel.transform, uiFont, "SAIR DO JOGO", new Vector2(0.5f, 0), new Vector2(0, 48), new Vector2(510, 46), new Color(0.45f, 0.16f, 0.16f, 0.95f), 20);
+        mainMenu.diffEasyBtn = CreateStyledButton("Btn_Easy", playPanel.transform, uiFont, "FÁCIL", new Vector2(0.5f, 1), new Vector2(-175, -314), new Vector2(164, 44), new Color(0.14f, 0.18f, 0.24f, 1f), 18);
+        mainMenu.diffNormalBtn = CreateStyledButton("Btn_Normal", playPanel.transform, uiFont, "NORMAL", new Vector2(0.5f, 1), new Vector2(0, -314), new Vector2(164, 44), csAmber, 18);
+        mainMenu.diffHardBtn = CreateStyledButton("Btn_Hard", playPanel.transform, uiFont, "PRO", new Vector2(0.5f, 1), new Vector2(175, -314), new Vector2(164, 44), new Color(0.14f, 0.18f, 0.24f, 1f), 18);
 
-        // ---- TAB 1B: ONLINE MULTIPLAYER ----
-        GameObject onlinePanel = CreatePanel("OnlineTabPanel", menuRoot.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(60, -350), new Vector2(690, 300), darkPanel);
-        CreatePanel("OnlineLeftAccent", onlinePanel.transform, new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(6, 0), new Color(0.25f, 0.78f, 1f, 1f));
+        mainMenu.difficultyDescText = CreateUIText("DiffDesc", playPanel.transform, uiFont, "NORMAL: 5 Bots | Combate equilibrado", 15, TextAnchor.MiddleCenter,
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -362), new Vector2(520, 26), new Color(0.82f, 0.86f, 0.90f));
+
+        mainMenu.startMatchBtn = CreateStyledButton("Btn_StartMatch", playPanel.transform, uiFont, "JOGAR PARTIDA", new Vector2(0.5f, 0), new Vector2(0, 118), new Vector2(520, 62), csGreen, 25);
+        mainMenu.quitGameBtn = CreateStyledButton("Btn_Quit", playPanel.transform, uiFont, "SAIR DO JOGO", new Vector2(0.5f, 0), new Vector2(0, 44), new Vector2(520, 42), new Color(0.42f, 0.15f, 0.15f, 0.95f), 18);
+
+        // ---- TAB 1B: ONLINE MULTIPLAYER (MODO DEFUSE — CÓDIGO DE SALA + MAPA) ----
+        GameObject onlinePanel = CreatePanel("OnlineTabPanel", menuRoot.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(46, -365), new Vector2(706, 315), darkPanel);
+        CreatePanel("OnlineLeftAccent", onlinePanel.transform, new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(5, 0), csBlue);
+        CreatePanel("OnlineTopBorder", onlinePanel.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -1), Vector2.zero, borderLine);
+        CreatePanel("OnlineRightBorder", onlinePanel.transform, new Vector2(1, 0), new Vector2(1, 1), new Vector2(-1, 0), Vector2.zero, borderLine);
         mainMenu.onlineTabPanel = onlinePanel;
 
-        CreateUIText("OnlineHeader", onlinePanel.transform, uiFont, "ONLINE MULTIPLAYER (HOST / JOIN)", 28, TextAnchor.UpperLeft,
-            new Vector2(0, 1), new Vector2(0, 1), new Vector2(34, -24), new Vector2(560, 42), Color.white);
-        CreateUIText("OnlineTip", onlinePanel.transform, uiFont, "Play with distant friends via Port Forward (TCP 7777), Radmin VPN, ZeroTier, or Playit.gg!", 15, TextAnchor.UpperLeft,
-            new Vector2(0, 1), new Vector2(0, 1), new Vector2(34, -68), new Vector2(560, 34), new Color(0.75f, 0.88f, 1f));
+        CreateUIText("OnlineHeader", onlinePanel.transform, uiFont, "ONLINE DEFUSE — SALA POR CÓDIGO", 24, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -18), new Vector2(600, 34), Color.white);
+        CreateUIText("OnlineTip", onlinePanel.transform, uiFont, "Sem IP, sem VPN e sem abrir portas! Crie a sala, copie o código CS2-... e envie ao amigo.", 14, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -54), new Vector2(600, 24), new Color(0.72f, 0.86f, 1f));
 
-        CreateUIText("LblName", onlinePanel.transform, uiFont, "PLAYER NAME", 16, TextAnchor.UpperLeft,
-            new Vector2(0, 1), new Vector2(0, 1), new Vector2(34, -112), new Vector2(240, 24), csAmber);
-        mainMenu.onlineNameInput = CreateUIInputField("Input_Name", onlinePanel.transform, uiFont, "Player", new Vector2(0, 1), new Vector2(304, -158), new Vector2(540, 44));
+        CreateUIText("LblName", onlinePanel.transform, uiFont, "SEU NOME", 13, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -86), new Vector2(220, 20), csAmber);
+        mainMenu.onlineNameInput = CreateUIInputField("Input_Name", onlinePanel.transform, uiFont, "Player", new Vector2(0, 1), new Vector2(180, -124), new Vector2(300, 38));
 
-        CreateUIText("LblIp", onlinePanel.transform, uiFont, "HOST IP / ADDRESS (e.g. 26.x.x.x or playit.gg)", 16, TextAnchor.UpperLeft,
-            new Vector2(0, 1), new Vector2(0, 1), new Vector2(34, -196), new Vector2(380, 24), csAmber);
-        mainMenu.onlineIpInput = CreateUIInputField("Input_IP", onlinePanel.transform, uiFont, "127.0.0.1", new Vector2(0, 1), new Vector2(214, -242), new Vector2(360, 44));
+        mainMenu.onlineTeamToggleBtn = CreateStyledButton("Btn_OnlineTeam", onlinePanel.transform, uiFont, "TIME: COUNTER-TERRORIST (CT)",
+            new Vector2(0, 1), new Vector2(486, -124), new Vector2(280, 38), new Color(0.14f, 0.30f, 0.52f, 1f), 14);
 
-        CreateUIText("LblPort", onlinePanel.transform, uiFont, "PORT", 16, TextAnchor.UpperLeft,
-            new Vector2(0, 1), new Vector2(0, 1), new Vector2(414, -196), new Vector2(140, 24), csAmber);
-        mainMenu.onlinePortInput = CreateUIInputField("Input_Port", onlinePanel.transform, uiFont, "7777", new Vector2(0, 1), new Vector2(494, -242), new Vector2(160, 44));
+        // Online Map Selector (Mirage / Vertigo / Cache)
+        CreateUIText("LblOnlineMap", onlinePanel.transform, uiFont, "MAPA DA SALA (HOST)", 13, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -154), new Vector2(300, 20), csAmber);
+        mainMenu.onlineMapButtons = new Button[]
+        {
+            CreateStyledButton("Btn_OnlineMap_Mirage", onlinePanel.transform, uiFont, "MIRAGE", new Vector2(0.5f, 1), new Vector2(-198, -192), new Vector2(188, 36), csAmber, 16),
+            CreateStyledButton("Btn_OnlineMap_Vertigo", onlinePanel.transform, uiFont, "VERTIGO", new Vector2(0.5f, 1), new Vector2(0, -192), new Vector2(188, 36), new Color(0.14f, 0.18f, 0.24f, 0.95f), 16),
+            CreateStyledButton("Btn_OnlineMap_Cache", onlinePanel.transform, uiFont, "CACHE", new Vector2(0.5f, 1), new Vector2(198, -192), new Vector2(188, 36), new Color(0.14f, 0.18f, 0.24f, 0.95f), 16)
+        };
 
-        mainMenu.onlineTeamToggleBtn = CreateStyledButton("Btn_OnlineTeam", onlinePanel.transform, uiFont, "TEAM: COUNTER-TERRORIST (CT)",
-            new Vector2(0.5f, 1), new Vector2(0, -315), new Vector2(540, 48), new Color(0.16f, 0.30f, 0.50f, 1f), 18);
+        // HOST SECTION
+        mainMenu.hostOnlineBtn = CreateStyledButton("Btn_HostOnline", onlinePanel.transform, uiFont, "CRIAR SALA ONLINE (MODO DEFUSE)",
+            new Vector2(0.5f, 1), new Vector2(0, -248), new Vector2(596, 46), csGreen, 19);
 
-        mainMenu.hostOnlineBtn = CreateStyledButton("Btn_HostOnline", onlinePanel.transform, uiFont, "HOST ONLINE MATCH",
-            new Vector2(0.5f, 1), new Vector2(0, -390), new Vector2(540, 60), csGreen, 24);
-        mainMenu.joinOnlineBtn = CreateStyledButton("Btn_JoinOnline", onlinePanel.transform, uiFont, "JOIN FRIEND'S MATCH",
-            new Vector2(0.5f, 1), new Vector2(0, -464), new Vector2(540, 56), csAmber, 22);
+        CreateUIText("LblRoomCode", onlinePanel.transform, uiFont, "CÓDIGO DA SUA SALA (COPIADO AUTOMATICAMENTE)", 13, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -284), new Vector2(440, 20), csAmber);
+        mainMenu.onlineRoomCodeDisplay = CreateUIInputField("Input_RoomCodeDisplay", onlinePanel.transform, uiFont, "", new Vector2(0, 1), new Vector2(240, -324), new Vector2(420, 38));
+        mainMenu.onlineRoomCodeDisplay.readOnly = true;
+        mainMenu.onlineCopyCodeBtn = CreateStyledButton("Btn_CopyCode", onlinePanel.transform, uiFont, "COPIAR",
+            new Vector2(0, 1), new Vector2(544, -324), new Vector2(156, 38), new Color(0.16f, 0.48f, 0.76f, 1f), 15);
 
-        mainMenu.onlineStatusText = CreateUIText("OnlineStatus", onlinePanel.transform, uiFont, "Ready — Host a match or enter your friend's IP to join.", 17, TextAnchor.MiddleCenter,
-            new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 42), new Vector2(560, 44), new Color(0.90f, 0.92f, 0.95f));
+        CreatePanel("OnlineDivider", onlinePanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-298, -354), new Vector2(298, -353), borderLine);
+
+        // JOIN SECTION
+        CreateUIText("LblJoinCode", onlinePanel.transform, uiFont, "ENTRAR NA SALA DE UM AMIGO — COLE O CÓDIGO ABAIXO", 13, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -366), new Vector2(560, 20), csAmber);
+        mainMenu.onlineJoinCodeInput = CreateUIInputField("Input_JoinCode", onlinePanel.transform, uiFont, "", new Vector2(0, 1), new Vector2(240, -406), new Vector2(420, 40));
+        mainMenu.onlinePasteCodeBtn = CreateStyledButton("Btn_PasteCode", onlinePanel.transform, uiFont, "COLAR",
+            new Vector2(0, 1), new Vector2(544, -406), new Vector2(156, 40), new Color(0.20f, 0.24f, 0.32f, 1f), 15);
+
+        mainMenu.joinOnlineBtn = CreateStyledButton("Btn_JoinOnline", onlinePanel.transform, uiFont, "ENTRAR COM ESTE CÓDIGO",
+            new Vector2(0.5f, 1), new Vector2(0, -470), new Vector2(596, 46), csAmber, 19);
+
+        mainMenu.onlineStatusText = CreateUIText("OnlineStatus", onlinePanel.transform, uiFont, "Pronto — crie uma sala ou cole o código de um amigo.", 14, TextAnchor.MiddleCenter,
+            new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 30), new Vector2(600, 42), new Color(0.90f, 0.92f, 0.95f));
 
         onlinePanel.SetActive(false);
 
@@ -1345,17 +1858,19 @@ public static class AutoSceneBuilder
         mainMenu.pauseMenuRoot = pauseRoot;
 
         GameObject box = CreatePanel("PauseBox", pauseRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-            new Vector2(-230, -245), new Vector2(230, 245), new Color(0.09f, 0.11f, 0.15f, 0.96f));
+            new Vector2(-230, -275), new Vector2(230, 275), new Color(0.09f, 0.11f, 0.15f, 0.96f));
         CreatePanel("PauseTopAccent", box.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -5), Vector2.zero, new Color(0.90f, 0.58f, 0.12f, 1f));
 
         CreateUIText("PauseTitle", box.transform, uiFont, "GAME PAUSED", 32, TextAnchor.UpperCenter,
-            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -24), new Vector2(380, 48), Color.white);
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -20), new Vector2(380, 48), Color.white);
 
-        mainMenu.resumeBtn = CreateStyledButton("Btn_Resume", box.transform, uiFont, "RESUME MATCH", new Vector2(0.5f, 0.5f), new Vector2(0, 108), new Vector2(360, 50), new Color(0.18f, 0.65f, 0.32f, 1f), 20);
-        mainMenu.pauseSettingsBtn = CreateStyledButton("Btn_PauseSettings", box.transform, uiFont, "SETTINGS & CROSSHAIR", new Vector2(0.5f, 0.5f), new Vector2(0, 46), new Vector2(360, 46), new Color(0.90f, 0.58f, 0.12f, 1f), 18);
-        mainMenu.pauseKeybindsBtn = CreateStyledButton("Btn_PauseKeybinds", box.transform, uiFont, "EDIT KEYBINDS", new Vector2(0.5f, 0.5f), new Vector2(0, -14), new Vector2(360, 46), new Color(0.20f, 0.36f, 0.58f, 1f), 18);
-        mainMenu.backToMenuBtn = CreateStyledButton("Btn_BackMenu", box.transform, uiFont, "MAIN MENU", new Vector2(0.5f, 0.5f), new Vector2(0, -74), new Vector2(360, 46), new Color(0.18f, 0.23f, 0.31f, 1f), 18);
-        mainMenu.pauseQuitBtn = CreateStyledButton("Btn_PauseQuit", box.transform, uiFont, "QUIT GAME", new Vector2(0.5f, 0.5f), new Vector2(0, -134), new Vector2(360, 44), new Color(0.45f, 0.16f, 0.16f, 1f), 18);
+        mainMenu.resumeBtn = CreateStyledButton("Btn_Resume", box.transform, uiFont, "RESUME MATCH", new Vector2(0.5f, 0.5f), new Vector2(0, 138), new Vector2(360, 48), new Color(0.18f, 0.65f, 0.32f, 1f), 20);
+        mainMenu.pauseCopyCodeBtn = CreateStyledButton("Btn_PauseCopyCode", box.transform, uiFont, "COPIAR CÓDIGO DA SALA", new Vector2(0.5f, 0.5f), new Vector2(0, 80), new Vector2(360, 44), new Color(0.16f, 0.52f, 0.78f, 1f), 17);
+        mainMenu.pauseCopyCodeBtn.gameObject.SetActive(false);
+        mainMenu.pauseSettingsBtn = CreateStyledButton("Btn_PauseSettings", box.transform, uiFont, "SETTINGS & CROSSHAIR", new Vector2(0.5f, 0.5f), new Vector2(0, 22), new Vector2(360, 44), new Color(0.90f, 0.58f, 0.12f, 1f), 18);
+        mainMenu.pauseKeybindsBtn = CreateStyledButton("Btn_PauseKeybinds", box.transform, uiFont, "EDIT KEYBINDS", new Vector2(0.5f, 0.5f), new Vector2(0, -34), new Vector2(360, 44), new Color(0.20f, 0.36f, 0.58f, 1f), 18);
+        mainMenu.backToMenuBtn = CreateStyledButton("Btn_BackMenu", box.transform, uiFont, "MAIN MENU", new Vector2(0.5f, 0.5f), new Vector2(0, -90), new Vector2(360, 44), new Color(0.18f, 0.23f, 0.31f, 1f), 18);
+        mainMenu.pauseQuitBtn = CreateStyledButton("Btn_PauseQuit", box.transform, uiFont, "QUIT GAME", new Vector2(0.5f, 0.5f), new Vector2(0, -146), new Vector2(360, 42), new Color(0.45f, 0.16f, 0.16f, 1f), 18);
 
         pauseRoot.SetActive(false);
     }
@@ -1393,6 +1908,39 @@ public static class AutoSceneBuilder
         input.textComponent = txt;
         input.text = defaultText;
         return input;
+    }
+
+    private static Button CreateBuyCard(string name, Transform parent, Font font, string title, string price, string stats, Vector2 anchoredPos, Vector2 size)
+    {
+        GameObject go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        RectTransform rt = go.AddComponent<RectTransform>();
+        rt.anchorMin = new Vector2(0.5f, 0.5f);
+        rt.anchorMax = new Vector2(0.5f, 0.5f);
+        rt.sizeDelta = size;
+        rt.anchoredPosition = anchoredPos;
+
+        Image bg = go.AddComponent<Image>();
+        bg.color = new Color(0.14f, 0.18f, 0.24f, 0.98f);
+        Button btn = go.AddComponent<Button>();
+        ColorBlock cb = btn.colors;
+        cb.normalColor = Color.white;
+        cb.highlightedColor = new Color(1.22f, 1.15f, 1.0f, 1f);
+        cb.pressedColor = new Color(0.85f, 0.85f, 0.85f, 1f);
+        cb.disabledColor = new Color(0.55f, 0.55f, 0.55f, 0.55f);
+        btn.colors = cb;
+
+        // Left amber accent bar
+        CreatePanel("Accent", go.transform, new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(5, 0), new Color(0.90f, 0.58f, 0.12f, 1f));
+
+        CreateUIText("CardTitle", go.transform, font, title, 20, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -10), new Vector2(245, 28), Color.white);
+        CreateUIText("CardPrice", go.transform, font, price, 21, TextAnchor.UpperRight,
+            new Vector2(1, 1), new Vector2(1, 1), new Vector2(-14, -10), new Vector2(95, 28), new Color(0.45f, 0.95f, 0.48f));
+        CreateUIText("CardStats", go.transform, font, stats, 14, TextAnchor.LowerLeft,
+            new Vector2(0, 0), new Vector2(0, 0), new Vector2(18, 10), new Vector2(335, 24), new Color(0.75f, 0.80f, 0.86f));
+
+        return btn;
     }
 
     private static Button CreateStyledButton(string name, Transform parent, Font font, string label, Vector2 anchor, Vector2 anchoredPos, Vector2 size, Color bgColor, int fontSize)
@@ -1761,6 +2309,77 @@ public static class AutoSceneBuilder
             scenes.Insert(0, new EditorBuildSettingsScene(scenePath, true));
         }
         EditorBuildSettings.scenes = scenes.ToArray();
+    }
+
+    [MenuItem("CS2 Prototype/Build Scene + Windows + Android")]
+    public static void BuildAllWindowsAndAndroid()
+    {
+        BuildAndSaveScene();
+        BuildForWindows();
+        BuildForAndroid();
+    }
+
+    [MenuItem("CS2 Prototype/Build For Windows (x64)")]
+    public static void BuildForWindows()
+    {
+        string outputDir = Path.GetFullPath("Builds/Windows");
+        if (!Directory.Exists(outputDir)) Directory.CreateDirectory(outputDir);
+        string exePath = Path.Combine(outputDir, "CS2Tactical.exe");
+
+        EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64);
+        PlayerSettings.productName = "CS2 Tactical";
+        PlayerSettings.companyName = "CS2Prototype";
+
+        BuildPlayerOptions opts = new BuildPlayerOptions
+        {
+            scenes = new[] { ScenePath },
+            locationPathName = exePath,
+            target = BuildTarget.StandaloneWindows64,
+            targetGroup = BuildTargetGroup.Standalone,
+            options = BuildOptions.None
+        };
+
+        BuildReport report = BuildPipeline.BuildPlayer(opts);
+        if (report.summary.result != BuildResult.Succeeded)
+        {
+            Debug.LogError("[AutoSceneBuilder] Windows build FAILED: " + report.summary.result);
+            throw new System.Exception("Windows build failed: " + report.summary.result);
+        }
+        Debug.Log("[AutoSceneBuilder] Windows build SUCCEEDED: " + exePath);
+    }
+
+    [MenuItem("CS2 Prototype/Build For Android (APK)")]
+    public static void BuildForAndroid()
+    {
+        string outputDir = Path.GetFullPath("Builds/Android");
+        if (!Directory.Exists(outputDir)) Directory.CreateDirectory(outputDir);
+        string apkPath = Path.Combine(outputDir, "CS2Tactical.apk");
+
+        EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android);
+        EditorUserBuildSettings.buildAppBundle = false;
+        PlayerSettings.productName = "CS2 Tactical";
+        PlayerSettings.companyName = "CS2Prototype";
+        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.cs2prototype.tactical");
+        PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
+        PlayerSettings.Android.forceInternetPermission = true;
+        PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel24;
+
+        BuildPlayerOptions opts = new BuildPlayerOptions
+        {
+            scenes = new[] { ScenePath },
+            locationPathName = apkPath,
+            target = BuildTarget.Android,
+            targetGroup = BuildTargetGroup.Android,
+            options = BuildOptions.None
+        };
+
+        BuildReport report = BuildPipeline.BuildPlayer(opts);
+        if (report.summary.result != BuildResult.Succeeded)
+        {
+            Debug.LogError("[AutoSceneBuilder] Android build FAILED: " + report.summary.result);
+            throw new System.Exception("Android build failed: " + report.summary.result);
+        }
+        Debug.Log("[AutoSceneBuilder] Android APK build SUCCEEDED: " + apkPath);
     }
 
     [MenuItem("CS2 Prototype/Build For Xbox One (UWP x64)")]

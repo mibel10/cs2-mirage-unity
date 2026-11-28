@@ -11,6 +11,8 @@ namespace CS2Prototype.AI
     [RequireComponent(typeof(HealthSystem))]
     public class BotAI : MonoBehaviour
     {
+        public static readonly System.Collections.Generic.List<BotAI> ActiveBots = new System.Collections.Generic.List<BotAI>(16);
+
         [Header("Navigation & Sight")]
         public float patrolSpeed = 3.2f;
         public float chaseSpeed = 4.4f;
@@ -45,6 +47,8 @@ namespace CS2Prototype.AI
         private float _verticalVelocity;
         private bool _isDead;
         private string _botName;
+        private Vector3 _lastCheckPos;
+        private float _stuckTimer;
 
         public void Initialize(string botName, Transform[] waypoints, Transform playerTarget)
         {
@@ -71,8 +75,19 @@ namespace CS2Prototype.AI
             _health.OnDied += HandleDied;
         }
 
+        private void OnEnable()
+        {
+            if (!ActiveBots.Contains(this)) ActiveBots.Add(this);
+        }
+
+        private void OnDisable()
+        {
+            ActiveBots.Remove(this);
+        }
+
         private void OnDestroy()
         {
+            ActiveBots.Remove(this);
             if (_health != null) _health.OnDied -= HandleDied;
         }
 
@@ -136,9 +151,13 @@ namespace CS2Prototype.AI
             float angle = Vector3.Angle(transform.forward, toPlayer.normalized);
             if (angle > sightFov * 0.5f && dist > 5f) return false;
 
-            if (Physics.Raycast(eyePos, toPlayer.normalized, out RaycastHit hit, dist, sightMask, QueryTriggerInteraction.Ignore))
+            RaycastHit[] hits = Physics.RaycastAll(eyePos, toPlayer.normalized, dist, sightMask, QueryTriggerInteraction.Ignore);
+            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            for (int i = 0; i < hits.Length; i++)
             {
-                return hit.transform == _playerTarget || hit.transform.IsChildOf(_playerTarget);
+                Collider c = hits[i].collider;
+                if (c == null || c.transform.root == transform) continue;
+                return c.transform == _playerTarget || c.transform.IsChildOf(_playerTarget);
             }
 
             return false;
@@ -150,6 +169,18 @@ namespace CS2Prototype.AI
             {
                 ApplyGravityAndMove(Vector3.zero);
                 return;
+            }
+
+            // Anti-stuck recovery so bots never get wedged on spawn/wall corners
+            _stuckTimer += Time.deltaTime;
+            if (_stuckTimer >= 1.2f)
+            {
+                if (Vector3.Distance(transform.position, _lastCheckPos) < 0.35f)
+                {
+                    _currentWaypointIndex = (_currentWaypointIndex + 1) % _waypoints.Length;
+                }
+                _lastCheckPos = transform.position;
+                _stuckTimer = 0f;
             }
 
             Transform wp = _waypoints[_currentWaypointIndex];
@@ -211,21 +242,27 @@ namespace CS2Prototype.AI
 
             _audio?.PlaySoundAtPoint(SoundType.BotShot, eyePos, 0.55f);
 
-            if (Physics.Raycast(eyePos, spreadDir, out RaycastHit hit, sightRange, sightMask, QueryTriggerInteraction.Ignore))
+            RaycastHit[] hits = Physics.RaycastAll(eyePos, spreadDir, sightRange, sightMask, QueryTriggerInteraction.Ignore);
+            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            for (int i = 0; i < hits.Length; i++)
             {
-                if (hit.transform == _playerTarget || hit.transform.IsChildOf(_playerTarget))
+                Collider c = hits[i].collider;
+                if (c == null || c.transform.root == transform) continue;
+
+                if (c.transform == _playerTarget || c.transform.IsChildOf(_playerTarget))
                 {
                     if (_playerHealth != null)
                     {
                         bool hs = Random.value < 0.12f;
-                        _playerHealth.TakeDamage(hs ? botDamage * 2f : botDamage, _botName, "AK-47", hs);
+                        _playerHealth.TakeDamage(hs ? botDamage * 2f : botDamage, _botName, _botName.StartsWith("CT_") ? "M4A4" : "AK-47", hs, 0.72f);
                     }
-                    BulletImpact.Spawn(hit.point, hit.normal, true);
+                    BulletImpact.Spawn(hits[i].point, hits[i].normal, true);
                 }
                 else
                 {
-                    BulletImpact.Spawn(hit.point, hit.normal, false);
+                    BulletImpact.Spawn(hits[i].point, hits[i].normal, false);
                 }
+                break;
             }
         }
 
@@ -265,8 +302,9 @@ namespace CS2Prototype.AI
             }
             transform.Rotate(Vector3.right * 85f);
 
-            // Drop AK-47 onto the floor for the player to pick up!
-            DroppedWeapon.Spawn(WeaponId.AK47, 30, 90, transform.position + Vector3.up * 0.9f,
+            // Drop M4A4 for CT bots, AK-47 for T bots
+            WeaponId dropId = (!string.IsNullOrEmpty(_botName) && _botName.StartsWith("CT_")) ? WeaponId.M4A4 : WeaponId.AK47;
+            DroppedWeapon.Spawn(dropId, 30, 90, transform.position + Vector3.up * 0.9f,
                 new Vector3(UnityEngine.Random.Range(-1.5f, 1.5f), 2.2f, UnityEngine.Random.Range(-1.5f, 1.5f)));
         }
     }

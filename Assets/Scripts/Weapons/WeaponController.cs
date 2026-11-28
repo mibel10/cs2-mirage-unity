@@ -33,6 +33,7 @@ namespace CS2Prototype.Weapons
         private int _activeSlot = 1;
         private int _lastSlot = 2;
         private float _nextFireTime;
+        private float _equipReadyTime;
         private int _sprayIndex;
         private float _lastShotTime;
         private float _recoilBloom;
@@ -62,6 +63,7 @@ namespace CS2Prototype.Weapons
         private Material _matTracer;
 
         private WeaponInstance ActiveWeapon => _slots[_activeSlot];
+        public string ActiveWeaponDisplayName => ActiveWeapon != null ? ActiveWeapon.def.displayName : "Glock-18";
 
         private void Awake()
         {
@@ -118,6 +120,15 @@ namespace CS2Prototype.Weapons
 
         private void Update()
         {
+            RecoverRecoil();
+            AnimateViewModel();
+            UpdateTracerPool();
+
+            if (_muzzleFlashObj != null && _muzzleFlashObj.activeSelf && Time.time >= _muzzleFlashHideTime)
+            {
+                _muzzleFlashObj.SetActive(false);
+            }
+
             if (!_canShoot) return;
 
             HandleWeaponSwitching();
@@ -126,14 +137,7 @@ namespace CS2Prototype.Weapons
             HandleScope();
             HandleReloadInput();
             HandleFiring();
-            RecoverRecoil();
-            AnimateViewModel();
             UpdateDynamicCrosshair();
-
-            if (_muzzleFlashObj != null && _muzzleFlashObj.activeSelf && Time.time >= _muzzleFlashHideTime)
-            {
-                _muzzleFlashObj.SetActive(false);
-            }
         }
 
         public void SetCanShoot(bool allowed)
@@ -214,12 +218,18 @@ namespace CS2Prototype.Weapons
 
             StopAllCoroutines();
             _isReloading = false;
+            _hud?.SetReloading(false);
             _sprayIndex = 0;
             _recoilBloom = 0f;
             _inspectTimer = 0f;
             SetScopeLevel(0);
 
             _activeSlot = slotIdx;
+            _equipReadyTime = Time.time + (ActiveWeapon != null ? ActiveWeapon.def.equipTime : 0.35f);
+            if (weaponHolder != null)
+            {
+                weaponHolder.localPosition = _holderBasePos + new Vector3(0f, -0.18f, -0.04f);
+            }
             for (int i = 0; i < _slots.Length; i++)
             {
                 if (_slots[i] != null && _slots[i].viewModel != null)
@@ -314,17 +324,23 @@ namespace CS2Prototype.Weapons
 
         public DroppedWeapon FindNearestDroppedWeapon(float maxDist)
         {
-            DroppedWeapon[] all = FindObjectsByType<DroppedWeapon>(FindObjectsSortMode.None);
+            var all = DroppedWeapon.ActiveWeapons;
             DroppedWeapon best = null;
-            float bestDist = maxDist;
-            for (int i = 0; i < all.Length; i++)
+            float bestDistSqr = maxDist * maxDist;
+            Vector3 myPos = transform.position;
+            for (int i = all.Count - 1; i >= 0; i--)
             {
-                if (all[i] == null) continue;
-                float d = Vector3.Distance(transform.position, all[i].transform.position);
-                if (d < bestDist)
+                DroppedWeapon dw = all[i];
+                if (dw == null)
                 {
-                    bestDist = d;
-                    best = all[i];
+                    all.RemoveAt(i);
+                    continue;
+                }
+                float dSqr = (myPos - dw.transform.position).sqrMagnitude;
+                if (dSqr < bestDistSqr)
+                {
+                    bestDistSqr = dSqr;
+                    best = dw;
                 }
             }
             return best;
@@ -451,7 +467,7 @@ namespace CS2Prototype.Weapons
 
         private void HandleFiring()
         {
-            if (ActiveWeapon == null || _isReloading) return;
+            if (ActiveWeapon == null || _isReloading || Time.time < _equipReadyTime) return;
 
             if (ActiveWeapon.def.isMelee)
             {
@@ -506,11 +522,15 @@ namespace CS2Prototype.Weapons
                 }
                 else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
                 {
-                    float dmg = (heavyStab ? 100f : def.baseDamage) * remoteHitbox.damageMultiplier;
-                    OnlineMultiplayerManager.Instance?.SendHitToRemote(remoteHitbox.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox.isHead);
-                    BulletImpact.Spawn(hit.point, hit.normal, true);
-                    _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
-                    _hud?.TriggerHitMarker(remoteHitbox.isHead);
+                    OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+                    if (net != null && remoteHitbox.ownerAvatar.team != net.LocalTeam)
+                    {
+                        float dmg = (heavyStab ? 100f : def.baseDamage) * remoteHitbox.damageMultiplier;
+                        net.SendHitToRemote(remoteHitbox.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox.isHead);
+                        BulletImpact.Spawn(hit.point, hit.normal, true);
+                        _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
+                        _hud?.TriggerHitMarker(remoteHitbox.isHead);
+                    }
                 }
                 else
                 {
@@ -561,20 +581,28 @@ namespace CS2Prototype.Weapons
             if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox, out RemoteHitbox remoteHitbox))
             {
                 tracerEnd = hit.point;
+                // CS2 distance damage falloff
+                float falloffMult = Mathf.Clamp(1f - (hit.distance / 50f) * def.damageFalloffPer50m, 0.55f, 1.0f);
+                float effectiveBaseDmg = def.baseDamage * falloffMult;
+
                 if (hitbox != null)
                 {
-                    hitbox.ApplyHit(def.baseDamage, "Você", def.displayName);
+                    hitbox.ApplyHit(effectiveBaseDmg, "Você", def.displayName, def.armorPenetration);
                     BulletImpact.Spawn(hit.point, hit.normal, true);
                     _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
                     _hud?.TriggerHitMarker(hitbox.isHead);
                 }
                 else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
                 {
-                    float dmg = def.baseDamage * remoteHitbox.damageMultiplier;
-                    OnlineMultiplayerManager.Instance?.SendHitToRemote(remoteHitbox.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox.isHead);
-                    BulletImpact.Spawn(hit.point, hit.normal, true);
-                    _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
-                    _hud?.TriggerHitMarker(remoteHitbox.isHead);
+                    OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+                    if (net != null && remoteHitbox.ownerAvatar.team != net.LocalTeam)
+                    {
+                        float dmg = effectiveBaseDmg * remoteHitbox.damageMultiplier;
+                        net.SendHitToRemote(remoteHitbox.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox.isHead);
+                        BulletImpact.Spawn(hit.point, hit.normal, true);
+                        _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
+                        _hud?.TriggerHitMarker(remoteHitbox.isHead);
+                    }
                 }
                 else
                 {
@@ -584,14 +612,21 @@ namespace CS2Prototype.Weapons
 
             SpawnBulletTracer(tracerStart, tracerEnd);
 
-            float yawKick = Random.Range(-def.recoilYawVariance, def.recoilYawVariance);
+            float patternYawKick = (def.sprayPattern != null && def.sprayPattern.Length > 0)
+                ? sprayAngle.x * 0.22f
+                : 0f;
+            float yawKick = patternYawKick + Random.Range(-def.recoilYawVariance, def.recoilYawVariance);
             _movement?.AddRecoilKick(def.recoilPitch, yawKick);
-            _recoilBloom = Mathf.Min(_recoilBloom + (def.isAutomatic ? 0.35f : 0.75f), 4.5f);
+            _recoilBloom = Mathf.Min(_recoilBloom + def.recoilBloomPerShot, def.maxRecoilBloom);
 
             if (weaponHolder != null)
             {
-                weaponHolder.localPosition = _holderBasePos + new Vector3(0f, 0.015f, -0.07f);
-                TriggerMuzzleFlash(def.id == WeaponId.AWP ? 0.85f : (def.id == WeaponId.AK47 || def.id == WeaponId.M4A4 ? 0.65f : 0.35f));
+                float kickZ = def.hasScope ? -0.10f : (def.isAutomatic ? -0.055f : -0.075f);
+                weaponHolder.localPosition = _holderBasePos + new Vector3(0f, 0.018f, kickZ);
+                float flashZ = def.id == WeaponId.AWP ? 0.85f
+                    : (def.id == WeaponId.Scout ? 0.76f
+                    : (def.id == WeaponId.AK47 || def.id == WeaponId.M4A4 ? 0.65f : 0.35f));
+                TriggerMuzzleFlash(flashZ);
             }
 
             if (def.hasScope && _scopeLevel > 0)
@@ -674,25 +709,54 @@ namespace CS2Prototype.Weapons
             return false;
         }
 
+        private readonly LineRenderer[] _tracerPool = new LineRenderer[12];
+        private readonly float[] _tracerHideTimes = new float[12];
+        private int _tracerCursor;
+
         private void SpawnBulletTracer(Vector3 start, Vector3 end)
         {
             EnsureViewModelMaterials();
-            GameObject tracerObj = new GameObject("BulletTracer");
-            LineRenderer lr = tracerObj.AddComponent<LineRenderer>();
-            lr.positionCount = 2;
+            int idx = _tracerCursor;
+            _tracerCursor = (_tracerCursor + 1) % _tracerPool.Length;
+
+            LineRenderer lr = _tracerPool[idx];
+            if (lr == null)
+            {
+                GameObject tracerObj = new GameObject("PooledBulletTracer_" + idx);
+                lr = tracerObj.AddComponent<LineRenderer>();
+                lr.positionCount = 2;
+                lr.startWidth = 0.018f;
+                lr.endWidth = 0.008f;
+                lr.sharedMaterial = _matTracer;
+                lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                _tracerPool[idx] = lr;
+            }
+
             lr.SetPosition(0, start);
             lr.SetPosition(1, end);
-            lr.startWidth = 0.018f;
-            lr.endWidth = 0.008f;
-            lr.sharedMaterial = _matTracer;
-            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            Destroy(tracerObj, 0.045f);
+            lr.enabled = true;
+            _tracerHideTimes[idx] = Time.time + 0.045f;
+        }
+
+        private void UpdateTracerPool()
+        {
+            float now = Time.time;
+            for (int i = 0; i < _tracerPool.Length; i++)
+            {
+                if (_tracerPool[i] != null && _tracerPool[i].enabled && now >= _tracerHideTimes[i])
+                {
+                    _tracerPool[i].enabled = false;
+                }
+            }
         }
 
         private Vector3 CalculateSpreadDirection(Vector3 forward, float spreadDeg, Vector2 sprayOffsetDeg)
         {
-            float yaw = Random.Range(-spreadDeg, spreadDeg) + sprayOffsetDeg.x;
-            float pitch = Random.Range(-spreadDeg, spreadDeg) - sprayOffsetDeg.y;
+            // CS2-style circular Gaussian-weighted spread cone (instead of uniform square)
+            float angle = Random.Range(0f, Mathf.PI * 2f);
+            float radius = spreadDeg * (Random.value + Random.value) * 0.5f;
+            float yaw = Mathf.Cos(angle) * radius + sprayOffsetDeg.x;
+            float pitch = Mathf.Sin(angle) * radius - sprayOffsetDeg.y;
 
             Quaternion rot = Quaternion.AngleAxis(yaw, playerCamera.transform.up) *
                              Quaternion.AngleAxis(pitch, playerCamera.transform.right);
@@ -705,9 +769,9 @@ namespace CS2Prototype.Weapons
             float rec = ActiveWeapon.def.recoilRecoverySpeed * Time.deltaTime;
             _recoilBloom = Mathf.MoveTowards(_recoilBloom, 0f, rec);
 
-            if (Time.time - _lastShotTime > 0.22f)
+            if (Time.time - _lastShotTime > ActiveWeapon.def.sprayResetDelay)
             {
-                _sprayIndex = Mathf.Max(0, Mathf.FloorToInt(Mathf.MoveTowards(_sprayIndex, 0f, 25f * Time.deltaTime)));
+                _sprayIndex = Mathf.Max(0, Mathf.FloorToInt(Mathf.MoveTowards(_sprayIndex, 0f, 28f * Time.deltaTime)));
             }
         }
 
@@ -936,6 +1000,21 @@ namespace CS2Prototype.Weapons
                 CreateVMPart(PrimitiveType.Cube, "PistolGrip", root.transform, new Vector3(0f, -0.065f, -0.01f), new Vector3(0.042f, 0.095f, 0.052f), Quaternion.Euler(18f, 0f, 0f), _matWood);
                 CreateVMPart(PrimitiveType.Cube, "Mag_Upper", root.transform, new Vector3(0f, -0.09f, 0.13f), new Vector3(0.038f, 0.12f, 0.068f), Quaternion.Euler(14f, 0f, 0f), _matBakelite);
                 CreateVMPart(PrimitiveType.Cube, "Mag_Lower", root.transform, new Vector3(0f, -0.18f, 0.16f), new Vector3(0.036f, 0.10f, 0.064f), Quaternion.Euler(28f, 0f, 0f), _matBakelite);
+            }
+            else if (def.id == WeaponId.Scout)
+            {
+                // Sleek lightweight SSG 08 (Scout) sniper rifle — matte graphite chassis + slim free-float barrel
+                Material scoutBodyMat = skinMat != null ? skinMat : _matSteel;
+                CreateVMPart(PrimitiveType.Cube, "Chassis", root.transform, new Vector3(0f, 0.004f, 0.14f), new Vector3(0.044f, 0.048f, 0.44f), Quaternion.identity, scoutBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.012f, -0.15f), new Vector3(0.038f, 0.056f, 0.22f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "SlimBarrel", root.transform, new Vector3(0f, 0.020f, 0.50f), new Vector3(0.020f, 0.24f, 0.020f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.042f, 0.10f), new Vector3(0.036f, 0.042f, 0.085f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "BoltHandle", root.transform, new Vector3(0.035f, 0.022f, 0.02f), new Vector3(0.012f, 0.030f, 0.012f), Quaternion.Euler(0f, 0f, 90f), _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "ScopeMount_F", root.transform, new Vector3(0f, 0.042f, 0.19f), new Vector3(0.022f, 0.028f, 0.020f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "ScopeMount_R", root.transform, new Vector3(0f, 0.042f, 0.06f), new Vector3(0.022f, 0.028f, 0.020f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeTube", root.transform, new Vector3(0f, 0.072f, 0.13f), new Vector3(0.036f, 0.13f, 0.036f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeBell", root.transform, new Vector3(0f, 0.072f, 0.255f), new Vector3(0.048f, 0.038f, 0.048f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeLens", root.transform, new Vector3(0f, 0.072f, 0.00f), new Vector3(0.032f, 0.005f, 0.032f), Quaternion.Euler(90f, 0f, 0f), _matLens);
             }
             else if (def.id == WeaponId.AWP)
             {

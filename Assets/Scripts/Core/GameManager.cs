@@ -14,6 +14,12 @@ namespace CS2Prototype.Core
 {
     public class GameManager : MonoBehaviour
     {
+        [Header("Maps & Atmosphere")]
+        public MapDefinition[] maps;
+        public Light directionalSun;
+        public int ActiveMapIndex { get; private set; }
+        public MapDefinition ActiveMap => (maps != null && ActiveMapIndex >= 0 && ActiveMapIndex < maps.Length) ? maps[ActiveMapIndex] : null;
+
         [Header("Prefabs & Spawn Points")]
         public GameObject botPrefab;
         public Transform playerSpawnPoint;
@@ -47,6 +53,12 @@ namespace CS2Prototype.Core
         private string _onlineTeam = "CT";
         private string _playerTeam = "CT";
         private float _playerPlantProgress;
+        private bool _onlineIsWarmup;
+        private bool _onlineIsFreeze;
+        private bool _onlineRoundEnded;
+        private bool _allTsEliminatedToasted;
+        private int _onlineBombCarrierPeerId = -1;
+        private bool _wasDeadAtRoundEnd;
 
         private int _playerKills;
         private int _playerDeaths;
@@ -88,9 +100,97 @@ namespace CS2Prototype.Core
             PlayerMoney = startingMoney;
             _hud?.UpdateMoney(PlayerMoney);
 
+            if (maps != null && maps.Length > 0)
+            {
+                SelectMap(0);
+            }
+
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
+            if (net != null)
+            {
+                net.OnPeerJoined += HandleOnlinePeerJoined;
+                net.OnPeerLeft += HandleOnlinePeerLeft;
+                net.OnRoundStartReceived += HandleOnlineRoundStartReceived;
+                net.OnRoundSyncReceived += HandleOnlineRoundSyncReceived;
+                net.OnRoundEndReceived += HandleOnlineRoundEndReceived;
+                net.OnBombPlantedReceived += HandleOnlineBombPlantedReceived;
+                net.OnBombDefuseRequested += HandleOnlineBombDefuseRequested;
+                net.OnBombExplodedReceived += HandleOnlineBombExplodedReceived;
+            }
+
             if (!startInMainMenu)
             {
                 StartMatch(botsPerRound, _botInaccuracyDeg, _botFireInterval);
+            }
+        }
+
+        public void SelectMapById(string mapId)
+        {
+            if (maps == null || maps.Length == 0 || string.IsNullOrWhiteSpace(mapId)) return;
+            for (int i = 0; i < maps.Length; i++)
+            {
+                if (maps[i] != null && string.Equals(maps[i].mapId, mapId.Trim(), System.StringComparison.OrdinalIgnoreCase))
+                {
+                    SelectMap(i);
+                    return;
+                }
+            }
+            SelectMap(0);
+        }
+
+        public void SelectMap(int index)
+        {
+            if (maps == null || maps.Length == 0) return;
+            ActiveMapIndex = Mathf.Clamp(index, 0, maps.Length - 1);
+            for (int i = 0; i < maps.Length; i++)
+            {
+                if (maps[i] != null) maps[i].gameObject.SetActive(i == ActiveMapIndex);
+            }
+
+            MapDefinition active = ActiveMap;
+            if (active == null) return;
+
+            playerSpawnPoint = active.ctSpawnPoint;
+            tSpawnPoint = active.tSpawnPoint;
+            botSpawnPoints = active.tBotSpawnPoints;
+            ctBotSpawnPoints = active.ctBotSpawnPoints;
+            waypoints = active.waypoints;
+            bombSiteA = active.bombSiteA;
+            bombSiteB = active.bombSiteB;
+
+            ApplyMapAtmosphere(active);
+        }
+
+        private void ApplyMapAtmosphere(MapDefinition map)
+        {
+            if (map == null) return;
+            if (directionalSun == null)
+            {
+                foreach (Light l in FindObjectsByType<Light>(FindObjectsSortMode.None))
+                {
+                    if (l.type == LightType.Directional) { directionalSun = l; break; }
+                }
+            }
+            if (directionalSun != null)
+            {
+                directionalSun.color = map.sunColor;
+                directionalSun.intensity = map.sunIntensity;
+                directionalSun.transform.rotation = Quaternion.Euler(map.sunEuler);
+            }
+
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = map.ambientSky;
+            RenderSettings.ambientEquatorColor = map.ambientEquator;
+            RenderSettings.ambientGroundColor = map.ambientGround;
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = map.fogColor;
+            RenderSettings.fogDensity = map.fogDensity;
+
+            foreach (Camera cam in FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = map.skyColor;
             }
         }
 
@@ -121,29 +221,189 @@ namespace CS2Prototype.Core
             StopAllCoroutines();
             IsOnlineMatch = true;
             _onlineTeam = team == "T" ? "T" : "CT";
-            RoundNumber = 1;
+            _playerTeam = _onlineTeam;
+            RoundNumber = 0;
             CtScore = 0;
             TScore = 0;
-            _roundTimer = 600f;
-            _roundActive = true;
-            PlayerMoney = 6000;
+            _onlineRoundEnded = false;
+            _allTsEliminatedToasted = false;
+            _onlineBombCarrierPeerId = -1;
+            _wasDeadAtRoundEnd = false;
             ClearRoundEntities();
-            RespawnLocalOnlinePlayer();
-            _hud?.UpdateMoney(PlayerMoney);
-            _hud?.ShowRoundBanner($"ONLINE MATCH ({_onlineTeam}) — PRESS [B] TO BUY!", new Color(0.35f, 0.85f, 1f));
-            StartCoroutine(ClearBannerAfter(2.8f));
+
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net != null && net.IsHost)
+            {
+                if (HasBothOnlineTeams())
+                {
+                    StartOnlineDefuseRound(true);
+                }
+                else
+                {
+                    StartOnlineWarmup();
+                }
+            }
+            else
+            {
+                // Client waits for ROUND_SYNC / ROUND_START from host
+                _onlineIsWarmup = true;
+                _onlineIsFreeze = false;
+                _roundTimer = 600f;
+                _roundActive = true;
+                PlayerMoney = 16000;
+                RespawnLocalOnlinePlayer(true, true);
+                _hud?.UpdateMoney(PlayerMoney);
+                _hud?.ShowRoundBanner("CONECTADO — SINCRONIZANDO ROUND DEFUSE...", new Color(0.35f, 0.85f, 1f));
+                StartCoroutine(ClearBannerAfter(2.5f));
+            }
         }
 
-        private void RespawnLocalOnlinePlayer()
+        private void StartOnlineWarmup()
         {
-            Vector3 spawnPos = _onlineTeam == "T" ? new Vector3(16f, 0.15f, 31f) : new Vector3(16f, 0.15f, -31f);
+            StopAllCoroutines();
+            _onlineIsWarmup = true;
+            _onlineIsFreeze = false;
+            _onlineRoundEnded = false;
+            _onlineBombCarrierPeerId = -1;
+            RoundNumber = 0;
+            _roundTimer = 600f;
+            _roundActive = true;
+            PlayerMoney = 16000;
+            ClearRoundEntities();
+            RespawnLocalOnlinePlayer(true, true);
+            _hud?.UpdateMoney(PlayerMoney);
+            _hud?.ShowRoundBanner("AQUECIMENTO — AGUARDANDO TIME ADVERSÁRIO (ESC: COPIAR CÓDIGO)", new Color(0.35f, 0.85f, 1f));
+            OnlineMultiplayerManager.Instance?.BroadcastRoundStart(0, CtScore, TScore, 0f, 600f, -1, true);
+        }
+
+        private bool HasBothOnlineTeams()
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net == null) return false;
+            bool hasCt = net.LocalTeam == "CT";
+            bool hasT = net.LocalTeam == "T";
+            foreach (var kv in net.RemotePlayers)
+            {
+                if (kv.Value == null) continue;
+                if (kv.Value.team == "CT") hasCt = true;
+                else hasT = true;
+            }
+            return hasCt && hasT;
+        }
+
+        private int PickOnlineBombCarrierPeerId()
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net == null) return -1;
+            List<int> tPeers = new List<int>();
+            if (net.LocalTeam == "T") tPeers.Add(net.LocalPeerId);
+            foreach (var kv in net.RemotePlayers)
+            {
+                if (kv.Value != null && kv.Value.team == "T") tPeers.Add(kv.Key);
+            }
+            if (tPeers.Count == 0) return -1;
+            return tPeers[Random.Range(0, tPeers.Count)];
+        }
+
+        private void StartOnlineDefuseRound(bool isFirstRound)
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net == null || !net.IsHost) return;
+
+            int nextRound = isFirstRound ? 1 : RoundNumber + 1;
+            int carrierId = PickOnlineBombCarrierPeerId();
+            const float freezeSecs = 4f;
+
+            net.BroadcastRoundStart(nextRound, CtScore, TScore, freezeSecs, roundDuration, carrierId, false);
+            ApplyOnlineRoundStart(nextRound, CtScore, TScore, freezeSecs, roundDuration, carrierId, false);
+        }
+
+        private void ApplyOnlineRoundStart(int roundNum, int ctScore, int tScore, float freezeSecs, float roundSecs, int carrierId, bool isWarmup)
+        {
+            StopAllCoroutines();
+            RoundNumber = roundNum;
+            CtScore = ctScore;
+            TScore = tScore;
+            _roundTimer = roundSecs;
+            _onlineBombCarrierPeerId = carrierId;
+            _onlineIsWarmup = isWarmup;
+            _onlineIsFreeze = !isWarmup && freezeSecs > 0f;
+            _onlineRoundEnded = false;
+            _allTsEliminatedToasted = false;
+            _roundActive = true;
+            ClearRoundEntities();
+
+            if (isWarmup)
+            {
+                PlayerMoney = 16000;
+                RespawnLocalOnlinePlayer(true, true);
+                _hud?.UpdateMoney(PlayerMoney);
+                _hud?.ShowRoundBanner("AQUECIMENTO — AGUARDANDO TIME ADVERSÁRIO", new Color(0.35f, 0.85f, 1f));
+                return;
+            }
+
+            bool isFirstRound = roundNum <= 1;
+            if (isFirstRound)
+            {
+                PlayerMoney = startingMoney;
+                _wasDeadAtRoundEnd = true;
+            }
+
+            RespawnLocalOnlinePlayer(isFirstRound || _wasDeadAtRoundEnd, false);
+            _wasDeadAtRoundEnd = false;
+            _hud?.UpdateMoney(PlayerMoney);
+            RefreshScoreboards(_roundTimer, false);
+
+            if (freezeSecs > 0f)
+            {
+                StartCoroutine(OnlineFreezeTimeRoutine(freezeSecs));
+            }
+        }
+
+        private IEnumerator OnlineFreezeTimeRoutine(float freezeSecs)
+        {
+            _onlineIsFreeze = true;
+            _playerMovement?.SetMovementFrozen(true);
+            _weaponController?.SetCanShoot(false);
+
+            int secs = Mathf.CeilToInt(freezeSecs);
+            for (int sec = secs; sec >= 1; sec--)
+            {
+                _hud?.ShowRoundBanner($"ROUND {RoundNumber} — FREEZE TIME: {sec}s  ([B] COMPRAR)", new Color(0.95f, 0.72f, 0.22f));
+                _audio?.PlaySound(SoundType.ScopeClick, 0.5f);
+                yield return new WaitForSeconds(1f);
+            }
+
+            _onlineIsFreeze = false;
+            _playerMovement?.SetMovementFrozen(false);
+            _weaponController?.SetCanShoot(true);
+
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            bool isCarrier = net != null && net.LocalPeerId == _onlineBombCarrierPeerId;
+            string startMsg = _playerTeam == "T"
+                ? (isCarrier ? "VOCÊ ESTÁ COM A C4 — PLANTE NO SITE A OU B!" : "ATAQUE OS SITES A E B COM SEU TIME!")
+                : "DEFENDA OS BOMBSITES A & B!";
+            _hud?.ShowRoundBanner(startMsg, _playerTeam == "T" ? new Color(0.95f, 0.65f, 0.20f) : new Color(0.35f, 0.78f, 1f));
+
+            yield return new WaitForSeconds(2.0f);
+            if (_roundActive && _plantedBomb == null) _hud?.ShowRoundBanner("", Color.white);
+        }
+
+        private void RespawnLocalOnlinePlayer(bool resetToPistol, bool fullArmor)
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            int slotOffset = net != null ? ((net.LocalPeerId % 5) - 2) : 0;
+            Vector3 basePos = _onlineTeam == "T"
+                ? (tSpawnPoint != null ? tSpawnPoint.position : new Vector3(16f, 0.15f, 31f))
+                : (playerSpawnPoint != null ? playerSpawnPoint.position : new Vector3(16f, 0.15f, -31f));
+            Vector3 spawnPos = basePos + new Vector3(slotOffset * 1.5f, 0f, 0f);
             Quaternion spawnRot = _onlineTeam == "T" ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
 
             if (_playerMovement != null)
             {
                 _playerMovement.TeleportTo(spawnPos, spawnRot);
                 _playerMovement.SetInputEnabled(true);
-                _playerMovement.SetMovementFrozen(false);
+                _playerMovement.SetMovementFrozen(_onlineIsFreeze);
                 if (_playerMovement.cameraTransform != null)
                 {
                     _playerMovement.cameraTransform.localPosition = new Vector3(0f, _playerMovement.standingCamY, 0f);
@@ -153,26 +413,271 @@ namespace CS2Prototype.Core
 
             if (_playerHealth != null)
             {
+                float keptArmor = fullArmor ? 100f : (!resetToPistol && !_playerHealth.IsDead ? _playerHealth.CurrentArmor : 0f);
                 _lastPlayerHealth = _playerHealth.maxHealth;
-                _playerHealth.ResetHealth(100f);
+                _playerHealth.ResetHealth(keptArmor);
             }
 
             if (_weaponController != null)
             {
-                _weaponController.SetCanShoot(true);
-                _weaponController.EnsureDefaultLoadout();
-                _weaponController.RefillAllAmmo();
+                _weaponController.SetCanShoot(!_onlineIsFreeze);
+                if (resetToPistol)
+                {
+                    _weaponController.ResetToPistolOnly();
+                }
+                else
+                {
+                    _weaponController.EnsureDefaultLoadout();
+                    _weaponController.RefillAllAmmo();
+                }
             }
         }
 
         private IEnumerator OnlineRespawnRoutine()
         {
-            _hud?.ShowRoundBanner("YOU DIED — RESPAWNING IN 3s...", new Color(1f, 0.35f, 0.35f));
+            _hud?.ShowRoundBanner("VOCÊ MORREU — RENASCENDO EM 3s...", new Color(1f, 0.35f, 0.35f));
             yield return new WaitForSeconds(3.0f);
-            if (IsOnlineMatch && _roundActive)
+            if (IsOnlineMatch && _roundActive && _onlineIsWarmup)
             {
-                RespawnLocalOnlinePlayer();
+                RespawnLocalOnlinePlayer(false, true);
                 _hud?.ShowRoundBanner("", Color.white);
+            }
+        }
+
+        private void HandleOnlinePeerJoined(int peerId, string playerName, string team)
+        {
+            if (!IsOnlineMatch) return;
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net == null || !net.IsHost) return;
+
+            if (_onlineIsWarmup && HasBothOnlineTeams())
+            {
+                _hud?.ShowWarningToast("AMBOS OS TIMES PRONTOS — INICIANDO MODO DEFUSE!", new Color(0.35f, 0.95f, 0.55f), 3f);
+                StartOnlineDefuseRound(true);
+                return;
+            }
+
+            bool bombPlanted = _plantedBomb != null && !_plantedBomb.IsFinished;
+            Vector3 bPos = bombPlanted ? _plantedBomb.transform.position : Vector3.zero;
+            string bSite = bombPlanted ? _plantedBomb.siteName : "A";
+            float bTime = bombPlanted ? _plantedBomb.TimeRemaining : 0f;
+            net.SendRoundSyncToPeer(peerId, RoundNumber, CtScore, TScore, _roundTimer, _onlineIsFreeze, _onlineIsWarmup, _onlineBombCarrierPeerId, bombPlanted, bPos, bSite, bTime);
+        }
+
+        private void HandleOnlinePeerLeft(int peerId)
+        {
+            if (!IsOnlineMatch) return;
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net == null || !net.IsHost) return;
+
+            if (!_onlineIsWarmup && !HasBothOnlineTeams())
+            {
+                _hud?.ShowWarningToast("TIME ADVERSÁRIO VAZIO — VOLTANDO AO AQUECIMENTO", new Color(1f, 0.72f, 0.25f), 3.5f);
+                StartOnlineWarmup();
+            }
+        }
+
+        private void HandleOnlineRoundStartReceived(int roundNum, int ctScore, int tScore, float freezeSecs, float roundSecs, int carrierId, bool isWarmup)
+        {
+            if (!IsOnlineMatch) return;
+            ApplyOnlineRoundStart(roundNum, ctScore, tScore, freezeSecs, roundSecs, carrierId, isWarmup);
+        }
+
+        private void HandleOnlineRoundSyncReceived(int roundNum, int ctScore, int tScore, float timeRem, bool isFreeze, bool isWarmup, int carrierId, bool bombPlanted, Vector3 bombPos, string bombSite, float bombTimeRem)
+        {
+            if (!IsOnlineMatch) return;
+            StopAllCoroutines();
+            RoundNumber = roundNum;
+            CtScore = ctScore;
+            TScore = tScore;
+            _roundTimer = timeRem;
+            _onlineIsFreeze = isFreeze;
+            _onlineIsWarmup = isWarmup;
+            _onlineBombCarrierPeerId = carrierId;
+            _onlineRoundEnded = false;
+            _roundActive = true;
+            ClearRoundEntities();
+
+            if (isWarmup || isFreeze)
+            {
+                PlayerMoney = isWarmup ? 16000 : startingMoney;
+                RespawnLocalOnlinePlayer(true, isWarmup);
+                _hud?.UpdateMoney(PlayerMoney);
+                if (isWarmup) _hud?.ShowRoundBanner("AQUECIMENTO — AGUARDANDO TIME ADVERSÁRIO", new Color(0.35f, 0.85f, 1f));
+                else StartCoroutine(OnlineFreezeTimeRoutine(Mathf.Min(3f, timeRem)));
+            }
+            else
+            {
+                // Joined mid-round: stay dead until next round starts
+                PlayerMoney = startingMoney;
+                _hud?.UpdateMoney(PlayerMoney);
+                if (_playerHealth != null && !_playerHealth.IsDead)
+                {
+                    _playerHealth.TakeDamage(9999f, "Match", "Late Join", false);
+                }
+                _hud?.ShowRoundBanner("ROUND EM ANDAMENTO — AGUARDANDO PRÓXIMO ROUND...", new Color(0.95f, 0.72f, 0.22f));
+            }
+
+            if (bombPlanted)
+            {
+                SpawnOnlinePlantedBomb(bombPos, bombSite, bombTimeRem);
+            }
+        }
+
+        private void HandleOnlineRoundEndReceived(bool ctWon, int ctScore, int tScore, string bannerMsg)
+        {
+            if (!IsOnlineMatch) return;
+            ApplyOnlineRoundEnd(ctWon, ctScore, tScore, bannerMsg);
+        }
+
+        private void HandleOnlineBombPlantedReceived(Vector3 pos, string siteName, int planterPeerId)
+        {
+            if (!IsOnlineMatch || !_roundActive || _plantedBomb != null) return;
+            SpawnOnlinePlantedBomb(pos, siteName, -1f);
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net != null && planterPeerId == net.LocalPeerId)
+            {
+                AddMoney(300);
+            }
+        }
+
+        private void HandleOnlineBombDefuseRequested(int defuserPeerId, string defuserName)
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (!IsOnlineMatch || net == null || !net.IsHost || _onlineRoundEnded || _plantedBomb == null) return;
+            if (defuserPeerId == net.LocalPeerId) AddMoney(300);
+            HostEndOnlineRound(true, $"BOMBA DESARMADA POR {defuserName.ToUpper()} — CTs VENCEM!");
+        }
+
+        private void HandleOnlineBombExplodedReceived(Vector3 blastPos)
+        {
+            if (!IsOnlineMatch) return;
+            _audio?.PlaySound(SoundType.BombExplode, 1.0f);
+            ApplyLocalBombBlastDamage(blastPos);
+        }
+
+        private void SpawnOnlinePlantedBomb(Vector3 plantPos, string siteName, float remainingTime)
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            bool isHost = net != null && net.IsHost;
+            _plantedBomb = PlantedBomb.Spawn(plantPos, siteName, remainingTime, isHost);
+            _plantedBomb.OnExploded += HandleBombExploded;
+            _plantedBomb.OnDefused += HandleBombDefused;
+
+            _hud?.ShowRoundBanner($"A BOMBA FOI PLANTADA NO SITE {siteName}!", new Color(1f, 0.25f, 0.20f));
+            _hud?.ShowWarningToast($"C4 PLANTADA NO SITE {siteName} — SEGURE [E] PARA DESARMAR!", new Color(1f, 0.35f, 0.25f), 4.5f);
+            StartCoroutine(ClearBannerAfter(2.8f));
+        }
+
+        private void HostEndOnlineRound(bool ctWon, string bannerMsg)
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net == null || !net.IsHost || _onlineRoundEnded) return;
+            _onlineRoundEnded = true;
+            if (ctWon) CtScore++;
+            else TScore++;
+
+            net.BroadcastRoundEnd(ctWon, CtScore, TScore, bannerMsg);
+            ApplyOnlineRoundEnd(ctWon, CtScore, TScore, bannerMsg);
+            StartCoroutine(HostNextOnlineRoundRoutine());
+        }
+
+        private void ApplyOnlineRoundEnd(bool ctWon, int ctScore, int tScore, string bannerMsg)
+        {
+            _onlineRoundEnded = true;
+            _roundActive = false;
+            CtScore = ctScore;
+            TScore = tScore;
+            _wasDeadAtRoundEnd = _playerHealth != null && _playerHealth.IsDead;
+
+            _hud?.SetDefuseProgress(false, 0f);
+            _hud?.SetInteractionPrompt("");
+
+            bool playerTeamWon = (ctWon && _playerTeam == "CT") || (!ctWon && _playerTeam == "T");
+            if (playerTeamWon)
+            {
+                AddMoney(roundWinReward);
+                _hud?.ShowRoundBanner(bannerMsg, ctWon ? new Color(0.35f, 0.78f, 1f) : new Color(0.95f, 0.68f, 0.22f));
+                _hud?.ShowWarningToast($"SEU TIME VENCEU O ROUND! (+${roundWinReward})", new Color(0.35f, 0.90f, 0.55f), 3.2f);
+            }
+            else
+            {
+                AddMoney(roundLossReward);
+                _hud?.ShowRoundBanner(bannerMsg, new Color(1f, 0.35f, 0.35f));
+                _hud?.ShowWarningToast($"ROUND PERDIDO (+${roundLossReward})", new Color(1f, 0.45f, 0.35f), 3.2f);
+            }
+
+            RefreshScoreboards(_roundTimer, _plantedBomb != null);
+        }
+
+        private IEnumerator HostNextOnlineRoundRoutine()
+        {
+            yield return new WaitForSeconds(3.5f);
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (!IsOnlineMatch || net == null || !net.IsHost) yield break;
+
+            if (HasBothOnlineTeams())
+            {
+                StartOnlineDefuseRound(false);
+            }
+            else
+            {
+                StartOnlineWarmup();
+            }
+        }
+
+        private bool CanLocalOnlineTerroristPlant()
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net == null || _onlineIsWarmup || _onlineIsFreeze) return false;
+            if (net.LocalPeerId == _onlineBombCarrierPeerId) return true;
+            // Fallback: if designated carrier is dead or disconnected, any alive T can plant
+            if (_onlineBombCarrierPeerId < 0) return true;
+            if (net.RemotePlayers.TryGetValue(_onlineBombCarrierPeerId, out RemotePlayerAvatar carrierAv))
+            {
+                return carrierAv == null || !carrierAv.isAlive;
+            }
+            return true;
+        }
+
+        private void CheckOnlineRoundWinConditions(bool bombPlanted)
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net == null || !net.IsHost || _onlineIsWarmup || _onlineIsFreeze || _onlineRoundEnded) return;
+
+            int totalCt = 0, aliveCt = 0;
+            int totalT = 0, aliveT = 0;
+
+            bool localAlive = _playerHealth == null || !_playerHealth.IsDead;
+            if (net.LocalTeam == "CT") { totalCt++; if (localAlive) aliveCt++; }
+            else { totalT++; if (localAlive) aliveT++; }
+
+            foreach (var kv in net.RemotePlayers)
+            {
+                RemotePlayerAvatar av = kv.Value;
+                if (av == null) continue;
+                if (av.team == "CT") { totalCt++; if (av.isAlive) aliveCt++; }
+                else { totalT++; if (av.isAlive) aliveT++; }
+            }
+
+            if (totalCt > 0 && aliveCt == 0)
+            {
+                HostEndOnlineRound(false, "TODOS OS CTs ELIMINADOS — TERRORISTAS VENCEM!");
+            }
+            else if (totalT > 0 && aliveT == 0)
+            {
+                if (bombPlanted)
+                {
+                    if (!_allTsEliminatedToasted)
+                    {
+                        _allTsEliminatedToasted = true;
+                        _hud?.ShowWarningToast("TODOS OS TERRORISTAS ELIMINADOS — DESARME A BOMBA!", new Color(1f, 0.75f, 0.22f), 4f);
+                    }
+                }
+                else
+                {
+                    HostEndOnlineRound(true, "TODOS OS TERRORISTAS ELIMINADOS — CTs VENCEM!");
+                }
             }
         }
 
@@ -217,6 +722,18 @@ namespace CS2Prototype.Core
                 _playerHealth.OnHealthChanged -= HandlePlayerHealthChanged;
                 _playerHealth.OnDied -= HandlePlayerDied;
             }
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net != null)
+            {
+                net.OnPeerJoined -= HandleOnlinePeerJoined;
+                net.OnPeerLeft -= HandleOnlinePeerLeft;
+                net.OnRoundStartReceived -= HandleOnlineRoundStartReceived;
+                net.OnRoundSyncReceived -= HandleOnlineRoundSyncReceived;
+                net.OnRoundEndReceived -= HandleOnlineRoundEndReceived;
+                net.OnBombPlantedReceived -= HandleOnlineBombPlantedReceived;
+                net.OnBombDefuseRequested -= HandleOnlineBombDefuseRequested;
+                net.OnBombExplodedReceived -= HandleOnlineBombExplodedReceived;
+            }
         }
 
         private void Update()
@@ -226,14 +743,34 @@ namespace CS2Prototype.Core
             bool bombPlanted = _plantedBomb != null && !_plantedBomb.IsFinished;
             float displayTime = bombPlanted ? _plantedBomb.TimeRemaining : _roundTimer;
 
-            if (!bombPlanted)
+            if (!bombPlanted && !(IsOnlineMatch && _onlineIsFreeze))
             {
                 _roundTimer -= Time.deltaTime;
                 if (_roundTimer <= 0f)
                 {
-                    EndRound(true, "TIME EXPIRED — COUNTER-TERRORISTS WIN!");
-                    return;
+                    if (IsOnlineMatch)
+                    {
+                        if (_onlineIsWarmup)
+                        {
+                            _roundTimer = 600f;
+                        }
+                        else if (OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsHost)
+                        {
+                            HostEndOnlineRound(true, "TEMPO ESGOTADO — CTs VENCEM!");
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        EndRound(true, "TIME EXPIRED — COUNTER-TERRORISTS WIN!");
+                        return;
+                    }
                 }
+            }
+
+            if (IsOnlineMatch)
+            {
+                CheckOnlineRoundWinConditions(bombPlanted);
             }
 
             UpdateInteractionAndDefuse();
@@ -267,7 +804,7 @@ namespace CS2Prototype.Core
                     _hud?.SetDefuseProgress(false, 0f);
                 }
             }
-            else if (_playerTeam == "T" && !IsOnlineMatch && _plantedBomb == null)
+            else if (_playerTeam == "T" && _plantedBomb == null && (!IsOnlineMatch || CanLocalOnlineTerroristPlant()))
             {
                 string nearSite = null;
                 if (bombSiteA != null && Vector3.Distance(_playerMovement.transform.position, bombSiteA.position) <= 5.5f) nearSite = "A";
@@ -285,7 +822,21 @@ namespace CS2Prototype.Core
                         {
                             _playerPlantProgress = 0f;
                             _hud?.SetDefuseProgress(false, 0f);
-                            HandleBombPlanted(_playerMovement.transform.position, nearSite);
+                            if (IsOnlineMatch)
+                            {
+                                Vector3 plantPos = _playerMovement.transform.position;
+                                OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+                                net?.SendBombPlanted(plantPos, nearSite);
+                                if (net != null && net.IsHost)
+                                {
+                                    SpawnOnlinePlantedBomb(plantPos, nearSite, -1f);
+                                    AddMoney(300);
+                                }
+                            }
+                            else
+                            {
+                                HandleBombPlanted(_playerMovement.transform.position, nearSite);
+                            }
                         }
                     }
                     else
@@ -332,7 +883,9 @@ namespace CS2Prototype.Core
                 int oCtAlive = 0, oTAlive = 0;
 
                 bool localAlive = _playerHealth == null || !_playerHealth.IsDead;
-                string localLine = $"{net.LocalPlayerName} (You)   K: {net.LocalOnlineKills}   D: {net.LocalOnlineDeaths}   ${PlayerMoney}   [{(localAlive ? "<color=#55EE77>ALIVE</color>" : "<color=#FF5555>DEAD</color>")}]";
+                bool localHasC4 = !_onlineIsWarmup && !bombPlanted && net.LocalTeam == "T" && net.LocalPeerId == _onlineBombCarrierPeerId && localAlive;
+                string localTag = !localAlive ? "<color=#FF5555>DEAD</color>" : (localHasC4 ? "<color=#E59819>ALIVE [C4]</color>" : "<color=#55EE77>ALIVE</color>");
+                string localLine = $"{net.LocalPlayerName} (You)   K: {net.LocalOnlineKills}   D: {net.LocalOnlineDeaths}   ${PlayerMoney}   [{localTag}]";
                 if (net.LocalTeam == "CT") { oCt.AppendLine(localLine); if (localAlive) oCtAlive++; }
                 else { oT.AppendLine(localLine); if (localAlive) oTAlive++; }
 
@@ -340,13 +893,16 @@ namespace CS2Prototype.Core
                 {
                     RemotePlayerAvatar av = kv.Value;
                     if (av == null) continue;
-                    string line = $"{av.playerName,-16} K: {av.kills}   D: {av.deaths}   [{(av.isAlive ? "<color=#55EE77>ALIVE</color>" : "<color=#FF5555>DEAD</color>")}]";
+                    bool avHasC4 = !_onlineIsWarmup && !bombPlanted && av.team == "T" && av.peerId == _onlineBombCarrierPeerId && av.isAlive;
+                    string avTag = !av.isAlive ? "<color=#FF5555>DEAD</color>" : (avHasC4 ? "<color=#E59819>ALIVE [C4]</color>" : "<color=#55EE77>ALIVE</color>");
+                    string line = $"{av.playerName,-16} K: {av.kills}   D: {av.deaths}   [{avTag}]";
                     if (av.team == "CT") { oCt.AppendLine(line); if (av.isAlive) oCtAlive++; }
                     else { oT.AppendLine(line); if (av.isAlive) oTAlive++; }
                 }
 
-                _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, oCtAlive, oTAlive, false);
-                _hud?.UpdateTabScoreboard(CtScore, TScore, oCt.ToString(), oT.ToString());
+                string activeMapTitle = ActiveMap != null ? ActiveMap.displayName : "DE_MIRAGE";
+                _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, oCtAlive, oTAlive, bombPlanted);
+                _hud?.UpdateTabScoreboard(CtScore, TScore, oCt.ToString(), oT.ToString(), activeMapTitle);
                 return;
             }
 
@@ -379,7 +935,8 @@ namespace CS2Prototype.Core
                 else ctSb.AppendLine(bRow);
             }
 
-            _hud?.UpdateTabScoreboard(CtScore, TScore, ctSb.ToString(), tSb.ToString());
+            string mapTitle = ActiveMap != null ? ActiveMap.displayName : "DE_MIRAGE";
+            _hud?.UpdateTabScoreboard(CtScore, TScore, ctSb.ToString(), tSb.ToString(), mapTitle);
         }
 
         public bool SpendMoney(int amount)
@@ -448,6 +1005,7 @@ namespace CS2Prototype.Core
         private IEnumerator FreezeTimeRoutine()
         {
             _playerMovement?.SetMovementFrozen(true);
+            _weaponController?.SetCanShoot(false);
 
             for (int sec = 3; sec >= 1; sec--)
             {
@@ -461,6 +1019,7 @@ namespace CS2Prototype.Core
                 : "DEFEND BOMBSITES A & B!";
             _hud?.ShowRoundBanner(startMsg, _playerTeam == "T" ? new Color(0.95f, 0.65f, 0.20f) : new Color(0.35f, 0.78f, 1f));
             _playerMovement?.SetMovementFrozen(false);
+            _weaponController?.SetCanShoot(true);
             _roundActive = true;
             SpawnBots();
 
@@ -549,17 +1108,17 @@ namespace CS2Prototype.Core
         private void HandleBombDefused()
         {
             if (!_roundActive) return;
+            if (IsOnlineMatch)
+            {
+                OnlineMultiplayerManager.Instance?.SendBombDefused();
+                return;
+            }
             EndRound(true, "BOMB HAS BEEN DEFUSED — COUNTER-TERRORISTS WIN!");
         }
 
-        private void HandleBombExploded()
+        private void ApplyLocalBombBlastDamage(Vector3 blastPos)
         {
-            if (!_roundActive) return;
-
-            Vector3 blastPos = _plantedBomb != null ? _plantedBomb.transform.position : Vector3.zero;
             const float blastRadius = 32f;
-
-            // Deal lethal/heavy C4 blast damage to Player based on distance
             if (_playerMovement != null && _playerHealth != null && !_playerHealth.IsDead)
             {
                 float dist = Vector3.Distance(_playerMovement.transform.position, blastPos);
@@ -569,6 +1128,28 @@ namespace CS2Prototype.Core
                     _playerHealth.TakeDamage(dmg, "C4", "C4 Explosion", false);
                 }
             }
+            _hud?.TriggerDamageFlash();
+        }
+
+        private void HandleBombExploded()
+        {
+            if (!_roundActive) return;
+
+            Vector3 blastPos = _plantedBomb != null ? _plantedBomb.transform.position : Vector3.zero;
+            if (IsOnlineMatch)
+            {
+                OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+                if (net != null && net.IsHost)
+                {
+                    net.BroadcastBombExploded(blastPos);
+                    ApplyLocalBombBlastDamage(blastPos);
+                    HostEndOnlineRound(false, "BOMBA EXPLODIU — TERRORISTAS VENCEM!");
+                }
+                return;
+            }
+
+            const float blastRadius = 32f;
+            ApplyLocalBombBlastDamage(blastPos);
 
             // Also damage any nearby bots caught in the explosion
             for (int i = 0; i < _activeBots.Count; i++)
@@ -585,7 +1166,6 @@ namespace CS2Prototype.Core
                 }
             }
 
-            _hud?.TriggerDamageFlash();
             if (_roundActive)
             {
                 EndRound(false, "BOMB EXPLODED — TERRORISTS WIN!");
@@ -652,7 +1232,14 @@ namespace CS2Prototype.Core
 
             if (IsOnlineMatch)
             {
-                StartCoroutine(OnlineRespawnRoutine());
+                if (_onlineIsWarmup)
+                {
+                    StartCoroutine(OnlineRespawnRoutine());
+                }
+                else
+                {
+                    _hud?.ShowRoundBanner("VOCÊ MORREU — AGUARDANDO PRÓXIMO ROUND...", new Color(1f, 0.35f, 0.35f));
+                }
                 return;
             }
 
@@ -674,6 +1261,7 @@ namespace CS2Prototype.Core
             if (hp < _lastPlayerHealth)
             {
                 _hud?.TriggerDamageFlash();
+                _playerMovement?.ApplyTagging(0.58f);
             }
             _lastPlayerHealth = hp;
             _hud?.UpdateHealth(hp, armor);

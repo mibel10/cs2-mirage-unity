@@ -13,48 +13,125 @@ using CS2Prototype.Combat;
 using CS2Prototype.Core;
 using CS2Prototype.Player;
 using CS2Prototype.UI;
-using CS2Prototype.Weapons;
 
 namespace CS2Prototype.Multiplayer
 {
     /// <summary>
-    /// Zero-dependency TCP Online Multiplayer Manager (Host & Client) for playing over Internet/LAN/VPN (Radmin, ZeroTier, Playit.gg).
-    /// Works across PC (Windows), Xbox One UWP, and Mobile.
+    /// Zero-config Online Multiplayer Manager using the same Noray relay protocol as CostaLivre (foxssake.studio).
+    /// Host creates a room -> gets a CS2-... invite code -> friend pastes code and joins with zero port forwarding or VPN.
+    /// Supports reliable UDP messages for CS2 Bomb Defusal rounds, C4 plant/defuse/explosion, hits, kills, and 25 Hz player state.
     /// </summary>
     public class OnlineMultiplayerManager : MonoBehaviour
     {
         public static OnlineMultiplayerManager Instance { get; private set; }
 
-        public bool IsOnlineActive => IsHost || IsClient;
+        private const string RelayHost = "foxssake.studio";
+        private const int RelayControlPort = 8890;
+        private const int RelayRegistrationPort = 8809;
+        private const string RoomCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        private const int MaxPlayers = 10;
+
+        public bool IsOnlineActive => IsHost || (IsClient && IsJoined);
         public bool IsHost { get; private set; }
         public bool IsClient { get; private set; }
+        public bool IsJoined { get; private set; }
+        public bool IsConnecting { get; private set; }
         public int LocalPeerId { get; private set; } = 1;
         public string LocalPlayerName { get; private set; } = "Player";
         public string LocalTeam { get; private set; } = "CT";
-        public string StatusMessage { get; private set; } = "Offline";
+        public string CurrentMapId { get; set; } = "mirage";
+        public string RoomCode { get; private set; } = "";
+        public string InviteCode { get; private set; } = "";
+        public string StatusMessage { get; private set; } = "Pronto — crie uma sala ou cole o código de um amigo.";
+
+        public int LocalOnlineKills { get; private set; }
+        public int LocalOnlineDeaths { get; private set; }
 
         public readonly Dictionary<int, RemotePlayerAvatar> RemotePlayers = new Dictionary<int, RemotePlayerAvatar>();
 
-        // Server state (when hosting)
-        private TcpListener _listener;
-        private readonly ConcurrentDictionary<int, StreamWriter> _clientWriters = new ConcurrentDictionary<int, StreamWriter>();
+        // Events for UI & GameManager (always fired on Unity main thread)
+        public event Action<string> OnHostReady;
+        public event Action OnClientJoined;
+        public event Action<string> OnConnectionFailed;
+        public event Action<string> OnStatusChanged;
+        public event Action<int, string, string> OnPeerJoined;
+        public event Action<int> OnPeerLeft;
+
+        // Defuse round sync events (always fired on Unity main thread)
+        public event Action<int, int, int, float, float, int, bool> OnRoundStartReceived;
+        public event Action<int, int, int, float, bool, bool, int, bool, Vector3, string, float> OnRoundSyncReceived;
+        public event Action<bool, int, int, string> OnRoundEndReceived;
+        public event Action<Vector3, string, int> OnBombPlantedReceived;
+        public event Action<int, string> OnBombDefuseRequested;
+        public event Action<Vector3> OnBombExplodedReceived;
+
+        // Network resources
+        private TcpClient _controlTcp;
+        private StreamWriter _controlWriter;
+        private UdpClient _udp;
+        private IPAddress _relayIp;
+        private IPEndPoint _hostEndPoint;
+
+        private readonly object _netLock = new object();
+        private volatile bool _running;
+        private int _sessionGeneration;
+
+        // Host peer tracking (protected by _netLock)
+        private readonly Dictionary<int, PeerInfo> _hostPeers = new Dictionary<int, PeerInfo>();
+        private readonly Dictionary<string, int> _endpointToPeerId = new Dictionary<string, int>();
+        private readonly List<RelayHandshake> _hostHandshakes = new List<RelayHandshake>();
         private int _nextPeerId = 2;
 
-        // Client state (when joining)
-        private TcpClient _client;
-        private StreamWriter _serverWriter;
+        // Reliable UDP tracking (protected by _netLock)
+        private int _nextSeq = 1;
+        private readonly Dictionary<int, PendingReliable> _pendingReliable = new Dictionary<int, PendingReliable>();
+        private readonly Dictionary<string, HashSet<int>> _seenSeqByEndpoint = new Dictionary<string, HashSet<int>>();
+        private readonly Dictionary<string, Queue<int>> _seenSeqOrderByEndpoint = new Dictionary<string, Queue<int>>();
 
-        private readonly ConcurrentQueue<string> _incomingPackets = new ConcurrentQueue<string>();
-        private volatile bool _running;
+        // Main-thread dispatch queues
+        private readonly ConcurrentQueue<IncomingPacket> _incomingPackets = new ConcurrentQueue<IncomingPacket>();
+        private readonly ConcurrentQueue<Action> _mainThreadActions = new ConcurrentQueue<Action>();
+
         private float _stateSendTimer;
+        private float _maintenanceTimer;
+        private float _pingTimer;
+        private long _lastHostPongTicks;
 
         private PlayerMovement _playerMovement;
         private HealthSystem _playerHealth;
         private HUDController _hud;
         private ProceduralAudio _audio;
 
-        public int LocalOnlineKills { get; private set; }
-        public int LocalOnlineDeaths { get; private set; }
+        private class PeerInfo
+        {
+            public int peerId;
+            public string name;
+            public string team;
+            public IPEndPoint endPoint;
+            public long lastHeardMs;
+        }
+
+        private class RelayHandshake
+        {
+            public IPEndPoint endPoint;
+            public long untilMs;
+            public long nextSendMs;
+        }
+
+        private class PendingReliable
+        {
+            public int seq;
+            public string rawMessage;
+            public IPEndPoint target;
+            public long nextSendMs;
+            public int attempts;
+        }
+
+        private struct IncomingPacket
+        {
+            public IPEndPoint sender;
+            public string payload;
+        }
 
         private void Awake()
         {
@@ -68,10 +145,15 @@ namespace CS2Prototype.Multiplayer
 
         private void Start()
         {
-            _playerMovement = FindFirstObjectByType<PlayerMovement>();
-            if (_playerMovement != null) _playerHealth = _playerMovement.GetComponent<HealthSystem>();
-            _hud = FindFirstObjectByType<HUDController>();
-            _audio = FindFirstObjectByType<ProceduralAudio>();
+            RefreshSceneRefs();
+        }
+
+        private void RefreshSceneRefs()
+        {
+            if (_playerMovement == null) _playerMovement = FindFirstObjectByType<PlayerMovement>();
+            if (_playerMovement != null && _playerHealth == null) _playerHealth = _playerMovement.GetComponent<HealthSystem>();
+            if (_hud == null) _hud = FindFirstObjectByType<HUDController>();
+            if (_audio == null) _audio = FindFirstObjectByType<ProceduralAudio>();
         }
 
         private void OnDestroy()
@@ -84,99 +166,163 @@ namespace CS2Prototype.Multiplayer
             Disconnect();
         }
 
-        public bool StartHost(string playerName, string team, int port)
+        private void SetStatus(string msg)
+        {
+            StatusMessage = msg;
+            _mainThreadActions.Enqueue(() => OnStatusChanged?.Invoke(msg));
+        }
+
+        public static bool TryParseInviteCode(string raw, out string openId, out string roomCode)
+        {
+            openId = "";
+            roomCode = "";
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+
+            string trimmed = raw.Trim().Replace(" ", "").Replace("\r", "").Replace("\n", "");
+            if (!trimmed.StartsWith("CS2-", StringComparison.OrdinalIgnoreCase)) return false;
+
+            string hex = trimmed.Substring(4);
+            if (hex.Length < 4 || hex.Length > 268 || (hex.Length % 2) != 0) return false;
+
+            byte[] bytes = new byte[hex.Length / 2];
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                if (!byte.TryParse(hex.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bytes[i]))
+                    return false;
+            }
+
+            string decoded;
+            try { decoded = Encoding.UTF8.GetString(bytes); }
+            catch { return false; }
+
+            string[] parts = decoded.Split('|');
+            if (parts.Length != 2) return false;
+
+            string oid = parts[0].Trim();
+            string code = parts[1].Trim().ToUpperInvariant();
+            if (oid.Length == 0 || oid.Length > 128 || code.Length != 5) return false;
+
+            for (int i = 0; i < oid.Length; i++)
+            {
+                char c = oid[i];
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+                if (!ok) return false;
+            }
+            for (int i = 0; i < code.Length; i++)
+            {
+                char c = code[i];
+                bool ok = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+                if (!ok) return false;
+            }
+
+            openId = oid;
+            roomCode = code;
+            return true;
+        }
+
+        private static string BuildInviteCode(string openId, string roomCode)
+        {
+            byte[] data = Encoding.UTF8.GetBytes($"{openId}|{roomCode}");
+            StringBuilder sb = new StringBuilder("CS2-", 4 + data.Length * 2);
+            for (int i = 0; i < data.Length; i++)
+            {
+                sb.Append(data[i].ToString("x2", CultureInfo.InvariantCulture));
+            }
+            return sb.ToString();
+        }
+
+        private static string GenerateRoomCode()
+        {
+            System.Random rng = new System.Random();
+            char[] chars = new char[5];
+            for (int i = 0; i < 5; i++)
+            {
+                chars[i] = RoomCodeAlphabet[rng.Next(RoomCodeAlphabet.Length)];
+            }
+            return new string(chars);
+        }
+
+        public void StartHostAsync(string playerName, string team, string mapId = "mirage")
         {
             Disconnect();
-            LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Host" : playerName.Trim();
+            RefreshSceneRefs();
+
+            LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Host" : Sanitize(playerName.Trim());
             LocalTeam = team == "T" ? "T" : "CT";
+            CurrentMapId = string.IsNullOrWhiteSpace(mapId) ? "mirage" : Sanitize(mapId.Trim().ToLowerInvariant());
             LocalPeerId = 1;
             LocalOnlineKills = 0;
             LocalOnlineDeaths = 0;
+            IsConnecting = true;
+            _running = true;
+            int gen = _sessionGeneration;
 
-            try
-            {
-                _listener = new TcpListener(IPAddress.Any, port);
-                _listener.Start();
-                IsHost = true;
-                IsClient = false;
-                _running = true;
-                StatusMessage = $"Hosting on port {port} (share your IP / ZeroTier / Playit.gg)";
+            SetStatus("Criando sala online (conectando ao relay)...");
 
-                Thread acceptThread = new Thread(AcceptClientsLoop) { IsBackground = true };
-                acceptThread.Start();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = "Host error: " + ex.Message;
-                Disconnect();
-                return false;
-            }
+            Thread t = new Thread(() => HostSetupWorker(gen)) { IsBackground = true };
+            t.Start();
         }
 
-        public bool JoinServer(string ipAddress, int port, string playerName, string team)
+        public void JoinByCodeAsync(string inviteCode, string playerName, string team)
         {
+            if (!TryParseInviteCode(inviteCode, out string targetOid, out string targetRoomCode))
+            {
+                string err = "Código inválido! Cole o código CS2-... enviado pelo anfitrião.";
+                StatusMessage = err;
+                OnStatusChanged?.Invoke(err);
+                OnConnectionFailed?.Invoke(err);
+                return;
+            }
+
             Disconnect();
-            LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Player" : playerName.Trim();
+            RefreshSceneRefs();
+
+            LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Player" : Sanitize(playerName.Trim());
             LocalTeam = team == "T" ? "T" : "CT";
+            LocalPeerId = 0;
             LocalOnlineKills = 0;
             LocalOnlineDeaths = 0;
+            RoomCode = targetRoomCode;
+            InviteCode = inviteCode.Trim();
+            IsConnecting = true;
+            _running = true;
+            int gen = _sessionGeneration;
 
-            try
-            {
-                _client = new TcpClient();
-                var result = _client.BeginConnect(ipAddress.Trim(), port, null, null);
-                bool success = result.AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(4));
-                if (!success)
-                {
-                    StatusMessage = $"Connection timed out ({ipAddress}:{port})";
-                    Disconnect();
-                    return false;
-                }
-                _client.EndConnect(result);
-                _client.NoDelay = true;
+            SetStatus("Conectando à sala online...");
 
-                NetworkStream stream = _client.GetStream();
-                _serverWriter = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
-                IsClient = true;
-                IsHost = false;
-                _running = true;
-                StatusMessage = $"Connected to {ipAddress}:{port}!";
-
-                Thread readThread = new Thread(() => ClientReadLoop(stream)) { IsBackground = true };
-                readThread.Start();
-
-                // Announce ourselves to Host
-                SendRawToServer($"HELLO|{Sanitize(LocalPlayerName)}|{LocalTeam}");
-                return true;
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = "Connect error: " + ex.Message;
-                Disconnect();
-                return false;
-            }
+            Thread t = new Thread(() => ClientSetupWorker(gen, targetOid, targetRoomCode)) { IsBackground = true };
+            t.Start();
         }
 
         public void Disconnect()
         {
+            _sessionGeneration++;
             _running = false;
             IsHost = false;
             IsClient = false;
+            IsJoined = false;
+            IsConnecting = false;
+            RoomCode = "";
+            InviteCode = "";
 
-            try { _listener?.Stop(); } catch { }
-            _listener = null;
-
-            foreach (var kv in _clientWriters)
+            lock (_netLock)
             {
-                try { kv.Value?.Dispose(); } catch { }
+                try { _controlWriter?.Dispose(); } catch { }
+                _controlWriter = null;
+                try { _controlTcp?.Close(); } catch { }
+                _controlTcp = null;
+                try { _udp?.Close(); } catch { }
+                _udp = null;
+                _hostEndPoint = null;
+                _relayIp = null;
+                _hostPeers.Clear();
+                _endpointToPeerId.Clear();
+                _hostHandshakes.Clear();
+                _pendingReliable.Clear();
+                _seenSeqByEndpoint.Clear();
+                _seenSeqOrderByEndpoint.Clear();
+                _nextPeerId = 2;
             }
-            _clientWriters.Clear();
-
-            try { _serverWriter?.Dispose(); } catch { }
-            _serverWriter = null;
-            try { _client?.Close(); } catch { }
-            _client = null;
 
             foreach (var kv in RemotePlayers)
             {
@@ -187,32 +333,427 @@ namespace CS2Prototype.Multiplayer
             while (_incomingPackets.TryDequeue(out _)) { }
         }
 
-        private void AcceptClientsLoop()
+        private bool RegisterOnNoray(int gen, out TcpClient tcp, out StreamReader reader, out StreamWriter writer, out UdpClient udp, out IPAddress relayIp, out string openId, out string error)
         {
-            while (_running && _listener != null)
+            tcp = null;
+            reader = null;
+            writer = null;
+            udp = null;
+            relayIp = null;
+            openId = "";
+            error = "";
+
+            try
+            {
+                IPAddress[] addrs = Dns.GetHostAddresses(RelayHost);
+                for (int i = 0; i < addrs.Length; i++)
+                {
+                    if (addrs[i].AddressFamily == AddressFamily.InterNetwork)
+                    {
+                        relayIp = addrs[i];
+                        break;
+                    }
+                }
+                if (relayIp == null)
+                {
+                    error = "Serviço de salas não respondeu (DNS). Confira sua internet.";
+                    return false;
+                }
+
+                tcp = new TcpClient();
+                var connRes = tcp.BeginConnect(relayIp, RelayControlPort, null, null);
+                if (!connRes.AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(8)))
+                {
+                    error = "Tempo esgotado ao acessar o serviço de salas.";
+                    return false;
+                }
+                tcp.EndConnect(connRes);
+                tcp.NoDelay = true;
+                tcp.ReceiveTimeout = 10000;
+
+                NetworkStream stream = tcp.GetStream();
+                reader = new StreamReader(stream, Encoding.UTF8);
+                writer = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
+
+                writer.WriteLine("register-host");
+
+                string pid = "";
+                long deadline = NowMs() + 10000;
+                while (NowMs() < deadline && _running && gen == _sessionGeneration)
+                {
+                    string line = reader.ReadLine();
+                    if (line == null) break;
+                    line = line.Trim();
+                    if (line.StartsWith("set-oid ")) openId = line.Substring(8).Trim();
+                    else if (line.StartsWith("set-pid ")) pid = line.Substring(8).Trim();
+
+                    if (!string.IsNullOrEmpty(openId) && !string.IsNullOrEmpty(pid))
+                        break;
+                }
+
+                if (string.IsNullOrEmpty(openId) || string.IsNullOrEmpty(pid))
+                {
+                    error = "Serviço de salas não retornou credenciais. Tente novamente.";
+                    return false;
+                }
+
+                udp = new UdpClient(0);
+                udp.Client.ReceiveTimeout = 200;
+                IPEndPoint regEp = new IPEndPoint(relayIp, RelayRegistrationPort);
+                byte[] pidBytes = Encoding.UTF8.GetBytes(pid);
+
+                bool registered = false;
+                long regDeadline = NowMs() + 10000;
+                long nextSend = 0;
+                while (NowMs() < regDeadline && _running && gen == _sessionGeneration)
+                {
+                    if (NowMs() >= nextSend)
+                    {
+                        udp.Send(pidBytes, pidBytes.Length, regEp);
+                        nextSend = NowMs() + 150;
+                    }
+                    try
+                    {
+                        IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+                        byte[] resp = udp.Receive(ref remote);
+                        if (Encoding.UTF8.GetString(resp).Trim() == "OK")
+                        {
+                            registered = true;
+                            break;
+                        }
+                    }
+                    catch (SocketException)
+                    {
+                        // Timeout waiting for UDP OK — retry
+                    }
+                }
+
+                if (!registered)
+                {
+                    error = "Não foi possível registrar UDP no relay. Confira o firewall.";
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "Erro de conexão: " + ex.Message;
+                return false;
+            }
+        }
+
+        private void HostSetupWorker(int gen)
+        {
+            if (!RegisterOnNoray(gen, out TcpClient tcp, out StreamReader reader, out StreamWriter writer, out UdpClient udp, out IPAddress relayIp, out string openId, out string err))
+            {
+                try { writer?.Dispose(); } catch { }
+                try { tcp?.Close(); } catch { }
+                try { udp?.Close(); } catch { }
+                FailConnection(gen, err);
+                return;
+            }
+
+            if (!_running || gen != _sessionGeneration)
+            {
+                try { writer?.Dispose(); } catch { }
+                try { tcp?.Close(); } catch { }
+                try { udp?.Close(); } catch { }
+                return;
+            }
+
+            string code = GenerateRoomCode();
+            string invite = BuildInviteCode(openId, code);
+
+            lock (_netLock)
+            {
+                _controlTcp = tcp;
+                _controlWriter = writer;
+                _udp = udp;
+                _relayIp = relayIp;
+                RoomCode = code;
+                InviteCode = invite;
+                IsHost = true;
+                IsClient = false;
+                IsJoined = true;
+                IsConnecting = false;
+            }
+
+            tcp.ReceiveTimeout = 0; // blocking reads for incoming connect-relay lines
+            udp.Client.ReceiveTimeout = 250;
+
+            Thread ctrlThread = new Thread(() => HostControlLoop(gen, reader, relayIp)) { IsBackground = true };
+            ctrlThread.Start();
+
+            Thread udpThread = new Thread(() => UdpReceiveLoop(gen, udp)) { IsBackground = true };
+            udpThread.Start();
+
+            SetStatus("Sala pronta! Código copiado — envie para seus amigos.");
+            _mainThreadActions.Enqueue(() =>
+            {
+                if (gen != _sessionGeneration) return;
+                GUIUtility.systemCopyBuffer = invite;
+                OnHostReady?.Invoke(invite);
+            });
+        }
+
+        private void ClientSetupWorker(int gen, string targetOid, string targetRoomCode)
+        {
+            if (!RegisterOnNoray(gen, out TcpClient tcp, out StreamReader reader, out StreamWriter writer, out UdpClient udp, out IPAddress relayIp, out _, out string err))
+            {
+                try { writer?.Dispose(); } catch { }
+                try { tcp?.Close(); } catch { }
+                try { udp?.Close(); } catch { }
+                FailConnection(gen, err);
+                return;
+            }
+
+            if (!_running || gen != _sessionGeneration)
+            {
+                try { writer?.Dispose(); } catch { }
+                try { tcp?.Close(); } catch { }
+                try { udp?.Close(); } catch { }
+                return;
+            }
+
+            try
+            {
+                SetStatus("Localizando sala do anfitrião...");
+                writer.WriteLine("connect-relay " + targetOid);
+
+                int relayPort = 0;
+                tcp.ReceiveTimeout = 12000;
+                long deadline = NowMs() + 12000;
+                while (NowMs() < deadline && _running && gen == _sessionGeneration)
+                {
+                    string line = reader.ReadLine();
+                    if (line == null) break;
+                    line = line.Trim();
+                    if (line.StartsWith("connect-relay "))
+                    {
+                        string portStr = line.Substring(14).Trim();
+                        if (int.TryParse(portStr, out int p) && p > 0 && p <= 65535)
+                        {
+                            relayPort = p;
+                        }
+                        break;
+                    }
+                }
+
+                if (relayPort <= 0)
+                {
+                    try { writer?.Dispose(); } catch { }
+                    try { tcp?.Close(); } catch { }
+                    try { udp?.Close(); } catch { }
+                    FailConnection(gen, "Sala não encontrada ou encerrada. Confira o código.");
+                    return;
+                }
+
+                IPEndPoint hostEp = new IPEndPoint(relayIp, relayPort);
+                byte[] handshakeBytes = Encoding.ASCII.GetBytes("$rwx");
+                udp.Client.ReceiveTimeout = 150;
+
+                SetStatus("Estabelecendo túnel com o anfitrião...");
+                bool punched = false;
+                long punchDeadline = NowMs() + 10000;
+                long nextSend = 0;
+                while (NowMs() < punchDeadline && _running && gen == _sessionGeneration)
+                {
+                    if (NowMs() >= nextSend)
+                    {
+                        udp.Send(handshakeBytes, handshakeBytes.Length, hostEp);
+                        nextSend = NowMs() + 100;
+                    }
+                    try
+                    {
+                        IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+                        byte[] resp = udp.Receive(ref remote);
+                        string s = Encoding.ASCII.GetString(resp);
+                        if (s.StartsWith("$") && s.Contains("x"))
+                        {
+                            udp.Send(handshakeBytes, handshakeBytes.Length, hostEp);
+                            punched = true;
+                            break;
+                        }
+                    }
+                    catch (SocketException)
+                    {
+                        // Retry handshake
+                    }
+                }
+
+                if (!punched)
+                {
+                    try { writer?.Dispose(); } catch { }
+                    try { tcp?.Close(); } catch { }
+                    try { udp?.Close(); } catch { }
+                    FailConnection(gen, "O anfitrião não respondeu pelo relay. Tente novamente.");
+                    return;
+                }
+
+                lock (_netLock)
+                {
+                    _controlTcp = tcp;
+                    _controlWriter = writer;
+                    _udp = udp;
+                    _relayIp = relayIp;
+                    _hostEndPoint = hostEp;
+                    IsHost = false;
+                    IsClient = true;
+                    IsJoined = false;
+                    _lastHostPongTicks = NowMs();
+                }
+
+                udp.Client.ReceiveTimeout = 250;
+                Thread udpThread = new Thread(() => UdpReceiveLoop(gen, udp)) { IsBackground = true };
+                udpThread.Start();
+
+                SetStatus("Autenticando na sala...");
+                SendReliableToEndpoint(hostEp, $"HELLO|{targetRoomCode}|{Sanitize(LocalPlayerName)}|{LocalTeam}");
+            }
+            catch (Exception ex)
+            {
+                try { writer?.Dispose(); } catch { }
+                try { tcp?.Close(); } catch { }
+                try { udp?.Close(); } catch { }
+                FailConnection(gen, "Falha ao entrar na sala: " + ex.Message);
+            }
+        }
+
+        private void FailConnection(int gen, string message)
+        {
+            _mainThreadActions.Enqueue(() =>
+            {
+                if (gen != _sessionGeneration) return;
+                Disconnect();
+                StatusMessage = message;
+                OnStatusChanged?.Invoke(message);
+                OnConnectionFailed?.Invoke(message);
+            });
+        }
+
+        private void HostControlLoop(int gen, StreamReader reader, IPAddress relayIp)
+        {
+            try
+            {
+                while (_running && gen == _sessionGeneration)
+                {
+                    string line = reader.ReadLine();
+                    if (line == null) break;
+                    line = line.Trim();
+                    if (line.StartsWith("connect-relay "))
+                    {
+                        string portStr = line.Substring(14).Trim();
+                        if (int.TryParse(portStr, out int relayPort) && relayPort > 0 && relayPort <= 65535)
+                        {
+                            lock (_netLock)
+                            {
+                                if (_hostHandshakes.Count < 16)
+                                {
+                                    _hostHandshakes.Add(new RelayHandshake
+                                    {
+                                        endPoint = new IPEndPoint(relayIp, relayPort),
+                                        untilMs = NowMs() + 8000,
+                                        nextSendMs = 0
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void UdpReceiveLoop(int gen, UdpClient udp)
+        {
+            while (_running && gen == _sessionGeneration)
             {
                 try
                 {
-                    TcpClient tcp = _listener.AcceptTcpClient();
-                    tcp.NoDelay = true;
-                    int peerId = Interlocked.Increment(ref _nextPeerId) - 1;
-                    NetworkStream stream = tcp.GetStream();
-                    StreamWriter writer = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
-                    _clientWriters[peerId] = writer;
+                    IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+                    byte[] data = udp.Receive(ref remote);
+                    if (data == null || data.Length == 0) continue;
 
-                    // Tell new client its assigned peerId and send host info
-                    writer.WriteLine($"ASSIGN|{peerId}");
-                    writer.WriteLine($"JOIN|1|{Sanitize(LocalPlayerName)}|{LocalTeam}");
+                    string msg = Encoding.UTF8.GetString(data);
+                    if (string.IsNullOrEmpty(msg)) continue;
 
-                    // Send existing remote players to new client
-                    foreach (var kv in RemotePlayers)
+                    // Ignore Noray relay handshake / registration control packets
+                    if (msg == "OK" || (msg.StartsWith("$") && msg.Contains("x")))
+                        continue;
+
+                    if (msg.StartsWith("ACK|"))
                     {
-                        if (kv.Value != null)
-                            writer.WriteLine($"JOIN|{kv.Key}|{Sanitize(kv.Value.playerName)}|{kv.Value.team}");
+                        if (int.TryParse(msg.Substring(4), out int ackSeq))
+                        {
+                            lock (_netLock)
+                            {
+                                _pendingReliable.Remove(ackSeq);
+                            }
+                        }
+                        continue;
                     }
 
-                    Thread t = new Thread(() => ServerReadClientLoop(peerId, tcp, stream)) { IsBackground = true };
-                    t.Start();
+                    // Reliable packet wrapper: R|<seq>|<payload>
+                    if (msg.StartsWith("R|"))
+                    {
+                        int secondBar = msg.IndexOf('|', 2);
+                        if (secondBar > 2 && int.TryParse(msg.Substring(2, secondBar - 2), out int seq))
+                        {
+                            SendRawUdp(remote, $"ACK|{seq}");
+                            string epKey = remote.ToString();
+                            bool duplicate = false;
+                            lock (_netLock)
+                            {
+                                if (!_seenSeqByEndpoint.TryGetValue(epKey, out HashSet<int> seen))
+                                {
+                                    seen = new HashSet<int>();
+                                    _seenSeqByEndpoint[epKey] = seen;
+                                    _seenSeqOrderByEndpoint[epKey] = new Queue<int>();
+                                }
+                                if (!seen.Add(seq))
+                                {
+                                    duplicate = true;
+                                }
+                                else
+                                {
+                                    Queue<int> q = _seenSeqOrderByEndpoint[epKey];
+                                    q.Enqueue(seq);
+                                    while (q.Count > 256)
+                                    {
+                                        seen.Remove(q.Dequeue());
+                                    }
+                                }
+                            }
+                            if (duplicate) continue;
+                            msg = msg.Substring(secondBar + 1);
+                        }
+                    }
+
+                    // Heartbeat updates
+                    if (msg == "PING")
+                    {
+                        TouchPeerHeartbeat(remote);
+                        SendRawUdp(remote, "PONG");
+                        continue;
+                    }
+                    if (msg == "PONG")
+                    {
+                        if (IsClient) _lastHostPongTicks = NowMs();
+                        else TouchPeerHeartbeat(remote);
+                        continue;
+                    }
+
+                    TouchPeerHeartbeat(remote);
+                    _incomingPackets.Enqueue(new IncomingPacket { sender = remote, payload = msg });
+                }
+                catch (SocketException)
+                {
+                    // Normal receive timeout
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
                 }
                 catch
                 {
@@ -221,99 +762,139 @@ namespace CS2Prototype.Multiplayer
             }
         }
 
-        private void ServerReadClientLoop(int peerId, TcpClient tcp, NetworkStream stream)
+        private void TouchPeerHeartbeat(IPEndPoint ep)
         {
-            try
+            if (IsClient)
             {
-                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
-                {
-                    while (_running)
-                    {
-                        string line = reader.ReadLine();
-                        if (line == null) break;
-
-                        if (line.StartsWith("HELLO|"))
-                        {
-                            string[] p = line.Split('|');
-                            string pName = p.Length > 1 ? p[1] : $"Player_{peerId}";
-                            string pTeam = p.Length > 2 ? p[2] : "T";
-                            string joinMsg = $"JOIN|{peerId}|{pName}|{pTeam}";
-                            _incomingPackets.Enqueue(joinMsg);
-                            BroadcastFromServer(joinMsg, peerId);
-                        }
-                        else
-                        {
-                            _incomingPackets.Enqueue(line);
-                            BroadcastFromServer(line, peerId);
-                        }
-                    }
-                }
+                _lastHostPongTicks = NowMs();
+                return;
             }
-            catch { }
-            finally
+            lock (_netLock)
             {
-                _clientWriters.TryRemove(peerId, out _);
-                try { tcp.Close(); } catch { }
-                string leaveMsg = $"LEAVE|{peerId}";
-                _incomingPackets.Enqueue(leaveMsg);
-                BroadcastFromServer(leaveMsg, peerId);
-            }
-        }
-
-        private void ClientReadLoop(NetworkStream stream)
-        {
-            try
-            {
-                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                if (_endpointToPeerId.TryGetValue(ep.ToString(), out int pid) && _hostPeers.TryGetValue(pid, out PeerInfo info))
                 {
-                    while (_running)
-                    {
-                        string line = reader.ReadLine();
-                        if (line == null) break;
-                        _incomingPackets.Enqueue(line);
-                    }
-                }
-            }
-            catch { }
-            finally
-            {
-                if (_running)
-                {
-                    _incomingPackets.Enqueue("DISCONNECTED");
+                    info.lastHeardMs = NowMs();
                 }
             }
         }
 
-        private void BroadcastFromServer(string msg, int excludePeerId = -1)
+        private void SendRawUdp(IPEndPoint target, string text)
         {
-            foreach (var kv in _clientWriters)
+            if (target == null) return;
+            lock (_netLock)
             {
-                if (kv.Key == excludePeerId) continue;
-                try { kv.Value.WriteLine(msg); } catch { }
+                if (_udp == null) return;
+                try
+                {
+                    byte[] bytes = Encoding.UTF8.GetBytes(text);
+                    _udp.Send(bytes, bytes.Length, target);
+                }
+                catch { }
             }
         }
 
-        private void SendRawToServer(string msg)
+        private void SendReliableToEndpoint(IPEndPoint target, string payload)
+        {
+            if (target == null) return;
+            int seq;
+            string wrapped;
+            lock (_netLock)
+            {
+                if (_udp == null) return;
+                seq = _nextSeq++;
+                wrapped = $"R|{seq}|{payload}";
+                _pendingReliable[seq] = new PendingReliable
+                {
+                    seq = seq,
+                    rawMessage = wrapped,
+                    target = target,
+                    nextSendMs = NowMs() + 150,
+                    attempts = 1
+                };
+            }
+            SendRawUdp(target, wrapped);
+        }
+
+        private void BroadcastReliableFromHost(string payload, int excludePeerId = -1)
+        {
+            List<IPEndPoint> targets = new List<IPEndPoint>();
+            lock (_netLock)
+            {
+                foreach (var kv in _hostPeers)
+                {
+                    if (kv.Key == excludePeerId) continue;
+                    targets.Add(kv.Value.endPoint);
+                }
+            }
+            for (int i = 0; i < targets.Count; i++)
+            {
+                SendReliableToEndpoint(targets[i], payload);
+            }
+        }
+
+        private void BroadcastUnreliableFromHost(string payload, int excludePeerId = -1)
+        {
+            List<IPEndPoint> targets = new List<IPEndPoint>();
+            lock (_netLock)
+            {
+                foreach (var kv in _hostPeers)
+                {
+                    if (kv.Key == excludePeerId) continue;
+                    targets.Add(kv.Value.endPoint);
+                }
+            }
+            for (int i = 0; i < targets.Count; i++)
+            {
+                SendRawUdp(targets[i], payload);
+            }
+        }
+
+        private void SendToHostOrBroadcast(string payload, bool reliable)
         {
             if (IsHost)
             {
-                BroadcastFromServer(msg, -1);
+                if (reliable) BroadcastReliableFromHost(payload, -1);
+                else BroadcastUnreliableFromHost(payload, -1);
             }
-            else if (IsClient && _serverWriter != null)
+            else if (IsClient && _hostEndPoint != null)
             {
-                try { _serverWriter.WriteLine(msg); } catch { }
+                if (reliable) SendReliableToEndpoint(_hostEndPoint, payload);
+                else SendRawUdp(_hostEndPoint, payload);
             }
         }
 
         private void Update()
         {
-            if (!IsOnlineActive) return;
-
-            // Drain incoming packets on Unity main thread
-            while (_incomingPackets.TryDequeue(out string packet))
+            while (_mainThreadActions.TryDequeue(out Action act))
             {
-                ProcessPacket(packet);
+                act?.Invoke();
             }
+
+            if (!_running) return;
+
+            while (_incomingPackets.TryDequeue(out IncomingPacket pkt))
+            {
+                ProcessPacket(pkt.sender, pkt.payload);
+            }
+
+            // Network maintenance (handshakes + reliable retries + timeouts)
+            _maintenanceTimer -= Time.unscaledDeltaTime;
+            if (_maintenanceTimer <= 0f)
+            {
+                _maintenanceTimer = 0.05f;
+                RunNetworkMaintenance();
+            }
+
+            // Heartbeat PING every 2s
+            _pingTimer -= Time.unscaledDeltaTime;
+            if (_pingTimer <= 0f)
+            {
+                _pingTimer = 2.0f;
+                if (IsHost) BroadcastUnreliableFromHost("PING", -1);
+                else if (IsClient && _hostEndPoint != null) SendRawUdp(_hostEndPoint, "PING");
+            }
+
+            if (!IsOnlineActive) return;
 
             // Broadcast local player transform/health at ~25 Hz
             _stateSendTimer -= Time.deltaTime;
@@ -329,9 +910,123 @@ namespace CS2Prototype.Multiplayer
                 string msg = string.Format(CultureInfo.InvariantCulture,
                     "STATE|{0}|{1:0.00}|{2:0.00}|{3:0.00}|{4:0.0}|{5}|{6:0}|{7}|{8}|{9}",
                     LocalPeerId, pos.x, pos.y, pos.z, yaw, crouch, hp, alive, LocalOnlineKills, LocalOnlineDeaths);
-                SendRawToServer(msg);
+                SendToHostOrBroadcast(msg, false);
             }
         }
+
+        private void RunNetworkMaintenance()
+        {
+            long now = NowMs();
+            List<PendingReliable> toResend = null;
+            List<IPEndPoint> handshakesToSend = null;
+            List<int> timedOutPeers = null;
+
+            lock (_netLock)
+            {
+                // Host relay handshakes ($rwx)
+                for (int i = _hostHandshakes.Count - 1; i >= 0; i--)
+                {
+                    RelayHandshake hs = _hostHandshakes[i];
+                    if (now > hs.untilMs)
+                    {
+                        _hostHandshakes.RemoveAt(i);
+                    }
+                    else if (now >= hs.nextSendMs)
+                    {
+                        hs.nextSendMs = now + 100;
+                        if (handshakesToSend == null) handshakesToSend = new List<IPEndPoint>();
+                        handshakesToSend.Add(hs.endPoint);
+                    }
+                }
+
+                // Reliable retries
+                List<int> expiredSeqs = null;
+                foreach (var kv in _pendingReliable)
+                {
+                    PendingReliable pr = kv.Value;
+                    if (now >= pr.nextSendMs)
+                    {
+                        if (pr.attempts >= 15)
+                        {
+                            if (expiredSeqs == null) expiredSeqs = new List<int>();
+                            expiredSeqs.Add(kv.Key);
+                        }
+                        else
+                        {
+                            pr.attempts++;
+                            pr.nextSendMs = now + 160;
+                            if (toResend == null) toResend = new List<PendingReliable>();
+                            toResend.Add(pr);
+                        }
+                    }
+                }
+                if (expiredSeqs != null)
+                {
+                    for (int i = 0; i < expiredSeqs.Count; i++) _pendingReliable.Remove(expiredSeqs[i]);
+                }
+
+                // Peer heartbeat timeouts on host (12s silence)
+                if (IsHost)
+                {
+                    foreach (var kv in _hostPeers)
+                    {
+                        if (now - kv.Value.lastHeardMs > 12000)
+                        {
+                            if (timedOutPeers == null) timedOutPeers = new List<int>();
+                            timedOutPeers.Add(kv.Key);
+                        }
+                    }
+                    if (timedOutPeers != null)
+                    {
+                        for (int i = 0; i < timedOutPeers.Count; i++)
+                        {
+                            int pid = timedOutPeers[i];
+                            if (_hostPeers.TryGetValue(pid, out PeerInfo info))
+                            {
+                                _endpointToPeerId.Remove(info.endPoint.ToString());
+                                _hostPeers.Remove(pid);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (handshakesToSend != null)
+            {
+                for (int i = 0; i < handshakesToSend.Count; i++)
+                    SendRawUdp(handshakesToSend[i], "$rwx");
+            }
+
+            if (toResend != null)
+            {
+                for (int i = 0; i < toResend.Count; i++)
+                    SendRawUdp(toResend[i].target, toResend[i].rawMessage);
+            }
+
+            if (timedOutPeers != null)
+            {
+                for (int i = 0; i < timedOutPeers.Count; i++)
+                {
+                    int pid = timedOutPeers[i];
+                    string leaveMsg = $"LEAVE|{pid}";
+                    BroadcastReliableFromHost(leaveMsg, pid);
+                    HandleLeaveLocal(pid);
+                }
+            }
+
+            // Client host-timeout check
+            if (IsClient && _lastHostPongTicks > 0 && now - _lastHostPongTicks > 12000)
+            {
+                _hud?.ShowWarningToast("DESCONECTADO DO ANFITRIÃO!", Color.red, 4f);
+                string msg = "Conexão com o anfitrião perdida.";
+                Disconnect();
+                StatusMessage = msg;
+                OnStatusChanged?.Invoke(msg);
+                OnConnectionFailed?.Invoke(msg);
+            }
+        }
+
+        // ---- Gameplay APIs ----
 
         public void SendHitToRemote(int targetPeerId, float damage, string weaponName, bool isHeadshot)
         {
@@ -339,7 +1034,7 @@ namespace CS2Prototype.Multiplayer
             string msg = string.Format(CultureInfo.InvariantCulture,
                 "HIT|{0}|{1}|{2:0.0}|{3}|{4}|{5}",
                 LocalPeerId, targetPeerId, damage, Sanitize(weaponName), isHeadshot ? 1 : 0, Sanitize(LocalPlayerName));
-            SendRawToServer(msg);
+            SendToHostOrBroadcast(msg, true);
         }
 
         public void SendShootSound(Vector3 origin, SoundType soundType)
@@ -348,52 +1043,201 @@ namespace CS2Prototype.Multiplayer
             string msg = string.Format(CultureInfo.InvariantCulture,
                 "SHOOT|{0}|{1:0.0}|{2:0.0}|{3:0.0}|{4}",
                 LocalPeerId, origin.x, origin.y, origin.z, (int)soundType);
-            SendRawToServer(msg);
+            SendToHostOrBroadcast(msg, false);
         }
 
-        private void ProcessPacket(string packet)
+        public void BroadcastRoundStart(int roundNum, int ctScore, int tScore, float freezeSecs, float roundSecs, int bombCarrierPeerId, bool isWarmup)
         {
-            if (packet == "DISCONNECTED")
-            {
-                _hud?.ShowWarningToast("DISCONNECTED FROM HOST!", Color.red, 4f);
-                Disconnect();
-                return;
-            }
+            if (!IsHost) return;
+            string msg = string.Format(CultureInfo.InvariantCulture,
+                "ROUND_START|{0}|{1}|{2}|{3:0.0}|{4:0.0}|{5}|{6}",
+                roundNum, ctScore, tScore, freezeSecs, roundSecs, bombCarrierPeerId, isWarmup ? 1 : 0);
+            BroadcastReliableFromHost(msg, -1);
+        }
 
+        public void SendRoundSyncToPeer(int targetPeerId, int roundNum, int ctScore, int tScore, float timeRem, bool isFreeze, bool isWarmup, int bombCarrierPeerId, bool bombPlanted, Vector3 bombPos, string bombSite, float bombTimeRem)
+        {
+            if (!IsHost) return;
+            IPEndPoint ep = null;
+            lock (_netLock)
+            {
+                if (_hostPeers.TryGetValue(targetPeerId, out PeerInfo info)) ep = info.endPoint;
+            }
+            if (ep == null) return;
+
+            string msg = string.Format(CultureInfo.InvariantCulture,
+                "ROUND_SYNC|{0}|{1}|{2}|{3:0.00}|{4}|{5}|{6}|{7}|{8:0.00}|{9:0.00}|{10:0.00}|{11}|{12:0.00}",
+                roundNum, ctScore, tScore, timeRem, isFreeze ? 1 : 0, isWarmup ? 1 : 0, bombCarrierPeerId,
+                bombPlanted ? 1 : 0, bombPos.x, bombPos.y, bombPos.z, string.IsNullOrEmpty(bombSite) ? "A" : bombSite, bombTimeRem);
+            SendReliableToEndpoint(ep, msg);
+        }
+
+        public void BroadcastRoundEnd(bool ctWon, int ctScore, int tScore, string bannerMsg)
+        {
+            if (!IsHost) return;
+            string msg = $"ROUND_END|{(ctWon ? 1 : 0)}|{ctScore}|{tScore}|{Sanitize(bannerMsg)}";
+            BroadcastReliableFromHost(msg, -1);
+        }
+
+        public void SendBombPlanted(Vector3 pos, string siteName)
+        {
+            if (!IsOnlineActive) return;
+            if (IsHost)
+            {
+                string msg = string.Format(CultureInfo.InvariantCulture,
+                    "BOMB_PLANTED|{0:0.00}|{1:0.00}|{2:0.00}|{3}|{4}",
+                    pos.x, pos.y, pos.z, Sanitize(siteName), LocalPeerId);
+                BroadcastReliableFromHost(msg, -1);
+            }
+            else if (_hostEndPoint != null)
+            {
+                string msg = string.Format(CultureInfo.InvariantCulture,
+                    "BOMB_PLANT_REQ|{0:0.00}|{1:0.00}|{2:0.00}|{3}",
+                    pos.x, pos.y, pos.z, Sanitize(siteName));
+                SendReliableToEndpoint(_hostEndPoint, msg);
+            }
+        }
+
+        public void SendBombDefused()
+        {
+            if (!IsOnlineActive) return;
+            if (IsHost)
+            {
+                OnBombDefuseRequested?.Invoke(LocalPeerId, LocalPlayerName);
+            }
+            else if (_hostEndPoint != null)
+            {
+                SendReliableToEndpoint(_hostEndPoint, $"BOMB_DEFUSE_REQ|{LocalPeerId}|{Sanitize(LocalPlayerName)}");
+            }
+        }
+
+        public void BroadcastBombExploded(Vector3 pos)
+        {
+            if (!IsHost) return;
+            string msg = string.Format(CultureInfo.InvariantCulture,
+                "BOMB_EXPLODED|{0:0.00}|{1:0.00}|{2:0.00}",
+                pos.x, pos.y, pos.z);
+            BroadcastReliableFromHost(msg, -1);
+        }
+
+        // ---- Packet Processing (Main Thread) ----
+
+        private void ProcessPacket(IPEndPoint sender, string packet)
+        {
             string[] p = packet.Split('|');
             if (p.Length < 2) return;
             string cmd = p[0];
 
             switch (cmd)
             {
-                case "ASSIGN":
-                    if (int.TryParse(p[1], out int assigned)) LocalPeerId = assigned;
+                case "HELLO":
+                    if (IsHost && p.Length >= 4)
+                    {
+                        string reqCode = p[1].Trim().ToUpperInvariant();
+                        string pName = Sanitize(p[2]);
+                        string pTeam = p[3] == "T" ? "T" : "CT";
+
+                        if (reqCode != RoomCode)
+                        {
+                            SendReliableToEndpoint(sender, "REJECT|Código da sala incorreto.");
+                            return;
+                        }
+
+                        int assignedId;
+                        List<PeerInfo> existingPeers = new List<PeerInfo>();
+                        lock (_netLock)
+                        {
+                            if (_hostPeers.Count + 1 >= MaxPlayers)
+                            {
+                                SendReliableToEndpoint(sender, "REJECT|A sala está cheia (máx. 10 jogadores).");
+                                return;
+                            }
+
+                            string epKey = sender.ToString();
+                            if (_endpointToPeerId.TryGetValue(epKey, out int existingId))
+                            {
+                                assignedId = existingId;
+                            }
+                            else
+                            {
+                                assignedId = _nextPeerId++;
+                                PeerInfo info = new PeerInfo
+                                {
+                                    peerId = assignedId,
+                                    name = pName,
+                                    team = pTeam,
+                                    endPoint = sender,
+                                    lastHeardMs = NowMs()
+                                };
+                                foreach (var kv in _hostPeers) existingPeers.Add(kv.Value);
+                                _hostPeers[assignedId] = info;
+                                _endpointToPeerId[epKey] = assignedId;
+                            }
+
+                            // Stop sending $rwx to this endpoint
+                            _hostHandshakes.RemoveAll(h => h.endPoint.Equals(sender));
+                        }
+
+                        // Welcome new peer and send existing roster + active mapId
+                        SendReliableToEndpoint(sender, $"WELCOME|{assignedId}|{Sanitize(LocalPlayerName)}|{LocalTeam}|{Sanitize(CurrentMapId)}");
+                        for (int i = 0; i < existingPeers.Count; i++)
+                        {
+                            PeerInfo ex = existingPeers[i];
+                            SendReliableToEndpoint(sender, $"JOIN|{ex.peerId}|{Sanitize(ex.name)}|{ex.team}");
+                        }
+
+                        string joinMsg = $"JOIN|{assignedId}|{pName}|{pTeam}";
+                        BroadcastReliableFromHost(joinMsg, assignedId);
+                        HandleJoinLocal(assignedId, pName, pTeam);
+                    }
+                    break;
+
+                case "REJECT":
+                    if (IsClient)
+                    {
+                        string reason = p.Length >= 2 ? p[1] : "Entrada recusada pelo anfitrião.";
+                        Disconnect();
+                        StatusMessage = reason;
+                        OnStatusChanged?.Invoke(reason);
+                        OnConnectionFailed?.Invoke(reason);
+                    }
+                    break;
+
+                case "WELCOME":
+                    if (IsClient && p.Length >= 4 && int.TryParse(p[1], out int myId))
+                    {
+                        LocalPeerId = myId;
+                        if (p.Length >= 5 && !string.IsNullOrWhiteSpace(p[4]))
+                        {
+                            CurrentMapId = p[4].Trim().ToLowerInvariant();
+                        }
+                        IsJoined = true;
+                        IsConnecting = false;
+                        HandleJoinLocal(1, p[2], p[3]);
+                        SetStatus("Conectado à sala!");
+                        OnClientJoined?.Invoke();
+                    }
                     break;
 
                 case "JOIN":
                     if (p.Length >= 4 && int.TryParse(p[1], out int jId) && jId != LocalPeerId)
                     {
-                        if (!RemotePlayers.ContainsKey(jId))
-                        {
-                            Vector3 sp = p[3] == "CT" ? new Vector3(16f, 0.15f, -31f) : new Vector3(16f, 0.15f, 31f);
-                            RemotePlayers[jId] = RemotePlayerAvatar.Spawn(jId, p[2], p[3], sp);
-                            _hud?.ShowWarningToast($"{p[2]} JOINED ({p[3]})!", new Color(0.35f, 0.90f, 1f), 3f);
-                        }
+                        HandleJoinLocal(jId, p[2], p[3]);
                     }
                     break;
 
                 case "LEAVE":
-                    if (int.TryParse(p[1], out int lId) && RemotePlayers.TryGetValue(lId, out RemotePlayerAvatar leaving))
+                    if (int.TryParse(p[1], out int lId))
                     {
-                        _hud?.ShowWarningToast($"{leaving.playerName} LEFT THE MATCH", new Color(1f, 0.7f, 0.3f), 3f);
-                        Destroy(leaving.gameObject);
-                        RemotePlayers.Remove(lId);
+                        HandleLeaveLocal(lId);
                     }
                     break;
 
                 case "STATE":
                     if (p.Length >= 11 && int.TryParse(p[1], out int sId) && sId != LocalPeerId)
                     {
+                        if (IsHost) BroadcastUnreliableFromHost(packet, sId);
+
                         if (!RemotePlayers.TryGetValue(sId, out RemotePlayerAvatar av))
                         {
                             av = RemotePlayerAvatar.Spawn(sId, $"Player_{sId}", "T", Vector3.zero);
@@ -415,6 +1259,8 @@ namespace CS2Prototype.Multiplayer
                 case "SHOOT":
                     if (p.Length >= 6 && int.TryParse(p[1], out int shId) && shId != LocalPeerId)
                     {
+                        if (IsHost) BroadcastUnreliableFromHost(packet, shId);
+
                         Vector3 pos = new Vector3(ParseF(p[2]), ParseF(p[3]), ParseF(p[4]));
                         if (int.TryParse(p[5], out int sType))
                         {
@@ -424,19 +1270,35 @@ namespace CS2Prototype.Multiplayer
                     break;
 
                 case "HIT":
-                    if (p.Length >= 7 && int.TryParse(p[2], out int targetId) && targetId == LocalPeerId)
+                    if (p.Length >= 7 && int.TryParse(p[2], out int targetId))
                     {
-                        float dmg = ParseF(p[3]);
-                        string wep = p[4];
-                        bool hs = p[5] == "1";
-                        string attackerName = p[6];
-                        if (_playerHealth != null && !_playerHealth.IsDead)
+                        if (IsHost && targetId != LocalPeerId)
                         {
-                            _playerHealth.TakeDamage(dmg, attackerName, wep, hs);
-                            if (_playerHealth.IsDead)
+                            IPEndPoint targetEp = null;
+                            lock (_netLock)
                             {
-                                LocalOnlineDeaths++;
-                                SendRawToServer($"KILL|{p[1]}|{Sanitize(attackerName)}|{Sanitize(LocalPlayerName)}|{Sanitize(wep)}|{(hs ? 1 : 0)}");
+                                if (_hostPeers.TryGetValue(targetId, out PeerInfo info)) targetEp = info.endPoint;
+                            }
+                            if (targetEp != null) SendReliableToEndpoint(targetEp, packet);
+                            return;
+                        }
+
+                        if (targetId == LocalPeerId)
+                        {
+                            float dmg = ParseF(p[3]);
+                            string wep = p[4];
+                            bool hs = p[5] == "1";
+                            string attackerName = p[6];
+                            if (_playerHealth != null && !_playerHealth.IsDead)
+                            {
+                                _playerHealth.TakeDamage(dmg, attackerName, wep, hs);
+                                if (_playerHealth.IsDead)
+                                {
+                                    LocalOnlineDeaths++;
+                                    string killMsg = $"KILL|{p[1]}|{Sanitize(attackerName)}|{Sanitize(LocalPlayerName)}|{Sanitize(wep)}|{(hs ? 1 : 0)}";
+                                    SendToHostOrBroadcast(killMsg, true);
+                                    if (IsHost) HandleKillLocal(p[1], attackerName, LocalPlayerName, wep, hs);
+                                }
                             }
                         }
                     }
@@ -445,25 +1307,152 @@ namespace CS2Prototype.Multiplayer
                 case "KILL":
                     if (p.Length >= 6)
                     {
-                        if (int.TryParse(p[1], out int killerId) && killerId == LocalPeerId)
+                        if (IsHost)
                         {
-                            LocalOnlineKills++;
-                            _audio?.PlaySound(SoundType.KillChime, 0.8f);
-                            GameManager gm = FindFirstObjectByType<GameManager>();
-                            gm?.AddMoney(300);
+                            int senderId = GetPeerIdByEndpoint(sender);
+                            BroadcastReliableFromHost(packet, senderId);
                         }
-                        _hud?.AddKillfeedEntry(p[2], p[4], p[5] == "1", p[3]);
+                        HandleKillLocal(p[1], p[2], p[3], p[4], p[5] == "1");
+                    }
+                    break;
+
+                case "ROUND_START":
+                    if (IsClient && p.Length >= 8)
+                    {
+                        int rNum = ParseI(p[1]);
+                        int ctS = ParseI(p[2]);
+                        int tS = ParseI(p[3]);
+                        float freezeS = ParseF(p[4]);
+                        float roundS = ParseF(p[5]);
+                        int carrierId = ParseI(p[6]);
+                        bool warmup = p[7] == "1";
+                        OnRoundStartReceived?.Invoke(rNum, ctS, tS, freezeS, roundS, carrierId, warmup);
+                    }
+                    break;
+
+                case "ROUND_SYNC":
+                    if (IsClient && p.Length >= 14)
+                    {
+                        int rNum = ParseI(p[1]);
+                        int ctS = ParseI(p[2]);
+                        int tS = ParseI(p[3]);
+                        float timeRem = ParseF(p[4]);
+                        bool isFreeze = p[5] == "1";
+                        bool isWarmup = p[6] == "1";
+                        int carrierId = ParseI(p[7]);
+                        bool bombPlanted = p[8] == "1";
+                        Vector3 bPos = new Vector3(ParseF(p[9]), ParseF(p[10]), ParseF(p[11]));
+                        string bSite = p[12];
+                        float bTime = ParseF(p[13]);
+                        OnRoundSyncReceived?.Invoke(rNum, ctS, tS, timeRem, isFreeze, isWarmup, carrierId, bombPlanted, bPos, bSite, bTime);
+                    }
+                    break;
+
+                case "ROUND_END":
+                    if (IsClient && p.Length >= 5)
+                    {
+                        bool ctWon = p[1] == "1";
+                        int ctS = ParseI(p[2]);
+                        int tS = ParseI(p[3]);
+                        string banner = p[4];
+                        OnRoundEndReceived?.Invoke(ctWon, ctS, tS, banner);
+                    }
+                    break;
+
+                case "BOMB_PLANT_REQ":
+                    if (IsHost && p.Length >= 5)
+                    {
+                        int planterId = GetPeerIdByEndpoint(sender);
+                        Vector3 bPos = new Vector3(ParseF(p[1]), ParseF(p[2]), ParseF(p[3]));
+                        string site = Sanitize(p[4]);
+                        string broadcast = string.Format(CultureInfo.InvariantCulture,
+                            "BOMB_PLANTED|{0:0.00}|{1:0.00}|{2:0.00}|{3}|{4}",
+                            bPos.x, bPos.y, bPos.z, site, planterId);
+                        BroadcastReliableFromHost(broadcast, -1);
+                        OnBombPlantedReceived?.Invoke(bPos, site, planterId);
+                    }
+                    break;
+
+                case "BOMB_PLANTED":
+                    if (IsClient && p.Length >= 6)
+                    {
+                        Vector3 bPos = new Vector3(ParseF(p[1]), ParseF(p[2]), ParseF(p[3]));
+                        string site = p[4];
+                        int planterId = ParseI(p[5]);
+                        OnBombPlantedReceived?.Invoke(bPos, site, planterId);
+                    }
+                    break;
+
+                case "BOMB_DEFUSE_REQ":
+                    if (IsHost && p.Length >= 3)
+                    {
+                        int defId = ParseI(p[1]);
+                        string defName = p[2];
+                        OnBombDefuseRequested?.Invoke(defId, defName);
+                    }
+                    break;
+
+                case "BOMB_EXPLODED":
+                    if (IsClient && p.Length >= 4)
+                    {
+                        Vector3 bPos = new Vector3(ParseF(p[1]), ParseF(p[2]), ParseF(p[3]));
+                        OnBombExplodedReceived?.Invoke(bPos);
                     }
                     break;
             }
         }
 
-        private float ParseF(string s)
+        private void HandleJoinLocal(int peerId, string name, string team)
         {
-            return float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : 0f;
+            if (peerId == LocalPeerId) return;
+            if (!RemotePlayers.ContainsKey(peerId))
+            {
+                Vector3 sp = team == "CT" ? new Vector3(16f, 0.15f, -31f) : new Vector3(16f, 0.15f, 31f);
+                RemotePlayers[peerId] = RemotePlayerAvatar.Spawn(peerId, name, team, sp);
+                _hud?.ShowWarningToast($"{name} ENTROU ({team})!", new Color(0.35f, 0.90f, 1f), 3f);
+                OnPeerJoined?.Invoke(peerId, name, team);
+            }
         }
 
-        private string Sanitize(string s)
+        private void HandleLeaveLocal(int peerId)
+        {
+            if (RemotePlayers.TryGetValue(peerId, out RemotePlayerAvatar leaving))
+            {
+                _hud?.ShowWarningToast($"{leaving.playerName} SAIU DA PARTIDA", new Color(1f, 0.7f, 0.3f), 3f);
+                Destroy(leaving.gameObject);
+                RemotePlayers.Remove(peerId);
+                OnPeerLeft?.Invoke(peerId);
+            }
+        }
+
+        private void HandleKillLocal(string killerIdStr, string killerName, string victimName, string weapon, bool hs)
+        {
+            if (int.TryParse(killerIdStr, out int killerId) && killerId == LocalPeerId)
+            {
+                LocalOnlineKills++;
+                _audio?.PlaySound(SoundType.KillChime, 0.8f);
+                GameManager gm = FindFirstObjectByType<GameManager>();
+                gm?.AddMoney(300);
+            }
+            _hud?.AddKillfeedEntry(killerName, weapon, hs, victimName);
+        }
+
+        private int GetPeerIdByEndpoint(IPEndPoint ep)
+        {
+            if (ep == null) return -1;
+            lock (_netLock)
+            {
+                return _endpointToPeerId.TryGetValue(ep.ToString(), out int pid) ? pid : -1;
+            }
+        }
+
+        private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        private static float ParseF(string s) => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : 0f;
+
+        private static int ParseI(string s) => int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : 0;
+
+        private static string Sanitize(string s)
         {
             return string.IsNullOrEmpty(s) ? "Player" : s.Replace("|", "").Replace("\n", "").Replace("\r", "");
         }

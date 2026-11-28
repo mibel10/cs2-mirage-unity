@@ -9,6 +9,7 @@ namespace CS2Prototype.Audio
         DeagleShot,
         Ak47Shot,
         M4a4Shot,
+        ScoutShot,
         AwpShot,
         KnifeSlash,
         BotShot,
@@ -55,6 +56,7 @@ namespace CS2Prototype.Audio
             _clips[SoundType.DeagleShot] = CreateGunshotClip("SFX_Deagle", 0.28f, 190f, 45f, 0.85f, 0.70f);
             _clips[SoundType.Ak47Shot] = CreateGunshotClip("SFX_AK47", 0.20f, 175f, 50f, 0.75f, 0.60f);
             _clips[SoundType.M4a4Shot] = CreateGunshotClip("SFX_M4A4", 0.16f, 210f, 70f, 0.62f, 0.52f);
+            _clips[SoundType.ScoutShot] = CreateGunshotClip("SFX_Scout", 0.34f, 185f, 42f, 0.88f, 0.72f);
             _clips[SoundType.AwpShot] = CreateGunshotClip("SFX_AWP", 0.55f, 140f, 28f, 1.00f, 0.85f);
             _clips[SoundType.KnifeSlash] = CreateToneClip("SFX_Knife", 0.11f, 520f, 180f, 0.35f, true);
             _clips[SoundType.BotShot] = CreateGunshotClip("SFX_BotShot", 0.18f, 165f, 55f, 0.50f, 0.45f);

@@ -39,14 +39,20 @@ namespace CS2Prototype.UI
 
         [Header("Online Multiplayer Tab Controls")]
         public InputField onlineNameInput;
-        public InputField onlineIpInput;
-        public InputField onlinePortInput;
+        public InputField onlineRoomCodeDisplay;
+        public Button onlineCopyCodeBtn;
+        public InputField onlineJoinCodeInput;
+        public Button onlinePasteCodeBtn;
         public Button onlineTeamToggleBtn;
+        public Button[] onlineMapButtons;
         public Button hostOnlineBtn;
         public Button joinOnlineBtn;
         public Text onlineStatusText;
 
         [Header("Play Tab Controls")]
+        public Button[] playMapButtons;
+        public Text playMapNameText;
+        public Text playMapInfoText;
         public Button diffEasyBtn;
         public Button diffNormalBtn;
         public Button diffHardBtn;
@@ -105,6 +111,7 @@ namespace CS2Prototype.UI
 
         [Header("Pause Menu Controls")]
         public Button resumeBtn;
+        public Button pauseCopyCodeBtn;
         public Button pauseSettingsBtn;
         public Button pauseKeybindsBtn;
         public Button backToMenuBtn;
@@ -117,6 +124,7 @@ namespace CS2Prototype.UI
         private ProceduralAudio _audio;
 
         private int _selectedDifficulty = 1;
+        private int _selectedMapIndex = 0;
         private string _selectedOnlineTeam = "CT";
         private bool _inMainMenu = true;
         private bool _isPaused;
@@ -144,6 +152,7 @@ namespace CS2Prototype.UI
             RefreshKeybindsUI();
             RefreshSettingsUI();
             SelectDifficulty(1);
+            SelectMap(0);
             ShowTab(0);
             ShowMainMenu();
         }
@@ -225,11 +234,42 @@ namespace CS2Prototype.UI
                 {
                     PlayClick();
                     _selectedOnlineTeam = _selectedOnlineTeam == "CT" ? "T" : "CT";
-                    SetBtnText(onlineTeamToggleBtn, "TEAM: " + (_selectedOnlineTeam == "CT" ? "COUNTER-TERRORIST (CT)" : "TERRORIST (T)"));
+                    SetBtnText(onlineTeamToggleBtn, "TIME: " + (_selectedOnlineTeam == "CT" ? "COUNTER-TERRORIST (CT)" : "TERRORIST (T)"));
                 });
             }
             if (hostOnlineBtn != null) hostOnlineBtn.onClick.AddListener(OnHostOnlineClicked);
             if (joinOnlineBtn != null) joinOnlineBtn.onClick.AddListener(OnJoinOnlineClicked);
+            if (onlineCopyCodeBtn != null) onlineCopyCodeBtn.onClick.AddListener(OnCopyRoomCodeClicked);
+            if (onlinePasteCodeBtn != null) onlinePasteCodeBtn.onClick.AddListener(OnPasteRoomCodeClicked);
+            if (pauseCopyCodeBtn != null) pauseCopyCodeBtn.onClick.AddListener(OnCopyRoomCodeClicked);
+
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
+            if (net != null)
+            {
+                net.OnStatusChanged += HandleOnlineStatusChanged;
+                net.OnHostReady += HandleOnlineHostReady;
+                net.OnClientJoined += HandleOnlineClientJoined;
+                net.OnConnectionFailed += HandleOnlineConnectionFailed;
+            }
+
+            if (playMapButtons != null)
+            {
+                for (int i = 0; i < playMapButtons.Length; i++)
+                {
+                    int idx = i;
+                    if (playMapButtons[idx] != null)
+                        playMapButtons[idx].onClick.AddListener(() => { PlayClick(); SelectMap(idx); });
+                }
+            }
+            if (onlineMapButtons != null)
+            {
+                for (int i = 0; i < onlineMapButtons.Length; i++)
+                {
+                    int idx = i;
+                    if (onlineMapButtons[idx] != null)
+                        onlineMapButtons[idx].onClick.AddListener(() => { PlayClick(); SelectMap(idx); });
+                }
+            }
 
             if (diffEasyBtn != null) diffEasyBtn.onClick.AddListener(() => { PlayClick(); SelectDifficulty(0); });
             if (diffNormalBtn != null) diffNormalBtn.onClick.AddListener(() => { PlayClick(); SelectDifficulty(1); });
@@ -531,10 +571,41 @@ namespace CS2Prototype.UI
             if (menuCamera == null) return;
             _orbitAngle += Time.deltaTime * 6.5f;
             float rad = _orbitAngle * Mathf.Deg2Rad;
-            Vector3 pivot = new Vector3(12f, 2f, -4f);
-            float radius = 26f;
-            menuCamera.transform.position = pivot + new Vector3(Mathf.Cos(rad) * radius, 12.5f + Mathf.Sin(rad * 1.5f) * 1.5f, Mathf.Sin(rad) * radius);
+            MapDefinition map = _gameManager != null ? _gameManager.ActiveMap : null;
+            Vector3 pivot = map != null ? map.menuCamCenter : new Vector3(12f, 2f, -4f);
+            float radius = map != null ? map.menuCamRadius : 26f;
+            float height = map != null ? map.menuCamHeight : 12.5f;
+            menuCamera.transform.position = pivot + new Vector3(Mathf.Cos(rad) * radius, height + Mathf.Sin(rad * 1.5f) * 1.5f, Mathf.Sin(rad) * radius);
             menuCamera.transform.LookAt(pivot + Vector3.up * 1.5f);
+        }
+
+        private void SelectMap(int index)
+        {
+            _selectedMapIndex = index;
+            _gameManager?.SelectMap(index);
+            MapDefinition active = _gameManager != null ? _gameManager.ActiveMap : null;
+
+            if (playMapNameText != null && active != null) playMapNameText.text = active.displayName;
+            if (playMapInfoText != null && active != null) playMapInfoText.text = active.subtitle;
+
+            UpdateMapButtonHighlights(playMapButtons, index);
+            UpdateMapButtonHighlights(onlineMapButtons, index);
+        }
+
+        private void UpdateMapButtonHighlights(Button[] buttons, int activeIdx)
+        {
+            if (buttons == null) return;
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                if (buttons[i] == null) continue;
+                Image img = buttons[i].GetComponent<Image>();
+                if (img != null)
+                {
+                    img.color = (i == activeIdx)
+                        ? new Color(0.90f, 0.58f, 0.12f, 1f)
+                        : new Color(0.16f, 0.20f, 0.26f, 0.95f);
+                }
+            }
         }
 
         private void ShowTab(int idx)
@@ -553,25 +624,35 @@ namespace CS2Prototype.UI
             SetTabHighlight(tabOnlineBtn, idx == 4);
         }
 
+        private void OnDestroy()
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net != null)
+            {
+                net.OnStatusChanged -= HandleOnlineStatusChanged;
+                net.OnHostReady -= HandleOnlineHostReady;
+                net.OnClientJoined -= HandleOnlineClientJoined;
+                net.OnConnectionFailed -= HandleOnlineConnectionFailed;
+            }
+        }
+
         private void OnHostOnlineClicked()
         {
             PlayClick();
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
             if (net == null) return;
 
-            string pName = onlineNameInput != null && !string.IsNullOrWhiteSpace(onlineNameInput.text) ? onlineNameInput.text : "Host";
-            int port = 7777;
-            if (onlinePortInput != null) int.TryParse(onlinePortInput.text, out port);
-            if (port <= 0) port = 7777;
-
-            if (net.StartHost(pName, _selectedOnlineTeam, port))
+            if (net.IsHost && !string.IsNullOrEmpty(net.InviteCode))
             {
                 EnterOnlineMatchGameplay();
+                return;
             }
-            else if (onlineStatusText != null)
-            {
-                onlineStatusText.text = net.StatusMessage;
-            }
+
+            string pName = onlineNameInput != null && !string.IsNullOrWhiteSpace(onlineNameInput.text) ? onlineNameInput.text : "Host";
+            string mapId = (_gameManager != null && _gameManager.ActiveMap != null) ? _gameManager.ActiveMap.mapId : "mirage";
+            if (onlineRoomCodeDisplay != null) onlineRoomCodeDisplay.text = "Gerando código...";
+            if (onlineStatusText != null) onlineStatusText.text = "Criando sala online (aguarde)...";
+            net.StartHostAsync(pName, _selectedOnlineTeam, mapId);
         }
 
         private void OnJoinOnlineClicked()
@@ -580,20 +661,79 @@ namespace CS2Prototype.UI
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
             if (net == null) return;
 
-            string ip = onlineIpInput != null && !string.IsNullOrWhiteSpace(onlineIpInput.text) ? onlineIpInput.text : "127.0.0.1";
-            string pName = onlineNameInput != null && !string.IsNullOrWhiteSpace(onlineNameInput.text) ? onlineNameInput.text : "Friend";
-            int port = 7777;
-            if (onlinePortInput != null) int.TryParse(onlinePortInput.text, out port);
-            if (port <= 0) port = 7777;
+            string code = onlineJoinCodeInput != null ? onlineJoinCodeInput.text : "";
+            string pName = onlineNameInput != null && !string.IsNullOrWhiteSpace(onlineNameInput.text) ? onlineNameInput.text : "Jogador";
+            if (onlineStatusText != null) onlineStatusText.text = "Conectando à sala...";
+            net.JoinByCodeAsync(code, pName, _selectedOnlineTeam);
+        }
 
-            if (onlineStatusText != null) onlineStatusText.text = $"Connecting to {ip}:{port}...";
-            if (net.JoinServer(ip, port, pName, _selectedOnlineTeam))
+        private void OnCopyRoomCodeClicked()
+        {
+            PlayClick();
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
+            if (net == null || string.IsNullOrEmpty(net.InviteCode))
             {
-                EnterOnlineMatchGameplay();
+                if (onlineStatusText != null) onlineStatusText.text = "Crie uma sala primeiro para gerar o código.";
+                return;
             }
-            else if (onlineStatusText != null)
+            GUIUtility.systemCopyBuffer = net.InviteCode;
+            if (onlineStatusText != null) onlineStatusText.text = "Código copiado! Envie para seus amigos colarem na aba ONLINE.";
+            HUDController hud = FindFirstObjectByType<HUDController>();
+            hud?.ShowWarningToast("CÓDIGO DA SALA COPIADO!", new Color(0.35f, 0.95f, 0.55f), 2.5f);
+        }
+
+        private void OnPasteRoomCodeClicked()
+        {
+            PlayClick();
+            string clip = GUIUtility.systemCopyBuffer;
+            if (string.IsNullOrWhiteSpace(clip))
             {
-                onlineStatusText.text = net.StatusMessage;
+                if (onlineStatusText != null) onlineStatusText.text = "Área de transferência vazia.";
+                return;
+            }
+            if (onlineJoinCodeInput != null) onlineJoinCodeInput.text = clip.Trim();
+            if (OnlineMultiplayerManager.TryParseInviteCode(clip, out _, out _))
+            {
+                if (onlineStatusText != null) onlineStatusText.text = "Código colado! Clique em ENTRAR NA SALA.";
+            }
+            else
+            {
+                if (onlineStatusText != null) onlineStatusText.text = "Texto colado não parece um código CS2-... válido.";
+            }
+        }
+
+        private void HandleOnlineStatusChanged(string msg)
+        {
+            if (onlineStatusText != null) onlineStatusText.text = msg;
+        }
+
+        private void HandleOnlineHostReady(string inviteCode)
+        {
+            if (onlineRoomCodeDisplay != null) onlineRoomCodeDisplay.text = inviteCode;
+            if (onlineStatusText != null) onlineStatusText.text = "Sala criada e código copiado! Entrando no mapa...";
+            EnterOnlineMatchGameplay();
+            HUDController hud = FindFirstObjectByType<HUDController>();
+            hud?.ShowWarningToast("SALA CRIADA! CÓDIGO COPIADO (ESC PARA COPIAR DE NOVO)", new Color(0.35f, 0.95f, 0.55f), 4.5f);
+        }
+
+        private void HandleOnlineClientJoined()
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+            if (net != null && !string.IsNullOrEmpty(net.CurrentMapId))
+            {
+                _gameManager?.SelectMapById(net.CurrentMapId);
+            }
+            EnterOnlineMatchGameplay();
+        }
+
+        private void HandleOnlineConnectionFailed(string reason)
+        {
+            if (onlineStatusText != null) onlineStatusText.text = reason;
+            if (!_inMainMenu)
+            {
+                ShowMainMenu();
+                ShowTab(4);
+                if (onlineStatusText != null) onlineStatusText.text = reason;
             }
         }
 
@@ -720,7 +860,8 @@ namespace CS2Prototype.UI
         public void SetPaused(bool paused)
         {
             _isPaused = paused;
-            Time.timeScale = paused ? 0f : 1f;
+            bool onlineActive = OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsOnlineActive;
+            Time.timeScale = (paused && !onlineActive) ? 0f : 1f;
 
             if (!paused && settingsTabPanel != null && settingsTabPanel.activeSelf && !_inMainMenu)
             {
@@ -729,6 +870,12 @@ namespace CS2Prototype.UI
             if (!paused && controlsTabPanel != null && controlsTabPanel.activeSelf && !_inMainMenu)
             {
                 CloseKeybindsToPause();
+            }
+
+            if (pauseCopyCodeBtn != null)
+            {
+                bool hasCode = onlineActive && !string.IsNullOrEmpty(OnlineMultiplayerManager.Instance.InviteCode);
+                pauseCopyCodeBtn.gameObject.SetActive(hasCode);
             }
 
             if (pauseMenuRoot != null) pauseMenuRoot.SetActive(paused);

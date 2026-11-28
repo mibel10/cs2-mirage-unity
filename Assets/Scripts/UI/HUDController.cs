@@ -223,10 +223,10 @@ namespace CS2Prototype.UI
             if (timerText != null) timerText.color = bombPlanted ? new Color(1f, 0.25f, 0.22f) : Color.white;
         }
 
-        public void UpdateTabScoreboard(int ctScore, int tScore, string ctRows, string tRows)
+        public void UpdateTabScoreboard(int ctScore, int tScore, string ctRows, string tRows, string mapDisplayName = "DE_MIRAGE")
         {
             if (tabScoreboardHeaderText != null)
-                tabScoreboardHeaderText.text = $"DE_MIRAGE  —  BOMB DEFUSAL   |   CT  {ctScore}  :  {tScore}  T";
+                tabScoreboardHeaderText.text = $"{mapDisplayName}  —  BOMB DEFUSAL   |   CT  {ctScore}  :  {tScore}  T";
             if (tabCtRowsText != null) tabCtRowsText.text = ctRows;
             if (tabTRowsText != null) tabTRowsText.text = tRows;
         }
@@ -432,13 +432,13 @@ namespace CS2Prototype.UI
                 }
             }
 
-            // Plot Alive Bots on Mirage map
+            // Plot Alive Bots on radar using static BotAI.ActiveBots registry (zero per-frame FindObjectsByType!)
             if (radarBotDots != null && radarBotDots.Length > 0)
             {
-                BotAI[] bots = FindObjectsByType<BotAI>(FindObjectsSortMode.None);
+                var bots = BotAI.ActiveBots;
                 int dotIdx = 0;
 
-                for (int i = 0; i < bots.Length && dotIdx < radarBotDots.Length; i++)
+                for (int i = 0; i < bots.Count && dotIdx < radarBotDots.Length; i++)
                 {
                     BotAI bot = bots[i];
                     if (bot == null) continue;

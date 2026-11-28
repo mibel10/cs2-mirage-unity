@@ -12,6 +12,7 @@ namespace CS2Prototype.Core
         public float fuseDuration = 40f;
         public float defuseDuration = 5f;
         public string siteName = "A";
+        public bool isAuthoritative = true;
 
         public float TimeRemaining { get; private set; }
         public float DefuseProgress { get; private set; }
@@ -28,7 +29,7 @@ namespace CS2Prototype.Core
         private float _ledFlashTimer;
         private bool _defuseStartedSoundPlayed;
 
-        public static PlantedBomb Spawn(Vector3 position, string site)
+        public static PlantedBomb Spawn(Vector3 position, string site, float initialRemaining = -1f, bool authoritative = true)
         {
             GameObject root = new GameObject("PlantedC4");
             root.transform.position = new Vector3(position.x, 0.08f, position.z);
@@ -51,6 +52,8 @@ namespace CS2Prototype.Core
 
             PlantedBomb bomb = root.AddComponent<PlantedBomb>();
             bomb.siteName = site;
+            bomb.isAuthoritative = authoritative;
+            if (initialRemaining > 0f) bomb.TimeRemaining = initialRemaining;
             bomb._ledRenderer = led.GetComponent<Renderer>();
             bomb._ledMat = new Material(shader);
             bomb._ledMat.color = Color.red;
@@ -68,12 +71,15 @@ namespace CS2Prototype.Core
         {
             if (IsFinished) return;
 
-            TimeRemaining -= Time.deltaTime;
+            TimeRemaining = Mathf.Max(0f, TimeRemaining - Time.deltaTime);
             if (TimeRemaining <= 0f)
             {
-                IsFinished = true;
-                _audio?.PlaySound(SoundType.BombExplode, 1.0f);
-                OnExploded?.Invoke();
+                if (isAuthoritative)
+                {
+                    IsFinished = true;
+                    _audio?.PlaySound(SoundType.BombExplode, 1.0f);
+                    OnExploded?.Invoke();
+                }
                 return;
             }
 

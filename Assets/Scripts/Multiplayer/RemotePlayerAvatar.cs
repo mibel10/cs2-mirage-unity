@@ -40,11 +40,11 @@ namespace CS2Prototype.Multiplayer
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
             if (shader == null) shader = Shader.Find("Standard");
 
-            Material matShirt = MakeMat(shader, isCt ? new Color(0.14f, 0.24f, 0.42f) : new Color(0.45f, 0.22f, 0.16f));
-            Material matVest = MakeMat(shader, new Color(0.15f, 0.16f, 0.18f));
-            Material matPants = MakeMat(shader, isCt ? new Color(0.18f, 0.22f, 0.28f) : new Color(0.36f, 0.34f, 0.24f));
-            Material matHead = MakeMat(shader, isCt ? new Color(0.12f, 0.18f, 0.28f) : new Color(0.14f, 0.13f, 0.13f));
-            Material matAccent = MakeMat(shader, isCt ? new Color(0.25f, 0.68f, 1f) : new Color(0.90f, 0.25f, 0.20f));
+            Material matShirt = MakeMat(shader, isCt ? new Color(0.14f, 0.19f, 0.27f) : new Color(0.28f, 0.24f, 0.19f), 0.12f);
+            Material matVest = MakeMat(shader, new Color(0.12f, 0.13f, 0.14f), 0.18f);
+            Material matPants = MakeMat(shader, isCt ? new Color(0.16f, 0.18f, 0.22f) : new Color(0.24f, 0.23f, 0.18f), 0.10f);
+            Material matHead = MakeMat(shader, isCt ? new Color(0.13f, 0.16f, 0.21f) : new Color(0.15f, 0.14f, 0.13f), 0.15f);
+            Material matAccent = MakeMat(shader, isCt ? new Color(0.22f, 0.44f, 0.68f) : new Color(0.62f, 0.28f, 0.18f), 0.20f);
 
             _visualRoot = new GameObject("Visuals");
             _visualRoot.transform.SetParent(transform, false);
@@ -85,10 +85,12 @@ namespace CS2Prototype.Multiplayer
             MakePart(PrimitiveType.Cube, "TeamBand", head.transform, new Vector3(0f, 0.32f, 0.02f), new Vector3(1.06f, 0.24f, 1.06f), matAccent);
         }
 
-        private Material MakeMat(Shader shader, Color c)
+        private Material MakeMat(Shader shader, Color c, float smoothness = 0.14f)
         {
             Material m = new Material(shader);
             m.color = c;
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
+            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
             return m;
         }
 

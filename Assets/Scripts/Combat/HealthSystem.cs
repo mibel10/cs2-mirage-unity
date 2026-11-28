@@ -35,18 +35,18 @@ namespace CS2Prototype.Combat
             OnHealthChanged?.Invoke(CurrentHealth, CurrentArmor);
         }
 
-        public void TakeDamage(float rawDamage, string attackerName, string weaponName, bool isHeadshot)
+        public void TakeDamage(float rawDamage, string attackerName, string weaponName, bool isHeadshot, float armorPenetration = 0.70f)
         {
             if (IsDead) return;
 
             float finalDamage = rawDamage;
-            if (CurrentArmor > 0f && !isHeadshot)
+            if (CurrentArmor > 0f)
             {
-                // Kevlar absorbs 35% of body damage
-                float absorbed = rawDamage * 0.35f;
-                float armorLoss = Mathf.Min(CurrentArmor, absorbed * 0.5f);
-                CurrentArmor -= armorLoss;
-                finalDamage -= absorbed;
+                // CS2-style Kevlar + Helmet armor penetration (AK/Deagle/Scout/AWP 1-tap helmet; M4A4 ~92 dmg dink)
+                float pen = Mathf.Clamp(armorPenetration, 0.35f, 1.0f);
+                finalDamage = rawDamage * pen;
+                float armorLoss = Mathf.Min(CurrentArmor, (rawDamage - finalDamage) * 0.5f);
+                CurrentArmor = Mathf.Max(0f, CurrentArmor - armorLoss);
             }
 
             CurrentHealth = Mathf.Max(0f, CurrentHealth - finalDamage);

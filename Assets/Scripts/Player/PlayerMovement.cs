@@ -48,12 +48,14 @@ namespace CS2Prototype.Player
         private bool _inputEnabled = true;
         private bool _movementFrozen;
         private float _jumpBufferTimer;
+        private float _groundedGraceTimer;
+        private float _taggingTimer;
         private float _stepTimer;
         private ProceduralAudio _audio;
 
         public float CurrentHorizontalSpeed => _horizontalVelocity.magnitude;
         public float SourceUnitsSpeed => CurrentHorizontalSpeed * (250f / runSpeed);
-        public bool IsGrounded => _cc != null && _cc.isGrounded;
+        public bool IsGrounded => (_cc != null && _cc.isGrounded) || _groundedGraceTimer > 0f;
         public bool IsCrouching { get; private set; }
         public bool IsWalking { get; private set; }
 
@@ -62,9 +64,12 @@ namespace CS2Prototype.Player
             get
             {
                 if (!IsGrounded) return 1.5f;
-                if (CurrentHorizontalSpeed < 0.45f) return 0f;
-                float normalized = Mathf.InverseLerp(0.45f, runSpeed, CurrentHorizontalSpeed);
-                if (IsCrouching) normalized *= 0.35f;
+                // CS2 counter-strafe sweet spot: below 34% of weapon max speed (~85 u/s) = 100% accurate!
+                float maxWepSpeed = runSpeed * _weaponSpeedMultiplier;
+                float accurateThreshold = maxWepSpeed * 0.34f;
+                if (CurrentHorizontalSpeed <= accurateThreshold) return 0f;
+                float normalized = Mathf.InverseLerp(accurateThreshold, maxWepSpeed, CurrentHorizontalSpeed);
+                if (IsCrouching) normalized *= 0.25f;
                 return normalized;
             }
         }
@@ -129,8 +134,14 @@ namespace CS2Prototype.Player
 
         public void AddRecoilKick(float pitchKick, float yawKick)
         {
-            _recoilPitch += pitchKick;
-            _recoilYaw += yawKick;
+            _recoilPitch = Mathf.Clamp(_recoilPitch + pitchKick, 0f, 12f);
+            _recoilYaw = Mathf.Clamp(_recoilYaw + yawKick, -6f, 6f);
+        }
+
+        public void ApplyTagging(float slowRatio = 0.55f)
+        {
+            _horizontalVelocity *= Mathf.Clamp(slowRatio, 0.35f, 0.9f);
+            _taggingTimer = 0.22f;
         }
 
         public void TeleportTo(Vector3 position, Quaternion rotation)
@@ -144,6 +155,8 @@ namespace CS2Prototype.Player
             _recoilPitch = 0f;
             _recoilYaw = 0f;
             _jumpBufferTimer = 0f;
+            _groundedGraceTimer = 0.1f;
+            _taggingTimer = 0f;
             if (_cc != null) _cc.enabled = true;
         }
 
@@ -153,17 +166,26 @@ namespace CS2Prototype.Player
             float mouseX = look.x;
             float mouseY = look.y;
 
-            float recover = 10f * Time.deltaTime;
+            // Pulling mouse down while spraying actively compensates CS2 view-punch recoil
+            if (mouseY < 0f && _recoilPitch > 0f)
+            {
+                float comp = Mathf.Min(_recoilPitch, -mouseY * 0.65f);
+                _recoilPitch -= comp;
+                mouseY += comp * 0.4f;
+            }
+
+            float recover = 11.5f * Time.deltaTime;
             _recoilPitch = Mathf.Lerp(_recoilPitch, 0f, recover);
             _recoilYaw = Mathf.Lerp(_recoilYaw, 0f, recover);
 
-            transform.Rotate(Vector3.up * (mouseX + _recoilYaw * Time.deltaTime * 4f));
+            transform.Rotate(Vector3.up * mouseX);
 
             _cameraPitch = Mathf.Clamp(_cameraPitch - mouseY, -maxLookAngle, maxLookAngle);
             if (cameraTransform != null)
             {
                 float totalPitch = Mathf.Clamp(_cameraPitch - _recoilPitch, -maxLookAngle, maxLookAngle);
-                cameraTransform.localRotation = Quaternion.Euler(totalPitch, 0f, 0f);
+                // Clean CS2 view-punch yaw & roll feel without permanently drifting player facing
+                cameraTransform.localRotation = Quaternion.Euler(totalPitch, _recoilYaw * 0.55f, -_recoilYaw * 0.18f);
             }
         }
 
@@ -187,9 +209,12 @@ namespace CS2Prototype.Player
                 _jumpBufferTimer -= Time.deltaTime;
             }
 
+            if (_taggingTimer > 0f) _taggingTimer -= Time.deltaTime;
+
             float maxGroundSpeed = runSpeed * _weaponSpeedMultiplier;
             if (IsCrouching) maxGroundSpeed = crouchSpeed;
             else if (IsWalking) maxGroundSpeed = walkSpeed * _weaponSpeedMultiplier;
+            if (_taggingTimer > 0f) maxGroundSpeed *= 0.62f;
 
             Vector2 moveInput = CrossPlatformInput.GetMoveAxis();
             Vector3 wishDir = transform.right * moveInput.x + transform.forward * moveInput.y;
@@ -198,12 +223,14 @@ namespace CS2Prototype.Player
 
             if (_cc.isGrounded)
             {
+                _groundedGraceTimer = 0.09f;
                 if (_verticalVelocity < 0f) _verticalVelocity = -2f;
 
                 // Execute buffered bhop BEFORE applying ground friction to preserve momentum!
                 if (_jumpBufferTimer > 0f)
                 {
                     _jumpBufferTimer = 0f;
+                    _groundedGraceTimer = 0f;
                     _verticalVelocity = jumpForce;
                     // Small CS2-style bhop momentum nudge when strafing
                     AirAccelerate(wishDir, airWishSpeedCap, airAccelerate * 0.5f);
@@ -227,6 +254,7 @@ namespace CS2Prototype.Player
             }
             else
             {
+                if (_groundedGraceTimer > 0f) _groundedGraceTimer -= Time.deltaTime;
                 // True Source-engine Air-Strafing!
                 AirAccelerate(wishDir, airWishSpeedCap, airAccelerate);
             }

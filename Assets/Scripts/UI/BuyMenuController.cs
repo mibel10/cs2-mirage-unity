@@ -13,11 +13,13 @@ namespace CS2Prototype.UI
         [Header("UI References")]
         public GameObject panelRoot;
         public Text balanceText;
+        public Text loadoutSummaryText;
         public Text statusText;
 
         public Button buyDeagleBtn;
         public Button buyM4a4Btn;
         public Button buyAk47Btn;
+        public Button buyScoutBtn;
         public Button buyAwpBtn;
         public Button buyArmorBtn;
         public Button closeBtn;
@@ -43,6 +45,7 @@ namespace CS2Prototype.UI
             if (buyDeagleBtn != null) buyDeagleBtn.onClick.AddListener(() => TryBuyWeapon(WeaponId.Deagle));
             if (buyM4a4Btn != null) buyM4a4Btn.onClick.AddListener(() => TryBuyWeapon(WeaponId.M4A4));
             if (buyAk47Btn != null) buyAk47Btn.onClick.AddListener(() => TryBuyWeapon(WeaponId.AK47));
+            if (buyScoutBtn != null) buyScoutBtn.onClick.AddListener(() => TryBuyWeapon(WeaponId.Scout));
             if (buyAwpBtn != null) buyAwpBtn.onClick.AddListener(() => TryBuyWeapon(WeaponId.AWP));
             if (buyArmorBtn != null) buyArmorBtn.onClick.AddListener(TryBuyArmor);
             if (closeBtn != null) closeBtn.onClick.AddListener(() => SetOpen(false));
@@ -64,8 +67,9 @@ namespace CS2Prototype.UI
                 if (Input.GetKeyDown(KeyCode.Alpha1)) TryBuyWeapon(WeaponId.Deagle);
                 else if (Input.GetKeyDown(KeyCode.Alpha2)) TryBuyWeapon(WeaponId.M4A4);
                 else if (Input.GetKeyDown(KeyCode.Alpha3)) TryBuyWeapon(WeaponId.AK47);
-                else if (Input.GetKeyDown(KeyCode.Alpha4)) TryBuyWeapon(WeaponId.AWP);
-                else if (Input.GetKeyDown(KeyCode.Alpha5)) TryBuyArmor();
+                else if (Input.GetKeyDown(KeyCode.Alpha4)) TryBuyWeapon(WeaponId.Scout);
+                else if (Input.GetKeyDown(KeyCode.Alpha5)) TryBuyWeapon(WeaponId.AWP);
+                else if (Input.GetKeyDown(KeyCode.Alpha6)) TryBuyArmor();
             }
         }
 
@@ -78,7 +82,7 @@ namespace CS2Prototype.UI
 
             if (open)
             {
-                if (statusText != null) statusText.text = "Selecione um equipamento";
+                if (statusText != null) statusText.text = "Use o mouse ou teclas [1-6] para comprar";
                 RefreshUI();
             }
         }
@@ -87,13 +91,37 @@ namespace CS2Prototype.UI
         {
             if (_gameManager == null) return;
             int money = _gameManager.PlayerMoney;
-            if (balanceText != null) balanceText.text = $"Saldo: ${money}";
+            if (balanceText != null) balanceText.text = $"${money}";
 
-            if (buyDeagleBtn != null) buyDeagleBtn.interactable = money >= 700;
-            if (buyM4a4Btn != null) buyM4a4Btn.interactable = money >= 3100;
-            if (buyAk47Btn != null) buyAk47Btn.interactable = money >= 2700;
-            if (buyAwpBtn != null) buyAwpBtn.interactable = money >= 4750;
-            if (buyArmorBtn != null) buyArmorBtn.interactable = money >= 650;
+            if (loadoutSummaryText != null)
+            {
+                float armor = _playerHealth != null ? _playerHealth.CurrentArmor : 0f;
+                string activeWep = _weaponController != null
+                    ? _weaponController.ActiveWeaponDisplayName
+                    : "Glock-18";
+                loadoutSummaryText.text = $"EQUIPADO: {activeWep}   |   COLETE: {Mathf.RoundToInt(armor)}%";
+            }
+
+            SetCardAffordable(buyDeagleBtn, money >= 700);
+            SetCardAffordable(buyM4a4Btn, money >= 3100);
+            SetCardAffordable(buyAk47Btn, money >= 2700);
+            SetCardAffordable(buyScoutBtn, money >= 1700);
+            SetCardAffordable(buyAwpBtn, money >= 4750);
+            bool needsArmor = _playerHealth == null || _playerHealth.CurrentArmor < 100f;
+            SetCardAffordable(buyArmorBtn, money >= 650 && needsArmor);
+        }
+
+        private void SetCardAffordable(Button btn, bool affordable)
+        {
+            if (btn == null) return;
+            btn.interactable = affordable;
+            Image img = btn.GetComponent<Image>();
+            if (img != null)
+            {
+                img.color = affordable
+                    ? new Color(0.14f, 0.18f, 0.24f, 0.98f)
+                    : new Color(0.09f, 0.10f, 0.12f, 0.72f);
+            }
         }
 
         private void TryBuyWeapon(WeaponId id)
@@ -105,13 +133,13 @@ namespace CS2Prototype.UI
             {
                 _weaponController.GiveWeapon(id, true);
                 _audio?.PlaySound(SoundType.BuySuccess, 0.8f);
-                if (statusText != null) statusText.text = $"Comprou {def.displayName}!";
+                if (statusText != null) statusText.text = $"Comprou {def.displayName} (-${def.price})!";
                 RefreshUI();
             }
             else
             {
                 _audio?.PlaySound(SoundType.DryFire, 0.6f);
-                if (statusText != null) statusText.text = "Dinheiro insuficiente!";
+                if (statusText != null) statusText.text = $"Saldo insuficiente! Precisa de ${def.price}.";
             }
         }
 
@@ -122,7 +150,7 @@ namespace CS2Prototype.UI
 
             if (_playerHealth.CurrentArmor >= 100f)
             {
-                if (statusText != null) statusText.text = "Colete já está completo!";
+                if (statusText != null) statusText.text = "Colete já está em 100%!";
                 return;
             }
 
@@ -130,13 +158,13 @@ namespace CS2Prototype.UI
             {
                 _playerHealth.GiveArmor(100f);
                 _audio?.PlaySound(SoundType.BuySuccess, 0.8f);
-                if (statusText != null) statusText.text = "Colete Kevlar equipado!";
+                if (statusText != null) statusText.text = "Colete Kevlar + Capacete equipado!";
                 RefreshUI();
             }
             else
             {
                 _audio?.PlaySound(SoundType.DryFire, 0.6f);
-                if (statusText != null) statusText.text = "Dinheiro insuficiente!";
+                if (statusText != null) statusText.text = "Saldo insuficiente para Colete ($650)!";
             }
         }
     }
