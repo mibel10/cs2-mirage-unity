@@ -2318,8 +2318,57 @@ public static class AutoSceneBuilder
         prop.FindPropertyRelative("joyNum").intValue = 0; // All joysticks
     }
 
+    private static Sprite GenerateAndSaveCircleSprite(string assetPath, int size, bool ringOnly)
+    {
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        float half = size * 0.5f;
+        float outerR = half - 2f;
+        float innerR = ringOnly ? outerR - (size * 0.08f) : 0f;
+
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float dx = x + 0.5f - half;
+                float dy = y + 0.5f - half;
+                float d = Mathf.Sqrt(dx * dx + dy * dy);
+                float alpha;
+                if (ringOnly)
+                {
+                    float outerA = Mathf.Clamp01((outerR - d) * 0.8f);
+                    float innerA = Mathf.Clamp01((d - innerR) * 0.8f);
+                    float fill = (d < innerR) ? 0.28f : 0f;
+                    alpha = Mathf.Max(outerA * innerA, fill * outerA);
+                }
+                else
+                {
+                    alpha = Mathf.Clamp01((outerR - d) * 0.85f);
+                }
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
+            }
+        }
+        tex.Apply();
+        byte[] png = tex.EncodeToPNG();
+        Object.DestroyImmediate(tex);
+
+        File.WriteAllBytes(assetPath, png);
+        AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+        TextureImporter imp = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+        if (imp != null)
+        {
+            imp.textureType = TextureImporterType.Sprite;
+            imp.spriteImportMode = SpriteImportMode.Single;
+            imp.alphaIsTransparency = true;
+            imp.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Sprite>(assetPath);
+    }
+
     private static void BuildMobileTouchUI(Transform gameplayHud, Font uiFont)
     {
+        Sprite circleSprite = GenerateAndSaveCircleSprite("Assets/Textures/Tex_TouchCircle.png", 128, false);
+        Sprite ringSprite = GenerateAndSaveCircleSprite("Assets/Textures/Tex_TouchRing.png", 128, true);
+
         GameObject touchRoot = new GameObject("MobileTouchRoot");
         touchRoot.transform.SetParent(gameplayHud, false);
         RectTransform rt = touchRoot.AddComponent<RectTransform>();
@@ -2331,40 +2380,96 @@ public static class AutoSceneBuilder
         MobileTouchControls ctrl = gameplayHud.gameObject.AddComponent<MobileTouchControls>();
         ctrl.touchRoot = touchRoot;
 
-        // Right-half invisible Touch-Drag Look Pad (sits behind buttons)
+        // 1. Right-half Multi-Touch Drag Look Pad (sits behind buttons)
         GameObject lookPad = CreatePanel("TouchLookPad", touchRoot.transform, new Vector2(0.45f, 0f), Vector2.one, Vector2.zero, Vector2.zero, new Color(0, 0, 0, 0f));
         lookPad.AddComponent<TouchLookPad>();
 
-        // Left Virtual Joystick
-        GameObject joyBg = CreatePanel("VirtualJoystick_BG", touchRoot.transform, new Vector2(0, 0), new Vector2(0, 0),
-            new Vector2(65, 130), new Vector2(245, 310), new Color(0.08f, 0.10f, 0.14f, 0.55f));
-        RectTransform joyHandle = CreateUIImage("VirtualJoystick_Handle", joyBg.transform, new Vector2(0.5f, 0.5f), new Vector2(64, 64), Vector2.zero, new Color(0.90f, 0.58f, 0.12f, 0.85f));
-        VirtualJoystick vj = joyBg.AddComponent<VirtualJoystick>();
-        vj.background = joyBg.GetComponent<RectTransform>();
+        // 2. Left-half Full Dynamic Floating Joystick Touch Zone
+        GameObject moveZone = CreatePanel("TouchMoveZone", touchRoot.transform, new Vector2(0f, 0f), new Vector2(0.45f, 0.78f), Vector2.zero, Vector2.zero, new Color(0, 0, 0, 0f));
+        GameObject joyBg = new GameObject("Touch_Joystick");
+        joyBg.transform.SetParent(moveZone.transform, false);
+        RectTransform joyBgRt = joyBg.AddComponent<RectTransform>();
+        joyBgRt.anchorMin = new Vector2(0.5f, 0.5f);
+        joyBgRt.anchorMax = new Vector2(0.5f, 0.5f);
+        joyBgRt.sizeDelta = new Vector2(180, 180);
+        joyBgRt.anchoredPosition = new Vector2(-120, -140);
+        Image joyBgImg = joyBg.AddComponent<Image>();
+        joyBgImg.sprite = ringSprite;
+        joyBgImg.color = new Color(0.92f, 0.95f, 1f, 0.75f);
+        joyBgImg.raycastTarget = false;
+        CanvasGroup joyCg = joyBg.AddComponent<CanvasGroup>();
+        joyCg.alpha = 0.42f;
+
+        GameObject joyHandleObj = new GameObject("VirtualJoystick_Handle");
+        joyHandleObj.transform.SetParent(joyBg.transform, false);
+        RectTransform joyHandle = joyHandleObj.AddComponent<RectTransform>();
+        joyHandle.anchorMin = new Vector2(0.5f, 0.5f);
+        joyHandle.anchorMax = new Vector2(0.5f, 0.5f);
+        joyHandle.sizeDelta = new Vector2(72, 72);
+        joyHandle.anchoredPosition = Vector2.zero;
+        Image handleImg = joyHandleObj.AddComponent<Image>();
+        handleImg.sprite = circleSprite;
+        handleImg.color = new Color(0.92f, 0.60f, 0.14f, 0.92f);
+        handleImg.raycastTarget = false;
+
+        VirtualJoystick vj = moveZone.AddComponent<VirtualJoystick>();
+        vj.background = joyBgRt;
         vj.handle = joyHandle;
+        vj.visualGroup = joyCg;
+        vj.dynamicMode = true;
 
-        // Right-Side Tactical Touch Buttons
-        Color fireCol = new Color(0.88f, 0.25f, 0.18f, 0.80f);
-        Color actCol = new Color(0.10f, 0.13f, 0.18f, 0.72f);
-        Color amberCol = new Color(0.90f, 0.58f, 0.12f, 0.82f);
+        // 3. Circular Tactical Touch Buttons (all draggable/resizable in HUD Editor!)
+        Color fireCol = new Color(0.88f, 0.24f, 0.16f, 0.86f);
+        Color actCol = new Color(0.08f, 0.11f, 0.16f, 0.78f);
+        Color amberCol = new Color(0.90f, 0.58f, 0.12f, 0.86f);
+        Color blueCol = new Color(0.16f, 0.48f, 0.78f, 0.85f);
 
-        CreateTouchBtn("Touch_Fire", touchRoot.transform, uiFont, "FIRE", TouchButtonAction.Fire, new Vector2(1, 0), new Vector2(-145, 255), new Vector2(130, 130), fireCol, 24);
-        CreateTouchBtn("Touch_Scope", touchRoot.transform, uiFont, "SCOPE", TouchButtonAction.AltFire, new Vector2(1, 0), new Vector2(-285, 295), new Vector2(96, 72), actCol, 17);
-        CreateTouchBtn("Touch_Jump", touchRoot.transform, uiFont, "JUMP", TouchButtonAction.Jump, new Vector2(1, 0), new Vector2(-285, 205), new Vector2(96, 72), actCol, 17);
-        CreateTouchBtn("Touch_Crouch", touchRoot.transform, uiFont, "CROUCH", TouchButtonAction.CrouchToggle, new Vector2(1, 0), new Vector2(-395, 205), new Vector2(96, 72), actCol, 16);
-        CreateTouchBtn("Touch_Reload", touchRoot.transform, uiFont, "RELOAD", TouchButtonAction.Reload, new Vector2(1, 0), new Vector2(-145, 395), new Vector2(105, 62), actCol, 16);
-        CreateTouchBtn("Touch_Use", touchRoot.transform, uiFont, "USE / DEFUSE", TouchButtonAction.Interact, new Vector2(1, 0), new Vector2(-285, 395), new Vector2(130, 62), amberCol, 15);
-        CreateTouchBtn("Touch_Swap", touchRoot.transform, uiFont, "SWAP", TouchButtonAction.Swap, new Vector2(1, 0), new Vector2(-395, 295), new Vector2(96, 72), actCol, 17);
-        CreateTouchBtn("Touch_Drop", touchRoot.transform, uiFont, "DROP", TouchButtonAction.Drop, new Vector2(1, 0), new Vector2(-395, 395), new Vector2(88, 62), actCol, 16);
+        List<RectTransform> editables = new List<RectTransform>();
+        editables.Add(joyBgRt);
 
-        // Top Buy & Pause Touch Buttons
-        CreateTouchBtn("Touch_Buy", touchRoot.transform, uiFont, "BUY (B)", TouchButtonAction.Buy, new Vector2(1, 1), new Vector2(-95, -90), new Vector2(115, 52), amberCol, 18);
-        CreateTouchBtn("Touch_Pause", touchRoot.transform, uiFont, "PAUSE", TouchButtonAction.Pause, new Vector2(0, 1), new Vector2(290, -76), new Vector2(105, 48), actCol, 16);
+        // Right FIRE (with drag-to-aim!) + Left Claw FIRE (no drag-to-aim)
+        editables.Add(CreateTouchBtn("Touch_Fire", touchRoot.transform, uiFont, "FIRE", TouchButtonAction.Fire, new Vector2(1, 0), new Vector2(-148, 250), new Vector2(138, 138), fireCol, 22, circleSprite, true));
+        editables.Add(CreateTouchBtn("Touch_FireLeft", touchRoot.transform, uiFont, "FIRE", TouchButtonAction.Fire, new Vector2(0, 0.5f), new Vector2(108, 70), new Vector2(96, 96), fireCol, 17, circleSprite, false));
+        editables.Add(CreateTouchBtn("Touch_Scope", touchRoot.transform, uiFont, "MIRA", TouchButtonAction.AltFire, new Vector2(1, 0), new Vector2(-296, 300), new Vector2(92, 92), actCol, 16, ringSprite, false));
+        editables.Add(CreateTouchBtn("Touch_Jump", touchRoot.transform, uiFont, "PULO", TouchButtonAction.Jump, new Vector2(1, 0), new Vector2(-296, 192), new Vector2(92, 92), actCol, 16, ringSprite, false));
+        editables.Add(CreateTouchBtn("Touch_Crouch", touchRoot.transform, uiFont, "AGACHAR", TouchButtonAction.CrouchToggle, new Vector2(1, 0), new Vector2(-404, 192), new Vector2(90, 90), actCol, 13, ringSprite, false));
+        editables.Add(CreateTouchBtn("Touch_Reload", touchRoot.transform, uiFont, "RECARR.", TouchButtonAction.Reload, new Vector2(1, 0), new Vector2(-148, 404), new Vector2(88, 88), actCol, 13, ringSprite, false));
+        editables.Add(CreateTouchBtn("Touch_Use", touchRoot.transform, uiFont, "USAR / C4", TouchButtonAction.Interact, new Vector2(1, 0), new Vector2(-286, 412), new Vector2(116, 62), amberCol, 14, null, false));
+        editables.Add(CreateTouchBtn("Touch_Swap", touchRoot.transform, uiFont, "TROCAR", TouchButtonAction.Swap, new Vector2(1, 0), new Vector2(-404, 300), new Vector2(90, 90), actCol, 14, ringSprite, false));
+        editables.Add(CreateTouchBtn("Touch_Drop", touchRoot.transform, uiFont, "DROP", TouchButtonAction.Drop, new Vector2(1, 0), new Vector2(-404, 412), new Vector2(82, 58), actCol, 14, null, false));
+        editables.Add(CreateTouchBtn("Touch_Inspect", touchRoot.transform, uiFont, "SPIN", TouchButtonAction.Inspect, new Vector2(1, 0), new Vector2(-504, 192), new Vector2(76, 76), actCol, 14, ringSprite, false));
 
+        // Top Buy, Pause & HUD Customizer Toggle Buttons
+        editables.Add(CreateTouchBtn("Touch_Buy", touchRoot.transform, uiFont, "COMPRAR", TouchButtonAction.Buy, new Vector2(1, 1), new Vector2(-95, -90), new Vector2(118, 50), amberCol, 16, null, false));
+        editables.Add(CreateTouchBtn("Touch_Pause", touchRoot.transform, uiFont, "PAUSA", TouchButtonAction.Pause, new Vector2(0, 1), new Vector2(288, -76), new Vector2(96, 46), actCol, 15, null, false));
+        CreateTouchBtn("Touch_EditHud", touchRoot.transform, uiFont, "HUD", TouchButtonAction.EditHud, new Vector2(0, 1), new Vector2(394, -76), new Vector2(82, 46), blueCol, 15, null, false);
+
+        // 4. Floating Mobile HUD Customizer Toolbar (top-center when editing!)
+        GameObject toolbar = CreatePanel("MobileHudEditorToolbar", touchRoot.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            new Vector2(-370, -148), new Vector2(370, -16), new Color(0.05f, 0.07f, 0.11f, 0.95f));
+        CreatePanel("HudEdTopLine", toolbar.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -3), Vector2.zero, amberCol);
+
+        MobileHudCustomizer customizer = touchRoot.AddComponent<MobileHudCustomizer>();
+        customizer.editorToolbarRoot = toolbar;
+        customizer.joystick = vj;
+        customizer.editableControls = editables.ToArray();
+
+        customizer.selectedLabelText = CreateUIText("HudEdSelected", toolbar.transform, uiFont, "EDITAR HUD: Arraste qualquer botão!", 16, TextAnchor.MiddleCenter,
+            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -24), new Vector2(710, 26), Color.white);
+
+        customizer.sizeMinusBtn = CreateStyledButton("HudEd_SizeMinus", toolbar.transform, uiFont, "TAM -", new Vector2(0.5f, 0), new Vector2(-300, 38), new Vector2(82, 42), actCol, 14);
+        customizer.sizePlusBtn = CreateStyledButton("HudEd_SizePlus", toolbar.transform, uiFont, "TAM +", new Vector2(0.5f, 0), new Vector2(-210, 38), new Vector2(82, 42), actCol, 14);
+        customizer.alphaMinusBtn = CreateStyledButton("HudEd_AlphaMinus", toolbar.transform, uiFont, "OPAC -", new Vector2(0.5f, 0), new Vector2(-115, 38), new Vector2(86, 42), actCol, 14);
+        customizer.alphaPlusBtn = CreateStyledButton("HudEd_AlphaPlus", toolbar.transform, uiFont, "OPAC +", new Vector2(0.5f, 0), new Vector2(-22, 38), new Vector2(86, 42), actCol, 14);
+        customizer.joystickModeBtn = CreateStyledButton("HudEd_JoyMode", toolbar.transform, uiFont, "JOYSTICK: DINÂMICO", new Vector2(0.5f, 0), new Vector2(102, 38), new Vector2(146, 42), blueCol, 12);
+        customizer.resetBtn = CreateStyledButton("HudEd_Reset", toolbar.transform, uiFont, "RESET", new Vector2(0.5f, 0), new Vector2(222, 38), new Vector2(78, 42), new Color(0.48f, 0.16f, 0.16f, 1f), 13);
+        customizer.saveCloseBtn = CreateStyledButton("HudEd_Save", toolbar.transform, uiFont, "SALVAR", new Vector2(0.5f, 0), new Vector2(308, 38), new Vector2(82, 42), new Color(0.16f, 0.66f, 0.34f, 1f), 14);
+
+        toolbar.SetActive(false);
         touchRoot.SetActive(false);
     }
 
-    private static void CreateTouchBtn(string name, Transform parent, Font font, string label, TouchButtonAction action, Vector2 anchor, Vector2 pos, Vector2 size, Color bgColor, int fontSize)
+    private static RectTransform CreateTouchBtn(string name, Transform parent, Font font, string label, TouchButtonAction action, Vector2 anchor, Vector2 pos, Vector2 size, Color bgColor, int fontSize, Sprite customSprite = null, bool allowDragLook = false)
     {
         GameObject go = new GameObject(name);
         go.transform.SetParent(parent, false);
@@ -2373,11 +2478,16 @@ public static class AutoSceneBuilder
         rt.anchorMax = anchor;
         rt.sizeDelta = size;
         rt.anchoredPosition = pos;
+        CanvasGroup cg = go.AddComponent<CanvasGroup>();
+        cg.alpha = 0.88f;
+
         Image img = go.AddComponent<Image>();
+        if (customSprite != null) img.sprite = customSprite;
         img.color = bgColor;
 
         TouchActionButton tab = go.AddComponent<TouchActionButton>();
         tab.action = action;
+        tab.allowDragLook = allowDragLook;
 
         GameObject txtObj = new GameObject("Text");
         txtObj.transform.SetParent(go.transform, false);
@@ -2394,6 +2504,7 @@ public static class AutoSceneBuilder
         t.alignment = TextAnchor.MiddleCenter;
         t.color = Color.white;
         t.raycastTarget = false;
+        return rt;
     }
 
     private static void AddSceneToBuildSettings(string scenePath)

@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 using CS2Prototype.Core;
 
 namespace CS2Prototype.UI
@@ -15,15 +16,69 @@ namespace CS2Prototype.UI
         Drop,
         Swap,
         Buy,
-        Pause
+        Pause,
+        EditHud,
+        Inspect
     }
 
-    public class TouchActionButton : MonoBehaviour, IPointerDownHandler, IPointerUpHandler
+    /// <summary>
+    /// Pro Mobile Touch Action Button with:
+    /// - Drag-to-Aim while holding right FIRE button (COD Mobile / Standoff 2 feel)
+    /// - Press scale & active-state visual feedback (Crouch highlight)
+    /// - Seamless drag-and-drop repositioning in Mobile HUD Edit Mode
+    /// </summary>
+    public class TouchActionButton : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
     {
         public TouchButtonAction action;
+        public bool allowDragLook; // True on right-side Fire button for aim-while-shooting!
+
+        private RectTransform _rect;
+        private Image _bgImage;
+        private Color _baseColor = Color.white;
+        private Vector3 _baseScale = Vector3.one;
+        private int _activePointerId = -1;
+
+        private void Awake()
+        {
+            _rect = GetComponent<RectTransform>();
+            _bgImage = GetComponent<Image>();
+            if (_bgImage != null) _baseColor = _bgImage.color;
+            _baseScale = transform.localScale;
+        }
+
+        private void Update()
+        {
+            if (action == TouchButtonAction.CrouchToggle && _bgImage != null && !MobileHudCustomizer.IsEditMode)
+            {
+                Color target = CrossPlatformInput.TouchCrouchToggled
+                    ? new Color(0.92f, 0.60f, 0.14f, _baseColor.a)
+                    : _baseColor;
+                _bgImage.color = Color.Lerp(_bgImage.color, target, 14f * Time.unscaledDeltaTime);
+            }
+        }
+
+        public void RefreshBaseScale()
+        {
+            _baseScale = transform.localScale;
+        }
 
         public void OnPointerDown(PointerEventData eventData)
         {
+            if (action == TouchButtonAction.EditHud)
+            {
+                MobileHudCustomizer.Instance?.ToggleEditMode();
+                return;
+            }
+
+            if (MobileHudCustomizer.IsEditMode)
+            {
+                MobileHudCustomizer.Instance?.SelectControl(_rect);
+                return;
+            }
+
+            _activePointerId = eventData.pointerId;
+            transform.localScale = _baseScale * 0.92f;
+
             switch (action)
             {
                 case TouchButtonAction.Fire:
@@ -58,11 +113,35 @@ namespace CS2Prototype.UI
                 case TouchButtonAction.Pause:
                     CrossPlatformInput.TouchPauseDown = true;
                     break;
+                case TouchButtonAction.Inspect:
+                    CrossPlatformInput.TouchInspectDown = true;
+                    break;
+            }
+        }
+
+        public void OnDrag(PointerEventData eventData)
+        {
+            if (MobileHudCustomizer.IsEditMode)
+            {
+                if (action != TouchButtonAction.EditHud)
+                    MobileHudCustomizer.Instance?.DragSelected(eventData.delta);
+                return;
+            }
+
+            if (allowDragLook && eventData.pointerId == _activePointerId)
+            {
+                CrossPlatformInput.TouchLookDelta += eventData.delta;
             }
         }
 
         public void OnPointerUp(PointerEventData eventData)
         {
+            if (MobileHudCustomizer.IsEditMode) return;
+            if (eventData.pointerId != _activePointerId) return;
+
+            _activePointerId = -1;
+            transform.localScale = _baseScale;
+
             if (action == TouchButtonAction.Fire) CrossPlatformInput.TouchFireHeld = false;
             else if (action == TouchButtonAction.Interact) CrossPlatformInput.TouchInteractHeld = false;
         }

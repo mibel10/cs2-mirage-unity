@@ -4,7 +4,7 @@ using CS2Prototype.Core;
 namespace CS2Prototype.UI
 {
     /// <summary>
-    /// Drives the Mobile Touch UI visibility and per-frame one-shot reset.
+    /// Drives the Mobile Touch UI visibility, saved custom layout loading, and per-frame one-shot reset.
     /// </summary>
     public class MobileTouchControls : MonoBehaviour
     {

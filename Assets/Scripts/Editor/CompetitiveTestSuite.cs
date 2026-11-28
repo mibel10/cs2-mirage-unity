@@ -23,6 +23,13 @@ public static class CompetitiveTestSuite
         RunAllTests();
     }
 
+    public static void BuildSceneTestAndAndroid()
+    {
+        AutoSceneBuilder.BuildAndSaveScene();
+        RunAllTests();
+        AutoSceneBuilder.BuildForAndroid();
+    }
+
     [MenuItem("CS2 Prototype/Run Automated Competitive Tests")]
     public static void RunAllTests()
     {

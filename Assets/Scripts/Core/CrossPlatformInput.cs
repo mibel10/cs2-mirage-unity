@@ -15,6 +15,7 @@ namespace CS2Prototype.Core
         public static bool TouchAltFireDown;
         public static bool TouchJumpDown;
         public static bool TouchCrouchToggled;
+        public static bool TouchWalkHeld;
         public static bool TouchReloadDown;
         public static bool TouchInteractHeld;
         public static bool TouchInteractDown;
@@ -22,6 +23,8 @@ namespace CS2Prototype.Core
         public static bool TouchSwapDown;
         public static bool TouchBuyDown;
         public static bool TouchPauseDown;
+        public static bool TouchInspectDown;
+        public static bool TouchScoreboardHeld;
 
         // Xbox Trigger Edge Detection
         private static bool _prevRtHeld;
@@ -60,6 +63,7 @@ namespace CS2Prototype.Core
             TouchSwapDown = false;
             TouchBuyDown = false;
             TouchPauseDown = false;
+            TouchInspectDown = false;
         }
 
         public static Vector2 GetMoveAxis()
@@ -132,7 +136,8 @@ namespace CS2Prototype.Core
         public static bool GetWalkHeld()
         {
             return KeybindManager.GetKeyHeld(GameAction.Walk) ||
-                   Input.GetKey(KeyCode.JoystickButton4); // Xbox LB
+                   Input.GetKey(KeyCode.JoystickButton4) || // Xbox LB
+                   TouchWalkHeld;
         }
 
         public static bool GetReloadDown()
@@ -173,7 +178,8 @@ namespace CS2Prototype.Core
         public static bool GetInspectDown()
         {
             return KeybindManager.GetKeyDown(GameAction.Inspect) ||
-                   Input.GetKeyDown(KeyCode.JoystickButton8); // Xbox L3
+                   Input.GetKeyDown(KeyCode.JoystickButton8) || // Xbox L3
+                   TouchInspectDown;
         }
 
         public static bool GetBuyMenuDown()
