@@ -46,6 +46,17 @@ namespace CS2Prototype.Multiplayer
 
         public int LocalOnlineKills { get; private set; }
         public int LocalOnlineDeaths { get; private set; }
+        public int NetworkTickRate { get; set; } = 32; // Configurable up to 64 Hz
+        public bool IsDedicatedServer { get; private set; }
+        public readonly NetworkTelemetry Telemetry = new NetworkTelemetry();
+
+        private string _lastJoinedInviteCode = "";
+        private int _reconnectAttempts;
+        private Vector3 _lastSentPos;
+        private float _lastSentYaw;
+        private float _lastSentHp = -1f;
+        private int _lastSentAlive = -1;
+        private float _keepAliveStateTimer;
 
         public readonly Dictionary<int, RemotePlayerAvatar> RemotePlayers = new Dictionary<int, RemotePlayerAvatar>();
 
@@ -109,6 +120,8 @@ namespace CS2Prototype.Multiplayer
             public string team;
             public IPEndPoint endPoint;
             public long lastHeardMs;
+            public Vector3 lastValidPos;
+            public long lastStateMs;
         }
 
         private class RelayHandshake
@@ -146,6 +159,27 @@ namespace CS2Prototype.Multiplayer
         private void Start()
         {
             RefreshSceneRefs();
+            CheckDedicatedServerArgs();
+        }
+
+        private void CheckDedicatedServerArgs()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], "-dedicated", StringComparison.OrdinalIgnoreCase))
+                {
+                    IsDedicatedServer = true;
+                    string map = "mirage";
+                    for (int j = 0; j < args.Length - 1; j++)
+                    {
+                        if (string.Equals(args[j], "-map", StringComparison.OrdinalIgnoreCase)) map = args[j + 1];
+                    }
+                    OnHostReady += code => Debug.Log($"[DEDICATED SERVER] Room ready on map '{map}'. Invite Code: {code}");
+                    StartHostAsync("DedicatedHost", "CT", map);
+                    break;
+                }
+            }
         }
 
         private void RefreshSceneRefs()
@@ -284,7 +318,9 @@ namespace CS2Prototype.Multiplayer
             LocalOnlineDeaths = 0;
             RoomCode = targetRoomCode;
             InviteCode = inviteCode.Trim();
+            _lastJoinedInviteCode = InviteCode;
             IsConnecting = true;
+            Telemetry.Reset();
             _running = true;
             int gen = _sessionGeneration;
 
@@ -730,7 +766,26 @@ namespace CS2Prototype.Multiplayer
                         }
                     }
 
-                    // Heartbeat updates
+                    // Heartbeat & RTT Ping/Pong telemetry
+                    if (msg.StartsWith("PING|"))
+                    {
+                        TouchPeerHeartbeat(remote);
+                        SendRawUdp(remote, "PONG|" + msg.Substring(5));
+                        continue;
+                    }
+                    if (msg.StartsWith("PONG|"))
+                    {
+                        if (IsClient)
+                        {
+                            _lastHostPongTicks = NowMs();
+                            if (long.TryParse(msg.Substring(5), out long sentMs))
+                            {
+                                Telemetry.RecordPongReceived(Mathf.Max(0f, NowMs() - sentMs));
+                            }
+                        }
+                        else TouchPeerHeartbeat(remote);
+                        continue;
+                    }
                     if (msg == "PING")
                     {
                         TouchPeerHeartbeat(remote);
@@ -743,6 +798,8 @@ namespace CS2Prototype.Multiplayer
                         else TouchPeerHeartbeat(remote);
                         continue;
                     }
+
+                    Telemetry.RecordBytesReceived(data.Length);
 
                     TouchPeerHeartbeat(remote);
                     _incomingPackets.Enqueue(new IncomingPacket { sender = remote, payload = msg });
@@ -781,6 +838,7 @@ namespace CS2Prototype.Multiplayer
         private void SendRawUdp(IPEndPoint target, string text)
         {
             if (target == null) return;
+            if (Telemetry.ShouldSimulateDrop()) return;
             lock (_netLock)
             {
                 if (_udp == null) return;
@@ -788,6 +846,7 @@ namespace CS2Prototype.Multiplayer
                 {
                     byte[] bytes = Encoding.UTF8.GetBytes(text);
                     _udp.Send(bytes, bytes.Length, target);
+                    Telemetry.RecordBytesSent(bytes.Length);
                 }
                 catch { }
             }
@@ -885,32 +944,53 @@ namespace CS2Prototype.Multiplayer
                 RunNetworkMaintenance();
             }
 
-            // Heartbeat PING every 2s
+            // Heartbeat timestamped PING every 1.5s for live RTT/Jitter/Loss telemetry
             _pingTimer -= Time.unscaledDeltaTime;
             if (_pingTimer <= 0f)
             {
-                _pingTimer = 2.0f;
-                if (IsHost) BroadcastUnreliableFromHost("PING", -1);
-                else if (IsClient && _hostEndPoint != null) SendRawUdp(_hostEndPoint, "PING");
+                _pingTimer = 1.5f;
+                string pingMsg = "PING|" + NowMs();
+                if (IsHost) BroadcastUnreliableFromHost(pingMsg, -1);
+                else if (IsClient && _hostEndPoint != null)
+                {
+                    Telemetry.RecordPingSent();
+                    SendRawUdp(_hostEndPoint, pingMsg);
+                }
             }
 
             if (!IsOnlineActive) return;
 
-            // Broadcast local player transform/health at ~25 Hz
+            // Broadcast local player transform/health at configurable tickrate (25..64 Hz) with delta compression
             _stateSendTimer -= Time.deltaTime;
+            _keepAliveStateTimer -= Time.deltaTime;
             if (_stateSendTimer <= 0f && _playerMovement != null)
             {
-                _stateSendTimer = 0.04f;
+                _stateSendTimer = 1f / Mathf.Clamp(NetworkTickRate, 15, 64);
                 Vector3 pos = _playerMovement.transform.position;
                 float yaw = _playerMovement.transform.eulerAngles.y;
                 int crouch = _playerMovement.IsCrouching ? 1 : 0;
                 float hp = _playerHealth != null ? _playerHealth.CurrentHealth : 100f;
                 int alive = (_playerHealth == null || !_playerHealth.IsDead) ? 1 : 0;
 
-                string msg = string.Format(CultureInfo.InvariantCulture,
-                    "STATE|{0}|{1:0.00}|{2:0.00}|{3:0.00}|{4:0.0}|{5}|{6:0}|{7}|{8}|{9}",
-                    LocalPeerId, pos.x, pos.y, pos.z, yaw, crouch, hp, alive, LocalOnlineKills, LocalOnlineDeaths);
-                SendToHostOrBroadcast(msg, false);
+                bool changed = (pos - _lastSentPos).sqrMagnitude > 0.0004f
+                    || Mathf.Abs(Mathf.DeltaAngle(yaw, _lastSentYaw)) > 0.35f
+                    || Mathf.Abs(hp - _lastSentHp) > 0.5f
+                    || alive != _lastSentAlive
+                    || _keepAliveStateTimer <= 0f;
+
+                if (changed)
+                {
+                    _lastSentPos = pos;
+                    _lastSentYaw = yaw;
+                    _lastSentHp = hp;
+                    _lastSentAlive = alive;
+                    _keepAliveStateTimer = 1.0f;
+
+                    string msg = string.Format(CultureInfo.InvariantCulture,
+                        "STATE|{0}|{1:0.00}|{2:0.00}|{3:0.00}|{4:0.0}|{5}|{6:0}|{7}|{8}|{9}",
+                        LocalPeerId, pos.x, pos.y, pos.z, yaw, crouch, hp, alive, LocalOnlineKills, LocalOnlineDeaths);
+                    SendToHostOrBroadcast(msg, false);
+                }
             }
         }
 
@@ -1014,11 +1094,19 @@ namespace CS2Prototype.Multiplayer
                 }
             }
 
-            // Client host-timeout check
+            // Client host-timeout check with automatic reconnect (up to 3 attempts)
             if (IsClient && _lastHostPongTicks > 0 && now - _lastHostPongTicks > 12000)
             {
+                if (_reconnectAttempts < 3 && !string.IsNullOrEmpty(_lastJoinedInviteCode))
+                {
+                    _reconnectAttempts++;
+                    _hud?.ShowWarningToast($"RECONECTANDO AO ANFITRIÃO ({_reconnectAttempts}/3)...", new Color(1f, 0.78f, 0.24f), 3f);
+                    JoinByCodeAsync(_lastJoinedInviteCode, LocalPlayerName, LocalTeam);
+                    return;
+                }
+                _reconnectAttempts = 0;
                 _hud?.ShowWarningToast("DESCONECTADO DO ANFITRIÃO!", Color.red, 4f);
-                string msg = "Conexão com o anfitrião perdida.";
+                string msg = "Conexão com o anfitrião perdida após tentativas de reconexão.";
                 Disconnect();
                 StatusMessage = msg;
                 OnStatusChanged?.Invoke(msg);
@@ -1236,23 +1324,64 @@ namespace CS2Prototype.Multiplayer
                 case "STATE":
                     if (p.Length >= 11 && int.TryParse(p[1], out int sId) && sId != LocalPeerId)
                     {
-                        if (IsHost) BroadcastUnreliableFromHost(packet, sId);
+                        float x = ParseF(p[2]);
+                        float y = ParseF(p[3]);
+                        float z = ParseF(p[4]);
+                        Vector3 incomingPos = new Vector3(x, y, z);
+
+                        // Server-authoritative anti-cheat bounds & speed validation + reconciliation
+                        if (IsHost)
+                        {
+                            bool valid = !float.IsNaN(x) && !float.IsNaN(y) && !float.IsNaN(z)
+                                && Mathf.Abs(x) <= 48f && Mathf.Abs(z) <= 46f && y >= -5f && y <= 25f;
+                            lock (_netLock)
+                            {
+                                if (valid && _hostPeers.TryGetValue(sId, out PeerInfo pi))
+                                {
+                                    long nowMs = NowMs();
+                                    if (pi.lastStateMs > 0)
+                                    {
+                                        float dt = Mathf.Max(0.05f, (nowMs - pi.lastStateMs) / 1000f);
+                                        float dist = Vector3.Distance(pi.lastValidPos, incomingPos);
+                                        if (dist > 18f * dt + 6f && dist < 45f)
+                                        {
+                                            // Reject impossible speed burst and reconcile client back
+                                            SendReliableToEndpoint(pi.endPoint, string.Format(CultureInfo.InvariantCulture,
+                                                "RECONCILE|{0:0.00}|{1:0.00}|{2:0.00}", pi.lastValidPos.x, pi.lastValidPos.y, pi.lastValidPos.z));
+                                            return;
+                                        }
+                                    }
+                                    pi.lastValidPos = incomingPos;
+                                    pi.lastStateMs = nowMs;
+                                }
+                            }
+                            if (!valid) return;
+                            BroadcastUnreliableFromHost(packet, sId);
+                        }
 
                         if (!RemotePlayers.TryGetValue(sId, out RemotePlayerAvatar av))
                         {
                             av = RemotePlayerAvatar.Spawn(sId, $"Player_{sId}", "T", Vector3.zero);
                             RemotePlayers[sId] = av;
                         }
-                        float x = ParseF(p[2]);
-                        float y = ParseF(p[3]);
-                        float z = ParseF(p[4]);
                         float yaw = ParseF(p[5]);
                         bool crouch = p[6] == "1";
-                        float hp = ParseF(p[7]);
+                        float hp = Mathf.Clamp(ParseF(p[7]), 0f, 100f);
                         bool alive = p[8] == "1";
                         int.TryParse(p[9], out int k);
                         int.TryParse(p[10], out int d);
-                        av.ApplyNetworkState(new Vector3(x, y, z), yaw, crouch, hp, alive, k, d);
+                        av.ApplyNetworkState(incomingPos, yaw, crouch, hp, alive, k, d);
+                    }
+                    break;
+
+                case "RECONCILE":
+                    if (IsClient && p.Length >= 4 && _playerMovement != null)
+                    {
+                        Vector3 authPos = new Vector3(ParseF(p[1]), ParseF(p[2]), ParseF(p[3]));
+                        if (Vector3.Distance(_playerMovement.transform.position, authPos) > 1.5f)
+                        {
+                            _playerMovement.TeleportTo(authPos, _playerMovement.transform.rotation);
+                        }
                     }
                     break;
 
@@ -1272,6 +1401,10 @@ namespace CS2Prototype.Multiplayer
                 case "HIT":
                     if (p.Length >= 7 && int.TryParse(p[2], out int targetId))
                     {
+                        float dmgVal = ParseF(p[3]);
+                        // Server-authoritative damage clamp anti-cheat (max valid single hit = AWP 115 * 4x HS = 460)
+                        if (float.IsNaN(dmgVal) || dmgVal <= 0f || dmgVal > 470f) return;
+
                         if (IsHost && targetId != LocalPeerId)
                         {
                             IPEndPoint targetEp = null;

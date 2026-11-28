@@ -7,8 +7,8 @@ namespace CS2Prototype.Core
     {
         public static event Action OnSettingsChanged;
 
-        // Graphics
-        public static int QualityLevel { get; private set; } = 2; // 0=Low, 1=Med, 2=High
+        // Graphics (0=POTATO, 1=Baixo, 2=Médio, 3=Alto, 4=Ultra)
+        public static int QualityLevel { get; private set; } = 3;
         public static bool ShadowsEnabled { get; private set; } = true;
         public static bool VSyncEnabled { get; private set; } = false;
         public static int FpsCapIndex { get; private set; } = 2; // 0=60, 1=144, 2=240, 3=Unlimited
@@ -39,9 +39,9 @@ namespace CS2Prototype.Core
             new Color(1f, 0.25f, 0.85f, 0.95f)
         };
 
-        public static readonly int[] FpsCaps = { 60, 144, 240, -1 };
-        public static readonly string[] FpsCapNames = { "60 FPS", "144 FPS", "240 FPS", "UNLIMITED" };
-        public static readonly string[] QualityNames = { "LOW", "MEDIUM", "HIGH" };
+        public static readonly int[] FpsCaps = { 30, 60, 144, 240, -1 };
+        public static readonly string[] FpsCapNames = { "30 FPS", "60 FPS", "144 FPS", "240 FPS", "UNLIMITED" };
+        public static readonly string[] QualityNames = { "POTATO", "BAIXO", "MÉDIO", "ALTO", "ULTRA" };
 
         private static bool _loaded;
 
@@ -52,10 +52,10 @@ namespace CS2Prototype.Core
             if (!_loaded)
             {
                 _loaded = true;
-                QualityLevel = PlayerPrefs.GetInt("CS2_Set_Quality", 2);
+                QualityLevel = Mathf.Clamp(PlayerPrefs.GetInt("CS2_Set_Quality", 3), 0, QualityNames.Length - 1);
                 ShadowsEnabled = PlayerPrefs.GetInt("CS2_Set_Shadows", 1) == 1;
                 VSyncEnabled = PlayerPrefs.GetInt("CS2_Set_VSync", 0) == 1;
-                FpsCapIndex = PlayerPrefs.GetInt("CS2_Set_FpsCap", 2);
+                FpsCapIndex = Mathf.Clamp(PlayerPrefs.GetInt("CS2_Set_FpsCap", 3), 0, FpsCaps.Length - 1);
                 IsFullscreen = PlayerPrefs.GetInt("CS2_Set_Fullscreen", 1) == 1;
 
                 CrosshairColorIndex = PlayerPrefs.GetInt("CS2_Set_CHColor", 0);
@@ -77,7 +77,14 @@ namespace CS2Prototype.Core
 
         public static void CycleQuality()
         {
-            QualityLevel = (QualityLevel + 1) % 3;
+            QualityLevel = (QualityLevel + 1) % QualityNames.Length;
+            PlayerPrefs.SetInt("CS2_Set_Quality", QualityLevel);
+            ApplyAndNotify();
+        }
+
+        public static void SetQualityProfile(int level)
+        {
+            QualityLevel = Mathf.Clamp(level, 0, QualityNames.Length - 1);
             PlayerPrefs.SetInt("CS2_Set_Quality", QualityLevel);
             ApplyAndNotify();
         }
@@ -193,18 +200,35 @@ namespace CS2Prototype.Core
             QualitySettings.vSyncCount = VSyncEnabled ? 1 : 0;
             Application.targetFrameRate = VSyncEnabled ? -1 : FpsCaps[Mathf.Clamp(FpsCapIndex, 0, FpsCaps.Length - 1)];
 
-            RenderSettings.fog = QualityLevel >= 1;
-            QualitySettings.shadowDistance = QualityLevel == 0 ? 35f : (QualityLevel == 1 ? 75f : 140f);
+            // 5 Scalable Profiles: 0=POTATO, 1=BAIXO, 2=MÉDIO, 3=ALTO, 4=ULTRA
+            int q = Mathf.Clamp(QualityLevel, 0, 4);
+            bool isPotato = q == 0;
+
+            RenderSettings.fog = q >= 2;
+            QualitySettings.globalTextureMipmapLimit = isPotato ? 2 : (q == 1 ? 1 : 0);
+            QualitySettings.antiAliasing = q <= 1 ? 0 : (q == 2 ? 2 : (q == 3 ? 4 : 8));
+            QualitySettings.anisotropicFiltering = q >= 3 ? AnisotropicFiltering.ForceEnable : (q == 2 ? AnisotropicFiltering.Enable : AnisotropicFiltering.Disable);
+            QualitySettings.lodBias = isPotato ? 0.45f : (q == 1 ? 0.7f : (q == 2 ? 1.0f : (q == 3 ? 1.5f : 2.0f)));
+            QualitySettings.shadowDistance = isPotato ? 0f : (q == 1 ? 30f : (q == 2 ? 65f : (q == 3 ? 120f : 180f)));
+            QualitySettings.shadowCascades = q <= 1 ? 0 : (q == 2 ? 2 : 4);
 
             Light[] lights = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
             for (int i = 0; i < lights.Length; i++)
             {
                 if (lights[i].type == LightType.Directional)
                 {
-                    lights[i].shadows = ShadowsEnabled
-                        ? (QualityLevel == 0 ? LightShadows.Hard : LightShadows.Soft)
-                        : LightShadows.None;
+                    if (isPotato || !ShadowsEnabled)
+                        lights[i].shadows = LightShadows.None;
+                    else
+                        lights[i].shadows = q <= 1 ? LightShadows.Hard : LightShadows.Soft;
                 }
+            }
+
+            // Toggle Reflection Probes only on Medium+ to save GPU cost on POTATO / Baixo
+            ReflectionProbe[] probes = UnityEngine.Object.FindObjectsByType<ReflectionProbe>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < probes.Length; i++)
+            {
+                probes[i].enabled = q >= 2;
             }
         }
     }

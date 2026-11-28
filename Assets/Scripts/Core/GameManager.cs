@@ -50,6 +50,15 @@ namespace CS2Prototype.Core
         public int CtScore { get; private set; }
         public int TScore { get; private set; }
         public bool IsOnlineMatch { get; private set; }
+        public bool IsTrainingMode { get; private set; }
+        public readonly CompetitiveMatchRules MatchRules = new CompetitiveMatchRules();
+        private string _currentMatchId = "";
+        private int _playerDefusesThisMatch;
+        private float _scoreboardRefreshTimer;
+        private readonly StringBuilder _sbCt = new StringBuilder(512);
+        private readonly StringBuilder _sbT = new StringBuilder(512);
+        private SpectatorController _spectator;
+        private TrainingArenaController _trainingArena;
         private string _onlineTeam = "CT";
         private string _playerTeam = "CT";
         private float _playerPlantProgress;
@@ -86,6 +95,8 @@ namespace CS2Prototype.Core
             _weaponController = FindFirstObjectByType<WeaponController>();
             _hud = FindFirstObjectByType<HUDController>();
             _audio = FindFirstObjectByType<ProceduralAudio>();
+            _spectator = FindFirstObjectByType<SpectatorController>();
+            _trainingArena = FindFirstObjectByType<TrainingArenaController>();
 
             if (_playerMovement != null)
             {
@@ -194,11 +205,49 @@ namespace CS2Prototype.Core
             }
         }
 
+        public void StartTrainingMode()
+        {
+            StopAllCoroutines();
+            IsOnlineMatch = false;
+            IsTrainingMode = true;
+            _roundActive = false;
+            _spectator?.StopSpectating();
+            OnlineMultiplayerManager.Instance?.Disconnect();
+            ClearRoundEntities();
+
+            SelectMapById("training");
+            _playerTeam = "CT";
+            PlayerMoney = 16000;
+            _hud?.UpdateMoney(PlayerMoney);
+
+            if (_playerMovement != null && playerSpawnPoint != null)
+            {
+                _playerMovement.TeleportTo(playerSpawnPoint.position, playerSpawnPoint.rotation);
+                _playerMovement.SetInputEnabled(true);
+                _playerMovement.SetMovementFrozen(false);
+            }
+            if (_playerHealth != null) _playerHealth.ResetHealth(100f);
+            if (_weaponController != null)
+            {
+                _weaponController.SetCanShoot(true);
+                _weaponController.GiveWeapon(WeaponId.AK47, true);
+            }
+
+            if (_trainingArena == null) _trainingArena = FindFirstObjectByType<TrainingArenaController>();
+            _trainingArena?.BeginTraining(TrainingChallengeType.Reflex30s, 1);
+        }
+
         public void StartMatch(int botCount, float botInaccuracyDeg, float botFireInterval, string playerTeam = "CT")
         {
             StopAllCoroutines();
             IsOnlineMatch = false;
+            IsTrainingMode = false;
+            _trainingArena?.StopTraining();
+            _spectator?.StopSpectating();
             _playerTeam = playerTeam == "T" ? "T" : "CT";
+            _currentMatchId = System.Guid.NewGuid().ToString("N");
+            _playerDefusesThisMatch = 0;
+            MatchRules.ResetMatch(12, true);
             OnlineMultiplayerManager.Instance?.Disconnect();
             botsPerRound = botCount;
             _botInaccuracyDeg = botInaccuracyDeg;
@@ -401,6 +450,7 @@ namespace CS2Prototype.Core
 
             if (_playerMovement != null)
             {
+                _spectator?.StopSpectating();
                 _playerMovement.TeleportTo(spawnPos, spawnRot);
                 _playerMovement.SetInputEnabled(true);
                 _playerMovement.SetMovementFrozen(_onlineIsFreeze);
@@ -686,6 +736,9 @@ namespace CS2Prototype.Core
             StopAllCoroutines();
             _roundActive = false;
             IsOnlineMatch = false;
+            IsTrainingMode = false;
+            _trainingArena?.StopTraining();
+            _spectator?.StopSpectating();
             OnlineMultiplayerManager.Instance?.Disconnect();
             _playerMovement?.SetMovementFrozen(false);
             ClearRoundEntities();
@@ -774,7 +827,12 @@ namespace CS2Prototype.Core
             }
 
             UpdateInteractionAndDefuse();
-            RefreshScoreboards(displayTime, bombPlanted);
+            _scoreboardRefreshTimer -= Time.deltaTime;
+            if (_scoreboardRefreshTimer <= 0f)
+            {
+                _scoreboardRefreshTimer = 0.10f; // 10 Hz throttled scoreboard refresh (zero-alloc)
+                RefreshScoreboards(displayTime, bombPlanted);
+            }
         }
 
         private void UpdateInteractionAndDefuse()
@@ -1238,7 +1296,8 @@ namespace CS2Prototype.Core
                 }
                 else
                 {
-                    _hud?.ShowRoundBanner("VOCÊ MORREU — AGUARDANDO PRÓXIMO ROUND...", new Color(1f, 0.35f, 0.35f));
+                    _hud?.ShowRoundBanner("VOCÊ MORREU — MODO ESPECTADOR ATIVADO", new Color(1f, 0.35f, 0.35f));
+                    _spectator?.BeginSpectating(_onlineTeam);
                 }
                 return;
             }
@@ -1273,26 +1332,58 @@ namespace CS2Prototype.Core
             _hud?.SetDefuseProgress(false, 0f);
             _hud?.SetInteractionPrompt("");
 
+            if (bannerMessage.Contains("DEFUSED")) _playerDefusesThisMatch++;
+
+            RoundWinReason winReason = bannerMessage.Contains("DEFUSED") ? RoundWinReason.BombDefused
+                : (bannerMessage.Contains("EXPLODED") ? RoundWinReason.BombExploded
+                : (bannerMessage.Contains("TIME") ? RoundWinReason.TimeExpired : RoundWinReason.Elimination));
+
+            if (MatchRules.RoundNumber < RoundNumber) MatchRules.StartNextRound();
+            if (_killsThisRound > 0) MatchRules.RecordKill("Você", _playerHeadshots > 0);
+            if (winReason == RoundWinReason.BombDefused) MatchRules.RecordDefuse("Você");
+
+            bool resolved = MatchRules.TryResolveRound(ctWon, winReason, out RoundMvpInfo mvp, out MatchResultSummary summary);
             bool playerTeamWon = (ctWon && _playerTeam == "CT") || (!ctWon && _playerTeam == "T");
 
-            if (ctWon) CtScore++;
-            else TScore++;
+            CtScore = MatchRules.CtScore;
+            TScore = MatchRules.TScore;
+
+            if (resolved && summary.matchFinished)
+            {
+                bool playerWonMatch = (summary.winnerSide == _playerTeam);
+                bool isDraw = summary.winnerSide == "DRAW";
+                string mapName = ActiveMap != null ? ActiveMap.displayName : "DE_MIRAGE";
+                CompetitiveRankManager.TryRecordMatchResult(_currentMatchId, mapName, playerWonMatch, isDraw, 1000, CtScore, TScore, _playerKills, _playerDeaths, _playerHeadshots, _playerDefusesThisMatch, out int delta);
+                string deltaStr = delta >= 0 ? $"+{delta}" : delta.ToString();
+                string divLabel = CompetitiveRankManager.GetDivisionLabel(CompetitiveRankManager.CurrentDivision);
+                _hud?.ShowRoundBanner($"FIM DE PARTIDA ({CtScore}:{TScore}) — MVP: {summary.matchMvp.playerName} | MMR: {CompetitiveRankManager.Profile.mmr} ({deltaStr}) [{divLabel}]",
+                    playerWonMatch ? new Color(0.35f, 0.95f, 0.55f) : new Color(1f, 0.45f, 0.35f));
+                RefreshScoreboards(_roundTimer, _plantedBomb != null);
+                return;
+            }
+
+            if (MatchRules.HalftimePending)
+            {
+                _playerTeam = _playerTeam == "CT" ? "T" : "CT";
+                PlayerMoney = startingMoney;
+                _hud?.ShowWarningToast($"HALFTIME! TROCA DE LADOS — AGORA VOCÊ É {_playerTeam}!", new Color(0.35f, 0.85f, 1f), 4.0f);
+            }
 
             if (playerTeamWon)
             {
                 AddMoney(roundWinReward);
-                _hud?.ShowRoundBanner(bannerMessage, ctWon ? new Color(0.35f, 0.78f, 1f) : new Color(0.95f, 0.68f, 0.22f));
-                _hud?.ShowWarningToast($"{(ctWon ? "COUNTER-TERRORISTS" : "TERRORISTS")} WIN THE ROUND! (+$3250)", new Color(0.35f, 0.90f, 0.55f), 3.2f);
+                _hud?.ShowRoundBanner($"{bannerMessage}  |  MVP: {mvp.playerName}", ctWon ? new Color(0.35f, 0.78f, 1f) : new Color(0.95f, 0.68f, 0.22f));
+                _hud?.ShowWarningToast($"{(ctWon ? "COUNTER-TERRORISTS" : "TERRORISTS")} WIN THE ROUND! (+${roundWinReward})", new Color(0.35f, 0.90f, 0.55f), 3.2f);
             }
             else
             {
                 AddMoney(roundLossReward);
-                _hud?.ShowRoundBanner(bannerMessage, new Color(1f, 0.35f, 0.35f));
-                _hud?.ShowWarningToast($"{(ctWon ? "COUNTER-TERRORISTS" : "TERRORISTS")} WIN THE ROUND! (+$1400)", new Color(1f, 0.45f, 0.35f), 3.2f);
+                _hud?.ShowRoundBanner($"{bannerMessage}  |  MVP: {mvp.playerName}", new Color(1f, 0.35f, 0.35f));
+                _hud?.ShowWarningToast($"{(ctWon ? "COUNTER-TERRORISTS" : "TERRORISTS")} WIN THE ROUND! (+${roundLossReward})", new Color(1f, 0.45f, 0.35f), 3.2f);
             }
 
             RefreshScoreboards(_roundTimer, _plantedBomb != null);
-            bool resetWeapons = !playerTeamWon || (_playerHealth != null && _playerHealth.IsDead);
+            bool resetWeapons = MatchRules.HalftimePending || !playerTeamWon || (_playerHealth != null && _playerHealth.IsDead);
             StartCoroutine(NextRoundRoutine(resetWeapons));
         }
 

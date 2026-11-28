@@ -82,6 +82,7 @@ namespace CS2Prototype.UI
         private float _damageFlashAlpha;
         private float _warningToastTimer;
         private float _fpsTimer;
+        private float _radarTimer;
         private int _fpsFrames;
         private Transform _playerTransform;
         private PlayerMovement _playerMovement;
@@ -169,7 +170,12 @@ namespace CS2Prototype.UI
                 tabScoreboardRoot.SetActive(CrossPlatformInput.GetScoreboardHeld());
             }
 
-            UpdateRadar();
+            _radarTimer -= Time.deltaTime;
+            if (_radarTimer <= 0f)
+            {
+                _radarTimer = 0.05f; // 20 Hz radar refresh
+                UpdateRadar();
+            }
             UpdateSpeedometer();
             UpdateFpsCounter();
         }
@@ -182,7 +188,17 @@ namespace CS2Prototype.UI
             if (_fpsTimer >= 0.25f)
             {
                 int fps = Mathf.RoundToInt(_fpsFrames / _fpsTimer);
-                fpsCounterText.text = $"FPS: {fps}";
+                OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+                if (net != null && net.IsOnlineActive)
+                {
+                    int ping = Mathf.RoundToInt(net.Telemetry.PingMs);
+                    int loss = Mathf.RoundToInt(net.Telemetry.PacketLossPercent);
+                    fpsCounterText.text = $"FPS: {fps}  |  PING: {ping}ms  |  LOSS: {loss}%";
+                }
+                else
+                {
+                    fpsCounterText.text = $"FPS: {fps}";
+                }
                 fpsCounterText.color = fps >= 60 ? new Color(0.45f, 0.95f, 0.45f) : new Color(1f, 0.72f, 0.22f);
                 _fpsFrames = 0;
                 _fpsTimer = 0f;

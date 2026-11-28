@@ -133,6 +133,17 @@ public static class AutoSceneBuilder
         MapDefinition cacheDef = BuildCacheMap(cacheRoot.transform, matCacheFloor, matCacheWall, matVertigoSteel, matCacheContainerG, matCacheContainerR, matWood, matMetal);
         cacheRoot.SetActive(false);
 
+        // ---- MAP 3: TRAINING ARENA ----
+        GameObject trainingRoot = new GameObject("Map_Training");
+        MapDefinition trainingDef = BuildTrainingArenaMap(trainingRoot.transform, matVertigoFloor, matVertigoWall, matVertigoSteel, matVertigoHazard, matWood);
+        trainingRoot.SetActive(false);
+
+        // Add Reflection Probes & Light Probe Groups for realistic PBR depth across all maps
+        AddLightingProbes(mirageRoot.transform, new Vector3(12f, 4f, -4f), new Vector3(90f, 20f, 86f));
+        AddLightingProbes(vertigoRoot.transform, new Vector3(0f, 4f, -4f), new Vector3(90f, 20f, 86f));
+        AddLightingProbes(cacheRoot.transform, new Vector3(0f, 4f, -4f), new Vector3(90f, 20f, 86f));
+        AddLightingProbes(trainingRoot.transform, new Vector3(0f, 4f, 6f), new Vector3(60f, 16f, 60f));
+
         // 5. Bot Prefab (separate Head 4x and Body 1x hitboxes)
         GameObject botPrefab = CreateBotPrefab(matBotBody, matBotHead);
 
@@ -141,6 +152,8 @@ public static class AutoSceneBuilder
         Camera playerCam = player.GetComponentInChildren<Camera>();
         playerCam.clearFlags = CameraClearFlags.SolidColor;
         playerCam.backgroundColor = mirageDef.skyColor;
+        SpectatorController spec = player.AddComponent<SpectatorController>();
+        spec.spectatorCamera = playerCam;
 
         GameObject menuCamObj = new GameObject("MenuCamera");
         Camera menuCam = menuCamObj.AddComponent<Camera>();
@@ -159,7 +172,7 @@ public static class AutoSceneBuilder
         gmObj.AddComponent<ProceduralAudio>();
         gmObj.AddComponent<OnlineMultiplayerManager>();
         GameManager gm = gmObj.AddComponent<GameManager>();
-        gm.maps = new MapDefinition[] { mirageDef, vertigoDef, cacheDef };
+        gm.maps = new MapDefinition[] { mirageDef, vertigoDef, cacheDef, trainingDef };
         gm.directionalSun = sunLight;
         gm.botPrefab = botPrefab;
         gm.playerSpawnPoint = mirageDef.ctSpawnPoint;
@@ -504,6 +517,7 @@ public static class AutoSceneBuilder
         Material mat = existing != null ? existing : new Material(shader);
         mat.shader = shader;
         mat.color = color;
+        mat.enableInstancing = true; // GPU Instancing for reduced draw calls
         if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
         if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", smoothness);
         if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
@@ -1013,6 +1027,93 @@ public static class AutoSceneBuilder
         def.ambientGround = new Color(0.16f, 0.17f, 0.15f);
         def.fogColor = new Color(0.52f, 0.55f, 0.52f);
         def.fogDensity = 0.0062f;
+        return def;
+    }
+
+    private static void AddLightingProbes(Transform parent, Vector3 center, Vector3 size)
+    {
+        GameObject rpObj = new GameObject("ReflectionProbe");
+        rpObj.transform.SetParent(parent, false);
+        rpObj.transform.position = center;
+        ReflectionProbe rp = rpObj.AddComponent<ReflectionProbe>();
+        rp.mode = UnityEngine.Rendering.ReflectionProbeMode.Realtime;
+        rp.refreshMode = UnityEngine.Rendering.ReflectionProbeRefreshMode.OnAwake;
+        rp.resolution = 128;
+        rp.size = size;
+        rp.intensity = 0.75f;
+
+        GameObject lpObj = new GameObject("LightProbeGroup");
+        lpObj.transform.SetParent(parent, false);
+        lpObj.transform.position = center;
+        LightProbeGroup lpg = lpObj.AddComponent<LightProbeGroup>();
+        Vector3[] positions = new Vector3[]
+        {
+            new Vector3(-18f, -1f, -18f), new Vector3(0f, -1f, -18f), new Vector3(18f, -1f, -18f),
+            new Vector3(-18f, -1f,   0f), new Vector3(0f, -1f,   0f), new Vector3(18f, -1f,   0f),
+            new Vector3(-18f, -1f,  18f), new Vector3(0f, -1f,  18f), new Vector3(18f, -1f,  18f),
+            new Vector3(-12f,  4f, -12f), new Vector3(12f, 4f, -12f), new Vector3(-12f, 4f, 12f), new Vector3(12f, 4f, 12f)
+        };
+        lpg.probePositions = positions;
+    }
+
+    private static MapDefinition BuildTrainingArenaMap(Transform parent, Material matFloor, Material matWall, Material matSteel, Material matHazard, Material matWood)
+    {
+        // Clean Tactical Training Range & Movement Course (56m x 56m)
+        CreateBox("Train_Floor", new Vector3(0f, -0.5f, 6f), new Vector3(56f, 1f, 56f), matFloor, parent);
+        CreateBox("Train_WallN", new Vector3(0f, 3.25f, 34f), new Vector3(56f, 6.5f, 1.2f), matWall, parent);
+        CreateBox("Train_WallS", new Vector3(0f, 3.25f, -22f), new Vector3(56f, 6.5f, 1.2f), matWall, parent);
+        CreateBox("Train_WallE", new Vector3(28f, 3.25f, 6f), new Vector3(1.2f, 6.5f, 56f), matWall, parent);
+        CreateBox("Train_WallW", new Vector3(-28f, 3.25f, 6f), new Vector3(1.2f, 6.5f, 56f), matWall, parent);
+
+        // Shooting Bay Counter & Hazard Line
+        CreateBox("Train_ShootingLine", new Vector3(0f, 0.05f, -6f), new Vector3(24f, 0.10f, 0.6f), matHazard, parent);
+        CreateBox("Train_BayDividerL", new Vector3(-12f, 1.5f, -9f), new Vector3(0.6f, 3.0f, 6f), matSteel, parent);
+        CreateBox("Train_BayDividerR", new Vector3(12f, 1.5f, -9f), new Vector3(0.6f, 3.0f, 6f), matSteel, parent);
+        CreateBox("Train_Backstop", new Vector3(0f, 2.5f, 24f), new Vector3(28f, 5.0f, 0.8f), matSteel, parent);
+
+        // Movement & Bhop Platform Course (East Side)
+        CreateBox("Course_Plat1", new Vector3(18f, 0.4f, -4f), new Vector3(3.2f, 0.8f, 3.2f), matWood, parent);
+        CreateBox("Course_Plat2", new Vector3(18f, 0.9f,  2f), new Vector3(3.0f, 1.8f, 3.0f), matWood, parent);
+        CreateBox("Course_Plat3", new Vector3(18f, 1.3f,  8f), new Vector3(3.0f, 2.6f, 3.0f), matSteel, parent);
+        CreateBox("Course_Plat4", new Vector3(18f, 1.3f, 15f), new Vector3(3.4f, 2.6f, 3.4f), matHazard, parent);
+
+        // Counter-strafe Peek Walls (West Side)
+        CreateBox("Peek_Wall1", new Vector3(-17f, 1.6f,  2f), new Vector3(3.2f, 3.2f, 0.8f), matWall, parent);
+        CreateBox("Peek_Wall2", new Vector3(-21f, 1.6f, 10f), new Vector3(3.2f, 3.2f, 0.8f), matWall, parent);
+
+        TrainingArenaController tac = parent.gameObject.AddComponent<TrainingArenaController>();
+        tac.targetZoneCenter = CreateMarker("Training_TargetCenter", new Vector3(0f, 2.0f, 12f), Quaternion.identity, parent);
+        tac.movementCheckpoints = new Transform[]
+        {
+            CreateMarker("Train_CP1", new Vector3(18f, 1.1f, -4f), Quaternion.identity, parent),
+            CreateMarker("Train_CP2", new Vector3(18f, 2.0f,  2f), Quaternion.identity, parent),
+            CreateMarker("Train_CP3", new Vector3(18f, 2.8f,  8f), Quaternion.identity, parent),
+            CreateMarker("Train_CP4", new Vector3(18f, 2.8f, 15f), Quaternion.identity, parent)
+        };
+
+        MapDefinition def = parent.gameObject.AddComponent<MapDefinition>();
+        def.mapId = "training";
+        def.displayName = "ARENA DE TREINO";
+        def.subtitle = "Reflexos • Precisão • Circuito de Movimento • Tutorial";
+        def.ctSpawnPoint = CreateMarker("Train_Spawn", new Vector3(0f, 0.15f, -11f), Quaternion.identity, parent);
+        def.tSpawnPoint = CreateMarker("Train_TSpawn", new Vector3(0f, 0.15f, 16f), Quaternion.Euler(0, 180, 0), parent);
+        def.tBotSpawnPoints = CreateClusteredSpawns("Train_TBot", new Vector3(0f, 0.15f, 16f), Quaternion.Euler(0, 180, 0), parent);
+        def.ctBotSpawnPoints = CreateClusteredSpawns("Train_CTBot", new Vector3(0f, 0.15f, -11f), Quaternion.identity, parent);
+        def.waypoints = tac.movementCheckpoints;
+        def.bombSiteA = tac.targetZoneCenter;
+        def.bombSiteB = tac.targetZoneCenter;
+        def.menuCamCenter = new Vector3(0f, 2.5f, 4f);
+        def.menuCamRadius = 24f;
+        def.menuCamHeight = 11f;
+        def.sunColor = new Color(0.96f, 0.97f, 1.0f);
+        def.sunIntensity = 1.22f;
+        def.sunEuler = new Vector3(45f, -20f, 0f);
+        def.skyColor = new Color(0.48f, 0.56f, 0.66f);
+        def.ambientSky = new Color(0.40f, 0.48f, 0.58f);
+        def.ambientEquator = new Color(0.35f, 0.37f, 0.40f);
+        def.ambientGround = new Color(0.18f, 0.19f, 0.20f);
+        def.fogColor = new Color(0.54f, 0.60f, 0.68f);
+        def.fogDensity = 0.0035f;
         return def;
     }
 
@@ -1594,8 +1695,12 @@ public static class AutoSceneBuilder
         mainMenu.difficultyDescText = CreateUIText("DiffDesc", playPanel.transform, uiFont, "NORMAL: 5 Bots | Combate equilibrado", 15, TextAnchor.MiddleCenter,
             new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -362), new Vector2(520, 26), new Color(0.82f, 0.86f, 0.90f));
 
-        mainMenu.startMatchBtn = CreateStyledButton("Btn_StartMatch", playPanel.transform, uiFont, "JOGAR PARTIDA", new Vector2(0.5f, 0), new Vector2(0, 118), new Vector2(520, 62), csGreen, 25);
-        mainMenu.quitGameBtn = CreateStyledButton("Btn_Quit", playPanel.transform, uiFont, "SAIR DO JOGO", new Vector2(0.5f, 0), new Vector2(0, 44), new Vector2(520, 42), new Color(0.42f, 0.15f, 0.15f, 0.95f), 18);
+        mainMenu.competitiveRankText = CreateUIText("CompetitiveRankBadge", playPanel.transform, uiFont, "TEMP 1  •  POSICIONAMENTO (0/5)  •  1000 MMR", 14, TextAnchor.MiddleCenter,
+            new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 174), new Vector2(520, 26), csBlue);
+
+        mainMenu.startMatchBtn = CreateStyledButton("Btn_StartMatch", playPanel.transform, uiFont, "JOGAR PARTIDA (MR12)", new Vector2(0.5f, 0), new Vector2(0, 128), new Vector2(520, 56), csGreen, 23);
+        mainMenu.trainingArenaBtn = CreateStyledButton("Btn_TrainingArena", playPanel.transform, uiFont, "ARENA DE TREINO (REFLEXO / MOVIMENTO)", new Vector2(0.5f, 0), new Vector2(0, 74), new Vector2(520, 40), new Color(0.16f, 0.42f, 0.68f, 0.96f), 16);
+        mainMenu.quitGameBtn = CreateStyledButton("Btn_Quit", playPanel.transform, uiFont, "SAIR DO JOGO", new Vector2(0.5f, 0), new Vector2(0, 28), new Vector2(520, 36), new Color(0.42f, 0.15f, 0.15f, 0.95f), 16);
 
         // ---- TAB 1B: ONLINE MULTIPLAYER (MODO DEFUSE — CÓDIGO DE SALA + MAPA) ----
         GameObject onlinePanel = CreatePanel("OnlineTabPanel", menuRoot.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(46, -365), new Vector2(706, 315), darkPanel);

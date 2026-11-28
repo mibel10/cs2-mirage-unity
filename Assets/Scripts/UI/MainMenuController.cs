@@ -53,11 +53,13 @@ namespace CS2Prototype.UI
         public Button[] playMapButtons;
         public Text playMapNameText;
         public Text playMapInfoText;
+        public Text competitiveRankText;
         public Button diffEasyBtn;
         public Button diffNormalBtn;
         public Button diffHardBtn;
         public Text difficultyDescText;
         public Button startMatchBtn;
+        public Button trainingArenaBtn;
         public Button quitGameBtn;
 
         [Header("Skins Tab Controls")]
@@ -276,6 +278,7 @@ namespace CS2Prototype.UI
             if (diffHardBtn != null) diffHardBtn.onClick.AddListener(() => { PlayClick(); SelectDifficulty(2); });
 
             if (startMatchBtn != null) startMatchBtn.onClick.AddListener(OnStartMatchClicked);
+            if (trainingArenaBtn != null) trainingArenaBtn.onClick.AddListener(OnTrainingArenaClicked);
             if (quitGameBtn != null) quitGameBtn.onClick.AddListener(QuitGame);
 
             if (chooseCtBtn != null) chooseCtBtn.onClick.AddListener(() => LaunchMatchWithTeam("CT"));
@@ -813,6 +816,36 @@ namespace CS2Prototype.UI
 
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
+            RefreshCompetitiveRankUI();
+        }
+
+        private void RefreshCompetitiveRankUI()
+        {
+            if (competitiveRankText == null) return;
+            var p = CompetitiveRankManager.Profile;
+            string div = CompetitiveRankManager.GetDivisionLabel(CompetitiveRankManager.CurrentDivision);
+            competitiveRankText.text = $"TEMP {p.season}  •  {div}  •  {p.mmr} MMR  •  V:{p.totalWins} D:{p.totalLosses}";
+        }
+
+        private void OnTrainingArenaClicked()
+        {
+            PlayClick();
+            _inMainMenu = false;
+            _isPaused = false;
+            _listeningAction = null;
+            Time.timeScale = 1f;
+
+            if (mainMenuRoot != null) mainMenuRoot.SetActive(false);
+            if (teamSelectRoot != null) teamSelectRoot.SetActive(false);
+            if (pauseMenuRoot != null) pauseMenuRoot.SetActive(false);
+            if (gameplayHudRoot != null) gameplayHudRoot.SetActive(true);
+
+            if (menuCamera != null) menuCamera.gameObject.SetActive(false);
+            if (playerCamera != null) playerCamera.gameObject.SetActive(true);
+
+            _playerMovement?.SetInputEnabled(true);
+            _weaponController?.SetCanShoot(true);
+            _gameManager?.StartTrainingMode();
         }
 
         private void OnStartMatchClicked()

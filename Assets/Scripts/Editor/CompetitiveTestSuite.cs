@@ -1,0 +1,190 @@
+using System;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using CS2Prototype.Core;
+using CS2Prototype.Multiplayer;
+using CS2Prototype.Player;
+using CS2Prototype.Weapons;
+
+/// <summary>
+/// Automated Competitive Integration & Regression Test Suite.
+/// Run via Unity CLI: -executeMethod CompetitiveTestSuite.RunAllTests
+/// </summary>
+public static class CompetitiveTestSuite
+{
+    private static int _passed;
+    private static int _failed;
+
+    public static void BuildSceneAndRunTests()
+    {
+        AutoSceneBuilder.BuildAndSaveScene();
+        RunAllTests();
+    }
+
+    [MenuItem("CS2 Prototype/Run Automated Competitive Tests")]
+    public static void RunAllTests()
+    {
+        _passed = 0;
+        _failed = 0;
+
+        Debug.Log("=== [CompetitiveTestSuite] STARTING AUTOMATED TESTS ===");
+
+        TestMr12HalftimeOvertimeAndDuplicateProtection();
+        TestCompetitiveEloRankingAndDuplicateProtection();
+        TestNetworkTelemetryAndInviteCodeParsing();
+        TestWeaponGunplayMathAndGraphicProfiles();
+        TestSceneIntegrityAndProbes();
+
+        Debug.Log($"=== [CompetitiveTestSuite] FINISHED: {_passed} PASSED, {_failed} FAILED ===");
+        if (_failed > 0)
+        {
+            throw new Exception($"CompetitiveTestSuite failed with {_failed} failed assertions.");
+        }
+    }
+
+    private static void Assert(bool condition, string name)
+    {
+        if (condition)
+        {
+            _passed++;
+            Debug.Log($"[PASS] {name}");
+        }
+        else
+        {
+            _failed++;
+            Debug.LogError($"[FAIL] {name}");
+        }
+    }
+
+    private static void TestMr12HalftimeOvertimeAndDuplicateProtection()
+    {
+        CompetitiveMatchRules rules = new CompetitiveMatchRules();
+        rules.ResetMatch(12, true);
+
+        // Play 12 rounds: CT wins 8, T wins 4 -> triggers Halftime!
+        for (int i = 0; i < 12; i++)
+        {
+            rules.StartNextRound();
+            rules.SetLive();
+            bool ctWon = i < 8;
+            rules.RecordKill(ctWon ? "Alice" : "Bob", true);
+            bool ok = rules.TryResolveRound(ctWon, RoundWinReason.Elimination, out RoundMvpInfo mvp, out MatchResultSummary sum);
+            Assert(ok && !sum.matchFinished, $"MR12 Round {i + 1} resolved cleanly");
+            // Duplicate round-end call MUST be rejected!
+            bool dup = rules.TryResolveRound(!ctWon, RoundWinReason.BombExploded, out _, out _);
+            Assert(!dup, $"MR12 Round {i + 1} duplicate end rejected");
+        }
+
+        Assert(rules.Phase == MatchPhase.Halftime && rules.HalftimePending, "Halftime triggered after round 12");
+
+        // Next round swaps sides (CT 8:4 T -> CT 4:8 T)
+        rules.StartNextRound();
+        Assert(rules.SidesSwapped && rules.CtScore == 4 && rules.TScore == 8, "Halftime side-swap preserved and swapped scores");
+
+        // Bring match to 12-12 tie -> triggers Overtime!
+        for (int i = 0; i < 8; i++)
+        {
+            if (i > 0) rules.StartNextRound();
+            rules.SetLive();
+            rules.TryResolveRound(true, RoundWinReason.BombDefused, out _, out _); // CT reaches 12
+        }
+        for (int i = 0; i < 4; i++)
+        {
+            rules.StartNextRound();
+            rules.SetLive();
+            rules.TryResolveRound(false, RoundWinReason.BombExploded, out _, out _); // T reaches 12
+        }
+        Assert(rules.CtScore == 12 && rules.TScore == 12 && rules.IsOvertime, "12-12 tie entered Overtime");
+
+        // Win 4 OT rounds (swapping after 3) -> MatchEnd
+        MatchResultSummary finalSum = default;
+        for (int i = 0; i < 4; i++)
+        {
+            rules.StartNextRound();
+            rules.SetLive();
+            // After 3 OT rounds, sides swap, so keep same team winning!
+            bool ctWon = i < 3;
+            rules.TryResolveRound(ctWon, RoundWinReason.Elimination, out _, out finalSum);
+        }
+        Assert(rules.Phase == MatchPhase.MatchEnd && finalSum.matchFinished && finalSum.wentToOvertime, "Overtime finished cleanly with MatchEnd");
+    }
+
+    private static void TestCompetitiveEloRankingAndDuplicateProtection()
+    {
+        CompetitiveRankManager.ResetForTesting();
+        Assert(CompetitiveRankManager.CurrentDivision == RankDivision.Unranked, "Starts Unranked during placement");
+
+        bool r1 = CompetitiveRankManager.TryRecordMatchResult("match_test_001", "DE_MIRAGE", true, false, 1000, 13, 8, 22, 12, 9, 2, out int d1);
+        Assert(r1 && d1 > 0, "Win increases Elo MMR");
+
+        // Duplicate match ID MUST be rejected
+        bool dup = CompetitiveRankManager.TryRecordMatchResult("match_test_001", "DE_MIRAGE", true, false, 1000, 13, 8, 22, 12, 9, 2, out int dDup);
+        Assert(!dup && dDup == 0, "Duplicate match ID rejected");
+
+        // Complete 5 placement matches -> calibrated division
+        for (int i = 2; i <= 5; i++)
+        {
+            CompetitiveRankManager.TryRecordMatchResult("match_test_00" + i, "DE_VERTIGO", true, false, 1050, 13, 9, 20, 10, 8, 1, out _);
+        }
+        Assert(CompetitiveRankManager.CurrentDivision != RankDivision.Unranked, "Calibrated after 5 placement matches");
+
+        int beforeAbandon = CompetitiveRankManager.Profile.mmr;
+        int pen = CompetitiveRankManager.ApplyAbandonPenalty("match_abandon_01", "DE_CACHE");
+        Assert(pen < 0 && CompetitiveRankManager.Profile.mmr < beforeAbandon, "Abandon penalty reduces MMR");
+    }
+
+    private static void TestNetworkTelemetryAndInviteCodeParsing()
+    {
+        NetworkTelemetry tel = new NetworkTelemetry();
+        tel.Reset();
+        int[] latencies = { 20, 50, 100, 150 };
+        for (int i = 0; i < latencies.Length; i++)
+        {
+            tel.RecordPingSent();
+            tel.RecordPongReceived(latencies[i]);
+        }
+        Assert(tel.PingMs > 0f && tel.JitterMs > 0f, "Telemetry tracks RTT ping and jitter across 20/50/100/150ms");
+
+        tel.SimulatedPacketLossPercent = 5f;
+        int drops = 0;
+        for (int i = 0; i < 1000; i++) if (tel.ShouldSimulateDrop()) drops++;
+        Assert(drops > 15 && drops < 100, $"Simulated 5% packet loss within bounds ({drops}/1000)");
+
+        // Invite code parse test
+        string sampleHex = "6f69645f3132337c4142434445"; // "oid_123|ABCDE"
+        bool parsed = OnlineMultiplayerManager.TryParseInviteCode("CS2-" + sampleHex, out string oid, out string code);
+        Assert(parsed && oid == "oid_123" && code == "ABCDE", "CS2 invite code parser valid");
+        Assert(!OnlineMultiplayerManager.TryParseInviteCode("INVALID-CODE", out _, out _), "Invalid invite code rejected");
+    }
+
+    private static void TestWeaponGunplayMathAndGraphicProfiles()
+    {
+        var scout = WeaponDatabase.GetDefinition(WeaponId.Scout);
+        var awp = WeaponDatabase.GetDefinition(WeaponId.AWP);
+        var ak = WeaponDatabase.GetDefinition(WeaponId.AK47);
+        var m4 = WeaponDatabase.GetDefinition(WeaponId.M4A4);
+
+        Assert(scout.baseDamage < 100f && scout.baseDamage * 2f >= 100f, "Scout kills in 2 body shots");
+        Assert(awp.baseDamage >= 100f, "AWP kills in 1 body shot");
+        Assert(ak.baseDamage * 4f * ak.armorPenetration >= 100f, "AK-47 1-taps helmet");
+        Assert(m4.baseDamage * 4f * m4.armorPenetration < 100f, "M4A4 helmet dinks (<100 dmg)");
+        Assert(ak.sprayPattern != null && m4.sprayPattern != null && ak.sprayPattern[5].y != m4.sprayPattern[5].y, "AK-47 and M4A4 have distinct spray patterns");
+        Assert(GameSettingsManager.QualityNames.Length == 5 && GameSettingsManager.QualityNames[0] == "POTATO", "5 graphic profiles (POTATO..ULTRA) configured");
+    }
+
+    private static void TestSceneIntegrityAndProbes()
+    {
+        Scene scene = EditorSceneManager.OpenScene("Assets/Scenes/CS2Prototype.unity", OpenSceneMode.Single);
+        Assert(scene.IsValid(), "CS2Prototype.unity opens cleanly");
+
+        GameManager gm = UnityEngine.Object.FindFirstObjectByType<GameManager>();
+        Assert(gm != null && gm.maps != null && gm.maps.Length == 4, "GameManager has all 4 maps (Mirage, Vertigo, Cache, Training)");
+        Assert(UnityEngine.Object.FindFirstObjectByType<SpectatorController>() != null, "SpectatorController attached to Player");
+        Assert(UnityEngine.Object.FindFirstObjectByType<TrainingArenaController>(FindObjectsInactive.Include) != null, "TrainingArenaController present in Training map");
+        Assert(UnityEngine.Object.FindFirstObjectByType<OnlineMultiplayerManager>() != null, "OnlineMultiplayerManager present");
+        Assert(UnityEngine.Object.FindObjectsByType<ReflectionProbe>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length >= 4, "ReflectionProbes configured across all 4 maps");
+        Assert(UnityEngine.Object.FindObjectsByType<LightProbeGroup>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length >= 4, "LightProbeGroups configured across all 4 maps");
+    }
+}
