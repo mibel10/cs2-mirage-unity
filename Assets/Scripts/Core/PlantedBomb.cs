@@ -24,6 +24,7 @@ namespace CS2Prototype.Core
 
         private ProceduralAudio _audio;
         private Renderer _ledRenderer;
+        private Material _bodyMat;
         private Material _ledMat;
         private float _beepTimer;
         private float _ledFlashTimer;
@@ -54,11 +55,18 @@ namespace CS2Prototype.Core
             bomb.siteName = site;
             bomb.isAuthoritative = authoritative;
             if (initialRemaining > 0f) bomb.TimeRemaining = initialRemaining;
+            bomb._bodyMat = bodyMat;
             bomb._ledRenderer = led.GetComponent<Renderer>();
             bomb._ledMat = new Material(shader);
             bomb._ledMat.color = Color.red;
             bomb._ledRenderer.sharedMaterial = bomb._ledMat;
             return bomb;
+        }
+
+        private void OnDestroy()
+        {
+            if (_bodyMat != null) Destroy(_bodyMat);
+            if (_ledMat != null) Destroy(_ledMat);
         }
 
         private void Awake()

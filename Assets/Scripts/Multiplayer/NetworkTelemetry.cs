@@ -23,66 +23,85 @@ namespace CS2Prototype.Multiplayer
         private int _pongsReceived;
         private int _bytesSentWindow;
         private int _bytesRecvWindow;
-        private long _lastBandwidthTickMs;
+        private long _lastBandwidthTickMs = NowMs();
         private readonly Random _simRng = new Random();
+        private readonly object _lock = new object();
 
         public void Reset()
         {
-            PingMs = 0f;
-            JitterMs = 0f;
-            PacketLossPercent = 0f;
-            UploadKbps = 0f;
-            DownloadKbps = 0f;
-            _lastRttMs = 0f;
-            _pingsSent = 0;
-            _pongsReceived = 0;
-            _bytesSentWindow = 0;
-            _bytesRecvWindow = 0;
-            _lastBandwidthTickMs = NowMs();
+            lock (_lock)
+            {
+                PingMs = 0f;
+                JitterMs = 0f;
+                PacketLossPercent = 0f;
+                UploadKbps = 0f;
+                DownloadKbps = 0f;
+                _lastRttMs = 0f;
+                _pingsSent = 0;
+                _pongsReceived = 0;
+                _bytesSentWindow = 0;
+                _bytesRecvWindow = 0;
+                _lastBandwidthTickMs = NowMs();
+            }
         }
 
         public void RecordPingSent()
         {
-            _pingsSent++;
-            RecalculateLoss();
+            lock (_lock)
+            {
+                _pingsSent++;
+                RecalculateLoss();
+            }
         }
 
         public void RecordPongReceived(float rttMs)
         {
-            _pongsReceived++;
-            if (rttMs < 0f) rttMs = 0f;
+            lock (_lock)
+            {
+                _pongsReceived++;
+                if (rttMs < 0f) rttMs = 0f;
 
-            if (PingMs <= 0.01f)
-            {
-                PingMs = rttMs;
-                JitterMs = 0f;
+                if (PingMs <= 0.01f)
+                {
+                    PingMs = rttMs;
+                    JitterMs = 0f;
+                }
+                else
+                {
+                    float diff = Math.Abs(rttMs - _lastRttMs);
+                    JitterMs += (diff - JitterMs) * 0.125f; // RFC 3550 smoothing
+                    PingMs = PingMs * 0.80f + rttMs * 0.20f;
+                }
+                _lastRttMs = rttMs;
+                RecalculateLoss();
             }
-            else
-            {
-                float diff = Math.Abs(rttMs - _lastRttMs);
-                JitterMs += (diff - JitterMs) * 0.125f; // RFC 3550 smoothing
-                PingMs = PingMs * 0.80f + rttMs * 0.20f;
-            }
-            _lastRttMs = rttMs;
-            RecalculateLoss();
         }
 
         public void RecordBytesSent(int bytes)
         {
-            _bytesSentWindow += bytes;
-            UpdateBandwidthIfNeeded();
+            lock (_lock)
+            {
+                _bytesSentWindow += bytes;
+                UpdateBandwidthIfNeeded();
+            }
         }
 
         public void RecordBytesReceived(int bytes)
         {
-            _bytesRecvWindow += bytes;
-            UpdateBandwidthIfNeeded();
+            lock (_lock)
+            {
+                _bytesRecvWindow += bytes;
+                UpdateBandwidthIfNeeded();
+            }
         }
 
         public bool ShouldSimulateDrop()
         {
             if (SimulatedPacketLossPercent <= 0f) return false;
-            return (_simRng.NextDouble() * 100.0) < SimulatedPacketLossPercent;
+            lock (_lock)
+            {
+                return (_simRng.NextDouble() * 100.0) < SimulatedPacketLossPercent;
+            }
         }
 
         private void RecalculateLoss()

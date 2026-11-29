@@ -56,6 +56,9 @@ namespace CS2Prototype.Multiplayer
         private float _lastSentYaw;
         private float _lastSentHp = -1f;
         private int _lastSentAlive = -1;
+        private int _lastSentCrouch = -1;
+        private int _lastSentKills = -1;
+        private int _lastSentDeaths = -1;
         private float _keepAliveStateTimer;
 
         public readonly Dictionary<int, RemotePlayerAvatar> RemotePlayers = new Dictionary<int, RemotePlayerAvatar>();
@@ -85,7 +88,7 @@ namespace CS2Prototype.Multiplayer
 
         private readonly object _netLock = new object();
         private volatile bool _running;
-        private int _sessionGeneration;
+        private volatile int _sessionGeneration;
 
         // Host peer tracking (protected by _netLock)
         private readonly Dictionary<int, PeerInfo> _hostPeers = new Dictionary<int, PeerInfo>();
@@ -175,7 +178,16 @@ namespace CS2Prototype.Multiplayer
                     {
                         if (string.Equals(args[j], "-map", StringComparison.OrdinalIgnoreCase)) map = args[j + 1];
                     }
-                    OnHostReady += code => Debug.Log($"[DEDICATED SERVER] Room ready on map '{map}'. Invite Code: {code}");
+                    OnHostReady += code =>
+                    {
+                        Debug.Log($"[DEDICATED SERVER] Room ready on map '{map}'. Invite Code: {code}");
+                        Core.GameManager gm = FindFirstObjectByType<Core.GameManager>();
+                        if (gm != null)
+                        {
+                            gm.SelectMapById(map);
+                            gm.StartOnlineMatch("CT");
+                        }
+                    };
                     StartHostAsync("DedicatedHost", "CT", map);
                     break;
                 }
@@ -288,6 +300,7 @@ namespace CS2Prototype.Multiplayer
             LocalOnlineKills = 0;
             LocalOnlineDeaths = 0;
             IsConnecting = true;
+            Telemetry.Reset();
             _running = true;
             int gen = _sessionGeneration;
 
@@ -503,6 +516,13 @@ namespace CS2Prototype.Multiplayer
 
             lock (_netLock)
             {
+                if (!_running || gen != _sessionGeneration)
+                {
+                    try { writer?.Dispose(); } catch { }
+                    try { tcp?.Close(); } catch { }
+                    try { udp?.Close(); } catch { }
+                    return;
+                }
                 _controlTcp = tcp;
                 _controlWriter = writer;
                 _udp = udp;
@@ -629,6 +649,13 @@ namespace CS2Prototype.Multiplayer
 
                 lock (_netLock)
                 {
+                    if (!_running || gen != _sessionGeneration)
+                    {
+                        try { writer?.Dispose(); } catch { }
+                        try { tcp?.Close(); } catch { }
+                        try { udp?.Close(); } catch { }
+                        return;
+                    }
                     _controlTcp = tcp;
                     _controlWriter = writer;
                     _udp = udp;
@@ -637,7 +664,7 @@ namespace CS2Prototype.Multiplayer
                     IsHost = false;
                     IsClient = true;
                     IsJoined = false;
-                    _lastHostPongTicks = NowMs();
+                    Interlocked.Exchange(ref _lastHostPongTicks, NowMs());
                 }
 
                 udp.Client.ReceiveTimeout = 250;
@@ -777,7 +804,7 @@ namespace CS2Prototype.Multiplayer
                     {
                         if (IsClient)
                         {
-                            _lastHostPongTicks = NowMs();
+                            Interlocked.Exchange(ref _lastHostPongTicks, NowMs());
                             if (long.TryParse(msg.Substring(5), out long sentMs))
                             {
                                 Telemetry.RecordPongReceived(Mathf.Max(0f, NowMs() - sentMs));
@@ -794,7 +821,7 @@ namespace CS2Prototype.Multiplayer
                     }
                     if (msg == "PONG")
                     {
-                        if (IsClient) _lastHostPongTicks = NowMs();
+                        if (IsClient) Interlocked.Exchange(ref _lastHostPongTicks, NowMs());
                         else TouchPeerHeartbeat(remote);
                         continue;
                     }
@@ -976,6 +1003,9 @@ namespace CS2Prototype.Multiplayer
                     || Mathf.Abs(Mathf.DeltaAngle(yaw, _lastSentYaw)) > 0.35f
                     || Mathf.Abs(hp - _lastSentHp) > 0.5f
                     || alive != _lastSentAlive
+                    || crouch != _lastSentCrouch
+                    || LocalOnlineKills != _lastSentKills
+                    || LocalOnlineDeaths != _lastSentDeaths
                     || _keepAliveStateTimer <= 0f;
 
                 if (changed)
@@ -984,6 +1014,9 @@ namespace CS2Prototype.Multiplayer
                     _lastSentYaw = yaw;
                     _lastSentHp = hp;
                     _lastSentAlive = alive;
+                    _lastSentCrouch = crouch;
+                    _lastSentKills = LocalOnlineKills;
+                    _lastSentDeaths = LocalOnlineDeaths;
                     _keepAliveStateTimer = 1.0f;
 
                     string msg = string.Format(CultureInfo.InvariantCulture,
@@ -1095,7 +1128,8 @@ namespace CS2Prototype.Multiplayer
             }
 
             // Client host-timeout check with automatic reconnect (up to 3 attempts)
-            if (IsClient && _lastHostPongTicks > 0 && now - _lastHostPongTicks > 12000)
+            long lastHostPong = Interlocked.Read(ref _lastHostPongTicks);
+            if (IsClient && lastHostPong > 0 && now - lastHostPong > 12000)
             {
                 if (_reconnectAttempts < 3 && !string.IsNullOrEmpty(_lastJoinedInviteCode))
                 {
@@ -1301,6 +1335,7 @@ namespace CS2Prototype.Multiplayer
                         }
                         IsJoined = true;
                         IsConnecting = false;
+                        _reconnectAttempts = 0;
                         HandleJoinLocal(1, p[2], p[3]);
                         SetStatus("Conectado à sala!");
                         OnClientJoined?.Invoke();
@@ -1430,7 +1465,7 @@ namespace CS2Prototype.Multiplayer
                                     LocalOnlineDeaths++;
                                     string killMsg = $"KILL|{p[1]}|{Sanitize(attackerName)}|{Sanitize(LocalPlayerName)}|{Sanitize(wep)}|{(hs ? 1 : 0)}";
                                     SendToHostOrBroadcast(killMsg, true);
-                                    if (IsHost) HandleKillLocal(p[1], attackerName, LocalPlayerName, wep, hs);
+                                    HandleKillLocal(p[1], attackerName, LocalPlayerName, wep, hs);
                                 }
                             }
                         }

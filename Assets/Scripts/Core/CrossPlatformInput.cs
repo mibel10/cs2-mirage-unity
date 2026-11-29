@@ -192,7 +192,8 @@ namespace CS2Prototype.Core
         public static bool GetScoreboardHeld()
         {
             return Input.GetKey(KeyCode.Tab) ||
-                   Input.GetKey(KeyCode.JoystickButton6); // Xbox View/Back
+                   Input.GetKey(KeyCode.JoystickButton6) || // Xbox View/Back
+                   TouchScoreboardHeld;
         }
 
         public static bool GetPauseDown()

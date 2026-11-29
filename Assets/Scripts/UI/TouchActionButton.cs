@@ -134,16 +134,25 @@ namespace CS2Prototype.UI
             }
         }
 
+        private void OnDisable()
+        {
+            ResetButton();
+        }
+
+        public void ResetButton()
+        {
+            _activePointerId = -1;
+            transform.localScale = _baseScale;
+            if (action == TouchButtonAction.Fire) CrossPlatformInput.TouchFireHeld = false;
+            else if (action == TouchButtonAction.Interact) CrossPlatformInput.TouchInteractHeld = false;
+        }
+
         public void OnPointerUp(PointerEventData eventData)
         {
             if (MobileHudCustomizer.IsEditMode) return;
             if (eventData.pointerId != _activePointerId) return;
 
-            _activePointerId = -1;
-            transform.localScale = _baseScale;
-
-            if (action == TouchButtonAction.Fire) CrossPlatformInput.TouchFireHeld = false;
-            else if (action == TouchButtonAction.Interact) CrossPlatformInput.TouchInteractHeld = false;
+            ResetButton();
         }
     }
 }

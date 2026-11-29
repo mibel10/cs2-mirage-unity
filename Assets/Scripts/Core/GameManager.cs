@@ -193,7 +193,7 @@ namespace CS2Prototype.Core
             RenderSettings.ambientSkyColor = map.ambientSky;
             RenderSettings.ambientEquatorColor = map.ambientEquator;
             RenderSettings.ambientGroundColor = map.ambientGround;
-            RenderSettings.fog = true;
+            RenderSettings.fog = GameSettingsManager.QualityLevel >= 2;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogColor = map.fogColor;
             RenderSettings.fogDensity = map.fogDensity;
@@ -269,6 +269,9 @@ namespace CS2Prototype.Core
         {
             StopAllCoroutines();
             IsOnlineMatch = true;
+            IsTrainingMode = false;
+            _trainingArena?.StopTraining();
+            _spectator?.StopSpectating();
             _onlineTeam = team == "T" ? "T" : "CT";
             _playerTeam = _onlineTeam;
             RoundNumber = 0;
@@ -839,7 +842,10 @@ namespace CS2Prototype.Core
         {
             if (_playerMovement == null || (_playerHealth != null && _playerHealth.IsDead))
             {
-                _hud?.SetInteractionPrompt("");
+                if (_spectator == null || !_spectator.IsSpectating)
+                {
+                    _hud?.SetInteractionPrompt("");
+                }
                 _hud?.SetDefuseProgress(false, 0f);
                 return;
             }
@@ -936,8 +942,10 @@ namespace CS2Prototype.Core
             if (IsOnlineMatch && OnlineMultiplayerManager.Instance != null)
             {
                 OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
-                StringBuilder oCt = new StringBuilder();
-                StringBuilder oT = new StringBuilder();
+                _sbCt.Clear();
+                _sbT.Clear();
+                StringBuilder oCt = _sbCt;
+                StringBuilder oT = _sbT;
                 int oCtAlive = 0, oTAlive = 0;
 
                 bool localAlive = _playerHealth == null || !_playerHealth.IsDead;
@@ -970,8 +978,10 @@ namespace CS2Prototype.Core
             int tAlive = playerIsCt ? _aliveBots : playerAlive;
             _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, ctAlive, tAlive, bombPlanted);
 
-            StringBuilder ctSb = new StringBuilder();
-            StringBuilder tSb = new StringBuilder();
+            _sbCt.Clear();
+            _sbT.Clear();
+            StringBuilder ctSb = _sbCt;
+            StringBuilder tSb = _sbT;
             string pStatus = playerAlive == 1 ? "<color=#55EE77>ALIVE</color>" : "<color=#FF5555>DEAD</color>";
             string pRow = $"You ({_playerTeam})            K: {_playerKills}   D: {_playerDeaths}   HS: {_playerHeadshots}   ${PlayerMoney}   [{pStatus}]";
             if (playerIsCt) ctSb.AppendLine(pRow);
@@ -1013,7 +1023,10 @@ namespace CS2Prototype.Core
 
         private void StartRound(bool isFirstRound)
         {
-            RoundNumber++;
+            MatchRules.StartNextRound();
+            RoundNumber = MatchRules.RoundNumber;
+            CtScore = MatchRules.CtScore;
+            TScore = MatchRules.TScore;
             _roundTimer = roundDuration;
             _roundActive = false;
             _killsThisRound = 0;
@@ -1148,6 +1161,7 @@ namespace CS2Prototype.Core
         {
             if (!_roundActive || _plantedBomb != null) return;
 
+            MatchRules.SetBombPlanted(_playerTeam == "T" ? "Você" : "Bot");
             _plantedBomb = PlantedBomb.Spawn(plantPos, siteName);
             _plantedBomb.OnExploded += HandleBombExploded;
             _plantedBomb.OnDefused += HandleBombDefused;
@@ -1168,6 +1182,10 @@ namespace CS2Prototype.Core
             if (!_roundActive) return;
             if (IsOnlineMatch)
             {
+                if (OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsClient)
+                {
+                    AddMoney(300);
+                }
                 OnlineMultiplayerManager.Instance?.SendBombDefused();
                 return;
             }
@@ -1237,6 +1255,7 @@ namespace CS2Prototype.Core
             _killsThisRound++;
             _playerKills++;
             if (isHeadshot) _playerHeadshots++;
+            MatchRules.RecordKill(string.IsNullOrEmpty(attacker) ? "Você" : attacker, isHeadshot);
 
             string bName = botHealth.gameObject.name;
             _botDeaths[bName] = (_botDeaths.TryGetValue(bName, out int d) ? d : 0) + 1;
@@ -1338,8 +1357,6 @@ namespace CS2Prototype.Core
                 : (bannerMessage.Contains("EXPLODED") ? RoundWinReason.BombExploded
                 : (bannerMessage.Contains("TIME") ? RoundWinReason.TimeExpired : RoundWinReason.Elimination));
 
-            if (MatchRules.RoundNumber < RoundNumber) MatchRules.StartNextRound();
-            if (_killsThisRound > 0) MatchRules.RecordKill("Você", _playerHeadshots > 0);
             if (winReason == RoundWinReason.BombDefused) MatchRules.RecordDefuse("Você");
 
             bool resolved = MatchRules.TryResolveRound(ctWon, winReason, out RoundMvpInfo mvp, out MatchResultSummary summary);
@@ -1366,10 +1383,11 @@ namespace CS2Prototype.Core
             {
                 _playerTeam = _playerTeam == "CT" ? "T" : "CT";
                 PlayerMoney = startingMoney;
+                _hud?.UpdateMoney(PlayerMoney);
+                _hud?.ShowRoundBanner($"{bannerMessage}  |  MVP: {mvp.playerName}", ctWon ? new Color(0.35f, 0.78f, 1f) : new Color(0.95f, 0.68f, 0.22f));
                 _hud?.ShowWarningToast($"HALFTIME! TROCA DE LADOS — AGORA VOCÊ É {_playerTeam}!", new Color(0.35f, 0.85f, 1f), 4.0f);
             }
-
-            if (playerTeamWon)
+            else if (playerTeamWon)
             {
                 AddMoney(roundWinReward);
                 _hud?.ShowRoundBanner($"{bannerMessage}  |  MVP: {mvp.playerName}", ctWon ? new Color(0.35f, 0.78f, 1f) : new Color(0.95f, 0.68f, 0.22f));

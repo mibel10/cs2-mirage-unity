@@ -34,6 +34,8 @@ namespace CS2Prototype.Core
 
         private GameObject _activeTargetObj;
         private HealthSystem _activeTargetHealth;
+        private Material _reflexMat;
+        private Material _precisionMat;
         private float _targetSpawnTime;
         private float _totalReactionMs;
         private int _checkpointIndex;
@@ -176,12 +178,24 @@ namespace CS2Prototype.Core
             go.transform.position = pos;
             go.transform.localScale = Vector3.one * scale;
 
-            Shader shader = Shader.Find("Standard");
-            Material mat = new Material(shader);
-            mat.color = ActiveChallenge == TrainingChallengeType.PrecisionSmall
-                ? new Color(0.95f, 0.32f, 0.16f)
-                : new Color(0.18f, 0.88f, 0.96f);
-            go.GetComponent<Renderer>().sharedMaterial = mat;
+            if (ActiveChallenge == TrainingChallengeType.PrecisionSmall)
+            {
+                if (_precisionMat == null)
+                {
+                    Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                    _precisionMat = new Material(shader) { color = new Color(0.95f, 0.32f, 0.16f) };
+                }
+                go.GetComponent<Renderer>().sharedMaterial = _precisionMat;
+            }
+            else
+            {
+                if (_reflexMat == null)
+                {
+                    Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                    _reflexMat = new Material(shader) { color = new Color(0.18f, 0.88f, 0.96f) };
+                }
+                go.GetComponent<Renderer>().sharedMaterial = _reflexMat;
+            }
 
             HealthSystem hs = go.AddComponent<HealthSystem>();
             hs.maxHealth = 1f;
@@ -246,6 +260,14 @@ namespace CS2Prototype.Core
             if (_activeTargetObj != null) Destroy(_activeTargetObj);
             _activeTargetObj = null;
             _activeTargetHealth = null;
+        }
+
+        private void OnDestroy()
+        {
+            ClearTarget();
+            if (_reflexMat != null) Destroy(_reflexMat);
+            if (_precisionMat != null) Destroy(_precisionMat);
+            if (Instance == this) Instance = null;
         }
 
         public static int GetPersonalBest(TrainingChallengeType challenge, int difficulty)

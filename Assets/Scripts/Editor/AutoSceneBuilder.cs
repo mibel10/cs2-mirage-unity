@@ -2376,6 +2376,7 @@ public static class AutoSceneBuilder
         rt.anchorMax = Vector2.one;
         rt.offsetMin = Vector2.zero;
         rt.offsetMax = Vector2.zero;
+        touchRoot.transform.SetAsFirstSibling();
 
         MobileTouchControls ctrl = gameplayHud.gameObject.AddComponent<MobileTouchControls>();
         ctrl.touchRoot = touchRoot;

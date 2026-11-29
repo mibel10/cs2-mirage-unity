@@ -379,7 +379,8 @@ namespace CS2Prototype.UI
             if (pauseMenuRoot != null) pauseMenuRoot.SetActive(false);
             if (settingsTabPanel != null)
             {
-                settingsTabPanel.transform.SetParent(pauseMenuRoot.transform.parent, false);
+                if (pauseMenuRoot != null && pauseMenuRoot.transform.parent != null)
+                    settingsTabPanel.transform.SetParent(pauseMenuRoot.transform.parent, false);
                 settingsTabPanel.SetActive(true);
             }
             if (settingsCloseFromPauseBtn != null) settingsCloseFromPauseBtn.gameObject.SetActive(true);
@@ -402,7 +403,8 @@ namespace CS2Prototype.UI
             if (pauseMenuRoot != null) pauseMenuRoot.SetActive(false);
             if (controlsTabPanel != null)
             {
-                controlsTabPanel.transform.SetParent(pauseMenuRoot.transform.parent, false);
+                if (pauseMenuRoot != null && pauseMenuRoot.transform.parent != null)
+                    controlsTabPanel.transform.SetParent(pauseMenuRoot.transform.parent, false);
                 controlsTabPanel.SetActive(true);
             }
             if (keybindsCloseFromPauseBtn != null) keybindsCloseFromPauseBtn.gameObject.SetActive(true);

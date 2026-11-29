@@ -19,6 +19,16 @@ namespace CS2Prototype.Multiplayer
         private float _targetYaw;
         private bool _targetCrouch;
         private GameObject _visualRoot;
+        private readonly System.Collections.Generic.List<Material> _ownedMaterials = new System.Collections.Generic.List<Material>(8);
+
+        private void OnDestroy()
+        {
+            for (int i = 0; i < _ownedMaterials.Count; i++)
+            {
+                if (_ownedMaterials[i] != null) Destroy(_ownedMaterials[i]);
+            }
+            _ownedMaterials.Clear();
+        }
 
         public static RemotePlayerAvatar Spawn(int id, string name, string team, Vector3 spawnPos)
         {
@@ -91,6 +101,7 @@ namespace CS2Prototype.Multiplayer
             m.color = c;
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
+            _ownedMaterials.Add(m);
             return m;
         }
 

@@ -66,11 +66,13 @@ namespace CS2Prototype.UI
             ResetJoystick();
         }
 
+        public float opacityMultiplier = 1f;
+
         private void Update()
         {
             if (visualGroup != null && !MobileHudCustomizer.IsEditMode)
             {
-                float targetAlpha = _isDragging ? activeAlpha : idleAlpha;
+                float targetAlpha = (_isDragging ? activeAlpha : idleAlpha) * opacityMultiplier;
                 visualGroup.alpha = Mathf.Lerp(visualGroup.alpha, targetAlpha, 14f * Time.unscaledDeltaTime);
             }
             if (!_isDragging && background != null && _homeInitialized && !MobileHudCustomizer.IsEditMode)
@@ -164,7 +166,7 @@ namespace CS2Prototype.UI
             ResetJoystick();
         }
 
-        private void ResetJoystick()
+        public void ResetJoystick()
         {
             _activePointerId = -1;
             _isDragging = false;

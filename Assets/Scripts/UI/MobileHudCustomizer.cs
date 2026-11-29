@@ -76,6 +76,12 @@ namespace CS2Prototype.UI
             RefreshToolbarLabels();
         }
 
+        private void OnDisable()
+        {
+            IsEditMode = false;
+            if (editorToolbarRoot != null) editorToolbarRoot.SetActive(false);
+        }
+
         private void OnDestroy()
         {
             IsEditMode = false;
@@ -96,7 +102,7 @@ namespace CS2Prototype.UI
 
         public void ToggleEditMode()
         {
-            SetEditMode(!IsEditMode, !IsEditMode);
+            SetEditMode(!IsEditMode, true);
         }
 
         public void SetEditMode(bool enabled, bool saveOnClose)
@@ -111,6 +117,15 @@ namespace CS2Prototype.UI
 
             if (enabled)
             {
+                joystick?.ResetJoystick();
+                if (editableControls != null)
+                {
+                    for (int i = 0; i < editableControls.Length; i++)
+                    {
+                        if (editableControls[i] != null)
+                            editableControls[i].GetComponent<TouchActionButton>()?.ResetButton();
+                    }
+                }
                 if (_selected == null && editableControls != null && editableControls.Length > 0)
                     _selected = editableControls[0];
                 if (joystick != null && joystick.visualGroup != null) joystick.visualGroup.alpha = 0.95f;
@@ -152,6 +167,8 @@ namespace CS2Prototype.UI
             CanvasGroup cg = _selected.GetComponent<CanvasGroup>();
             if (cg == null) cg = _selected.gameObject.AddComponent<CanvasGroup>();
             cg.alpha = Mathf.Clamp(cg.alpha + delta, 0.25f, 1.0f);
+            if (joystick != null && joystick.background == _selected)
+                joystick.opacityMultiplier = cg.alpha;
             RefreshToolbarLabels();
         }
 
@@ -181,6 +198,7 @@ namespace CS2Prototype.UI
             if (joystick != null)
             {
                 joystick.dynamicMode = true;
+                joystick.opacityMultiplier = 1f;
                 if (joystick.background != null) joystick.SetHomePosition(joystick.background.anchoredPosition);
             }
             PlayerPrefs.DeleteKey(PrefKey);
@@ -248,7 +266,10 @@ namespace CS2Prototype.UI
                             cg.alpha = Mathf.Clamp(st.alpha, 0.25f, 1.0f);
                             rt.GetComponent<TouchActionButton>()?.RefreshBaseScale();
                             if (joystick != null && joystick.background == rt)
+                            {
                                 joystick.SetHomePosition(rt.anchoredPosition);
+                                joystick.opacityMultiplier = cg.alpha;
+                            }
                             break;
                         }
                     }
