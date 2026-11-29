@@ -1,0 +1,113 @@
+name: Build CS2 Mirage
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Plataforma para compilar
+        type: choice
+        required: true
+        default: Todas
+        options:
+          - Todas
+          - Android
+          - Windows
+          - Linux
+          - Xbox
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.platform == 'Xbox' && 'windows-2022' || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        platform: ${{ fromJSON(inputs.platform == 'Todas' && '["Android","Windows","Linux","Xbox"]' || format('["{0}"]', inputs.platform)) }}
+
+    steps:
+      - name: Conferir secrets da Unity
+        shell: bash
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          if [[ -z "$UNITY_EMAIL" || -z "$UNITY_PASSWORD" ]]; then
+            echo "::error::Configure UNITY_EMAIL e UNITY_PASSWORD (e UNITY_SERIAL se for Pro) em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Liberar espaço para a imagem da Unity
+        if: matrix.platform != 'Xbox'
+        run: sudo rm -rf -- "$RUNNER_TOOL_CACHE" /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/share/swift
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compilar jogo
+        uses: game-ci/unity-builder@eb1b9fba120c6e62c9fb7a7a81d6c107ce004c45 # v6.0.0
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: auto
+          cliVersion: v0.1.77
+          containerRegistryImageVersion: '4'
+          targetPlatform: ${{ matrix.platform == 'Xbox' && 'WSAPlayer' || matrix.platform == 'Android' && 'Android' || format('Standalone{0}64', matrix.platform) }}
+          buildMethod: CIBuild.${{ matrix.platform }}
+          buildsPath: Builds
+          versioning: None
+
+      - name: Empacotar .appx (MSBuild + assinatura de teste)
+        if: matrix.platform == 'Xbox'
+        shell: pwsh
+        run: |
+          $sln = (Get-ChildItem Builds/XboxOne_UWP -Filter *.sln).FullName
+          $pkgDir = Join-Path $PWD "Builds/XboxOne_UWP/AppPackagesAppx"
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+          & $msbuild $sln /t:Build /m /p:Configuration=Master /p:Platform=x64 `
+            /p:UapAppxPackageBuildMode=SideloadOnly /p:AppxBundle=Never /p:AppxPackageExtension=.appx `
+            /p:GenerateAppxPackageOnBuild=true "/p:AppxPackageDir=$pkgDir\" /p:AppxPackageSigningEnabled=false /v:minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+          $pkg = Get-ChildItem $pkgDir -Filter *.appx -Recurse | Where-Object { $_.DirectoryName -notmatch 'Dependencies' } | Select-Object -First 1
+          $manifest = Get-ChildItem Builds/XboxOne_UWP -Filter Package.appxmanifest -Recurse | Select-Object -First 1
+          $publisher = ([xml](Get-Content $manifest.FullName -Raw)).Package.Identity.Publisher
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -Last 1
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $publisher -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256
+          & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint $pkg.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Export-Certificate -Cert $cert -FilePath (Join-Path $pkg.DirectoryName "CS2Mirage-Test.cer") | Out-Null
+
+      - name: Preparar download
+        id: package
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          case "$PLATFORM" in
+            Android) echo "path=Builds/Android/CS2Tactical.apk" >> "$GITHUB_OUTPUT" ;;
+            Windows) echo "path=Builds/Windows" >> "$GITHUB_OUTPUT" ;;
+            Xbox)    echo "path=Builds/XboxOne_UWP/AppPackagesAppx" >> "$GITHUB_OUTPUT" ;;
+            Linux)
+              tar -czf Builds/CS2Tactical-Linux.tar.gz -C Builds/Linux .
+              echo "path=Builds/CS2Tactical-Linux.tar.gz" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CS2Mirage-${{ matrix.platform }}
+          path: |
+            ${{ steps.package.outputs.path }}
+            !**/*.pfx
+            !**/*.appxsym
+          if-no-files-found: error
+          retention-days: 14
