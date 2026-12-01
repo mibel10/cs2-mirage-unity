@@ -1,11 +1,13 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Text;
 using UnityEngine;
 using CS2Prototype.AI;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
 using CS2Prototype.Multiplayer;
+using CS2Prototype.Network.UGS.Core;
 using CS2Prototype.Player;
 using CS2Prototype.UI;
 using CS2Prototype.Weapons;
@@ -41,17 +43,84 @@ namespace CS2Prototype.Core
         public float roundDuration = 115f;
         public int botsPerRound = 5;
         public bool startInMainMenu = true;
+        public bool useUgsNetworking;
+
+        #region UGS Integration / Fallback Selection
+        [Header("UGS Fallback")]
+        [SerializeField] private bool useLegacyNetworkingFallback = true;
+
+        private INetworkGameService _ugsNetworkService;
+
+        /// <summary>Optional UGS network backend. When set and enabled, it is preferred over legacy.</summary>
+        public INetworkGameService UgsNetworkService
+        {
+            get => _ugsNetworkService;
+            set => _ugsNetworkService = value;
+        }
+
+        public bool ShouldUseUgsNetworking => useUgsNetworking && _ugsNetworkService != null;
+
+        public INetworkGameService GetActiveNetworkService()
+        {
+            if (ShouldUseUgsNetworking)
+                return _ugsNetworkService;
+
+            if (useUgsNetworking && !useLegacyNetworkingFallback)
+                return _ugsNetworkService; // may be null; caller must handle unavailable UGS with no fallback
+
+            return OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
+        }
+
+        public bool TryGetActiveNetworkService(out INetworkGameService service)
+        {
+            service = GetActiveNetworkService();
+            if (service != null)
+                return true;
+
+            if (useUgsNetworking && !useLegacyNetworkingFallback)
+                Debug.LogWarning("[GameManager] UGS networking selected but no UGS service is available and legacy fallback is disabled.");
+            return false;
+        }
+
+        private void ResolveUgsNetworkServiceIfNeeded()
+        {
+            if (!useUgsNetworking || _ugsNetworkService != null) return;
+
+            MonoBehaviour[] behaviours = FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None);
+            for (int i = 0; i < behaviours.Length; i++)
+            {
+                if (behaviours[i] is INetworkGameService svc && !(behaviours[i] is OnlineMultiplayerManager))
+                {
+                    _ugsNetworkService = svc;
+                    break;
+                }
+            }
+
+            OnlineMultiplayerManager legacy = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
+            if (legacy != null)
+            {
+                legacy.PreferUgsBackend = useUgsNetworking && _ugsNetworkService != null;
+                legacy.UgsFallbackToLegacy = useLegacyNetworkingFallback;
+                if (_ugsNetworkService != null)
+                    legacy.UgsService = _ugsNetworkService;
+            }
+        }
+        #endregion
 
         private float _botInaccuracyDeg = 3.5f;
         private float _botFireInterval = 0.52f;
 
         public int PlayerMoney { get; private set; }
+        public ArmorSystem PlayerArmor;
         public int RoundNumber { get; private set; }
         public int CtScore { get; private set; }
         public int TScore { get; private set; }
         public bool IsOnlineMatch { get; private set; }
         public bool IsTrainingMode { get; private set; }
         public readonly CompetitiveMatchRules MatchRules = new CompetitiveMatchRules();
+        private readonly LossBonusTracker _lossBonus = new LossBonusTracker();
+        public GameMode CurrentGameMode = GameMode.Competitive;
+        public GameModeRules ActiveModeRules = GameModeRules.ForMode(GameMode.Competitive);
         private string _currentMatchId = "";
         private int _playerDefusesThisMatch;
         private float _scoreboardRefreshTimer;
@@ -89,6 +158,11 @@ namespace CS2Prototype.Core
         private HUDController _hud;
         private ProceduralAudio _audio;
 
+        private void Awake()
+        {
+            if (PlayerArmor == null) PlayerArmor = new ArmorSystem();
+        }
+
         private void Start()
         {
             _playerMovement = FindFirstObjectByType<PlayerMovement>();
@@ -106,7 +180,15 @@ namespace CS2Prototype.Core
                     _playerHealth.OnHealthChanged += HandlePlayerHealthChanged;
                     _playerHealth.OnDied += HandlePlayerDied;
                 }
+
+                if (_playerMovement.GetComponent<PingController>() == null)
+                    _playerMovement.gameObject.AddComponent<PingController>();
+                var throwCtrl = _playerMovement.GetComponent<CS2Prototype.Combat.GrenadeThrowController>();
+                if (throwCtrl == null) throwCtrl = _playerMovement.gameObject.AddComponent<CS2Prototype.Combat.GrenadeThrowController>();
+                if (throwCtrl.inventory == null) throwCtrl.inventory = new UtilityInventory();
             }
+
+            if (PlayerArmor == null) PlayerArmor = new ArmorSystem();
 
             PlayerMoney = startingMoney;
             _hud?.UpdateMoney(PlayerMoney);
@@ -129,9 +211,50 @@ namespace CS2Prototype.Core
                 net.OnBombExplodedReceived += HandleOnlineBombExplodedReceived;
             }
 
+            if (useUgsNetworking)
+            {
+                TryInitializeUgsRuntime();
+                ResolveUgsNetworkServiceIfNeeded();
+            }
+
             if (!startInMainMenu)
             {
                 StartMatch(botsPerRound, _botInaccuracyDeg, _botFireInterval);
+            }
+        }
+
+        private static void TryInitializeUgsRuntime()
+        {
+            try
+            {
+                System.Type installerType = System.Type.GetType("CS2Prototype.Network.UGS.Core.UgsRuntimeInstaller");
+                if (installerType == null)
+                {
+                    foreach (System.Reflection.Assembly assembly in System.AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        installerType = assembly.GetType("CS2Prototype.Network.UGS.Core.UgsRuntimeInstaller");
+                        if (installerType != null) break;
+                    }
+                }
+
+                if (installerType == null)
+                    return;
+
+                System.Reflection.MethodInfo method = installerType.GetMethod(
+                    "TryInitializeIfEnabled",
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                if (method == null)
+                {
+                    method = installerType.GetMethod(
+                        "TryBootstrap",
+                        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                }
+
+                method?.Invoke(null, null);
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogWarning($"[GameManager] UGS runtime initialization skipped: {ex.Message}");
             }
         }
 
@@ -147,6 +270,14 @@ namespace CS2Prototype.Core
                 }
             }
             SelectMap(0);
+        }
+
+        public void SetGameMode(GameMode mode)
+        {
+            CurrentGameMode = mode;
+            ActiveModeRules = GameModeRules.ForMode(mode);
+            if (mode == GameMode.Wingman) botsPerRound = 1;
+            else if (mode == GameMode.Deathmatch) botsPerRound = 5;
         }
 
         public void SelectMap(int index)
@@ -247,11 +378,17 @@ namespace CS2Prototype.Core
             _playerTeam = playerTeam == "T" ? "T" : "CT";
             _currentMatchId = System.Guid.NewGuid().ToString("N");
             _playerDefusesThisMatch = 0;
-            MatchRules.ResetMatch(12, true);
+            ActiveModeRules = GameModeRules.ForMode(CurrentGameMode);
+            int roundsToWin = CurrentGameMode == GameMode.Wingman ? 9 : 13;
+            MatchRules.ResetMatch(roundsToWin, CurrentGameMode != GameMode.Deathmatch);
+            _lossBonus.Reset();
             OnlineMultiplayerManager.Instance?.Disconnect();
             botsPerRound = botCount;
+            if (CurrentGameMode == GameMode.Wingman) botsPerRound = Mathf.Min(botCount, 1);
+            if (CurrentGameMode == GameMode.Deathmatch) botsPerRound = Mathf.Max(1, botCount);
             _botInaccuracyDeg = botInaccuracyDeg;
             _botFireInterval = botFireInterval;
+            roundDuration = ActiveModeRules.roundTimeSeconds > 0 ? ActiveModeRules.roundTimeSeconds : roundDuration;
             RoundNumber = 0;
             CtScore = 0;
             TScore = 0;
@@ -260,9 +397,10 @@ namespace CS2Prototype.Core
             _playerHeadshots = 0;
             _botKills.Clear();
             _botDeaths.Clear();
-            PlayerMoney = startingMoney;
+            PlayerMoney = CurrentGameMode == GameMode.Deathmatch ? 16000 : startingMoney;
             _hud?.UpdateMoney(PlayerMoney);
-            StartRound(true);
+            if (CurrentGameMode == GameMode.Deathmatch) StartDeathmatch();
+            else StartRound(true);
         }
 
         public void StartOnlineMatch(string team)
@@ -277,6 +415,7 @@ namespace CS2Prototype.Core
             RoundNumber = 0;
             CtScore = 0;
             TScore = 0;
+            _lossBonus.Reset();
             _onlineRoundEnded = false;
             _allTsEliminatedToasted = false;
             _onlineBombCarrierPeerId = -1;
@@ -467,6 +606,10 @@ namespace CS2Prototype.Core
             if (_playerHealth != null)
             {
                 float keptArmor = fullArmor ? 100f : (!resetToPistol && !_playerHealth.IsDead ? _playerHealth.CurrentArmor : 0f);
+                if (PlayerArmor != null && PlayerArmor.TotalArmor > 0f)
+                {
+                    keptArmor = Mathf.Max(keptArmor, PlayerArmor.TotalArmor);
+                }
                 _lastPlayerHealth = _playerHealth.maxHealth;
                 _playerHealth.ResetHealth(keptArmor);
             }
@@ -484,17 +627,42 @@ namespace CS2Prototype.Core
                     _weaponController.RefillAllAmmo();
                 }
             }
+            var throwCtrl = _playerMovement != null ? _playerMovement.GetComponent<CS2Prototype.Combat.GrenadeThrowController>() : null;
+            if (throwCtrl != null)
+            {
+                if (throwCtrl.inventory == null) throwCtrl.inventory = new UtilityInventory();
+                throwCtrl.inventory.Clear();
+                throwCtrl.inventory.Add(UtilityType.Smoke);
+                throwCtrl.inventory.Add(UtilityType.Flash);
+                throwCtrl.inventory.Add(UtilityType.HE);
+            }
         }
 
         private IEnumerator OnlineRespawnRoutine()
         {
-            _hud?.ShowRoundBanner("VOCÊ MORREU — RENASCENDO EM 3s...", new Color(1f, 0.35f, 0.35f));
+            _hud?.ShowRoundBanner("VOCÊ MORREU - RENASCENDO EM 3s...", new Color(1f, 0.35f, 0.35f));
             yield return new WaitForSeconds(3.0f);
             if (IsOnlineMatch && _roundActive && _onlineIsWarmup)
             {
                 RespawnLocalOnlinePlayer(false, true);
                 _hud?.ShowRoundBanner("", Color.white);
             }
+        }
+
+        private IEnumerator DeathmatchRespawnPlayerRoutine()
+        {
+            yield return new WaitForSeconds(2.0f);
+            if (!_roundActive || CurrentGameMode != GameMode.Deathmatch) yield break;
+            RespawnLocalOnlinePlayer(true, true);
+            _hud?.ShowRoundBanner("", Color.white);
+        }
+
+        private IEnumerator RespawnBotRoutine(GameObject oldBot)
+        {
+            yield return new WaitForSeconds(2.0f);
+            if (!_roundActive || CurrentGameMode != GameMode.Deathmatch) yield break;
+            if (oldBot != null) Destroy(oldBot);
+            SpawnBots(1);
         }
 
         private void HandleOnlinePeerJoined(int peerId, string playerName, string team)
@@ -647,6 +815,9 @@ namespace CS2Prototype.Core
             _hud?.SetInteractionPrompt("");
 
             bool playerTeamWon = (ctWon && _playerTeam == "CT") || (!ctWon && _playerTeam == "T");
+            if (playerTeamWon) _lossBonus.RecordWin(); else _lossBonus.RecordLoss();
+            int lossBonus = _lossBonus.GetBonus();
+
             if (playerTeamWon)
             {
                 AddMoney(roundWinReward);
@@ -655,9 +826,9 @@ namespace CS2Prototype.Core
             }
             else
             {
-                AddMoney(roundLossReward);
+                AddMoney(lossBonus);
                 _hud?.ShowRoundBanner(bannerMsg, new Color(1f, 0.35f, 0.35f));
-                _hud?.ShowWarningToast($"ROUND PERDIDO (+${roundLossReward})", new Color(1f, 0.45f, 0.35f), 3.2f);
+                _hud?.ShowWarningToast($"ROUND PERDIDO (+${lossBonus})", new Color(1f, 0.45f, 0.35f), 3.2f);
             }
 
             RefreshScoreboards(_roundTimer, _plantedBomb != null);
@@ -796,6 +967,18 @@ namespace CS2Prototype.Core
         {
             if (!_roundActive) return;
 
+            if (CurrentGameMode == GameMode.Deathmatch)
+            {
+                _roundTimer -= Time.deltaTime;
+                RefreshScoreboards(_roundTimer, false);
+                if (_roundTimer <= 0f)
+                {
+                    _roundActive = false;
+                    _hud?.ShowRoundBanner($"DEATHMATCH FIM - KILLS: {_playerKills}", new Color(1f,0.8f,0.2f));
+                }
+                return;
+            }
+
             bool bombPlanted = _plantedBomb != null && !_plantedBomb.IsFinished;
             float displayTime = bombPlanted ? _plantedBomb.TimeRemaining : _roundTimer;
 
@@ -812,13 +995,13 @@ namespace CS2Prototype.Core
                         }
                         else if (OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsHost)
                         {
-                            HostEndOnlineRound(true, "TEMPO ESGOTADO — CTs VENCEM!");
+                            HostEndOnlineRound(true, "TEMPO ESGOTADO - CTs VENCEM!");
                             return;
                         }
                     }
                     else
                     {
-                        EndRound(true, "TIME EXPIRED — COUNTER-TERRORISTS WIN!");
+                        EndRound(true, "TIME EXPIRED - COUNTER-TERRORISTS WIN!");
                         return;
                     }
                 }
@@ -872,7 +1055,7 @@ namespace CS2Prototype.Core
             {
                 string nearSite = null;
                 if (bombSiteA != null && Vector3.Distance(_playerMovement.transform.position, bombSiteA.position) <= 5.5f) nearSite = "A";
-                else if (bombSiteB != null && Vector3.Distance(_playerMovement.transform.position, bombSiteB.position) <= 5.5f) nearSite = "B";
+                else if (CurrentGameMode != GameMode.Wingman && bombSiteB != null && Vector3.Distance(_playerMovement.transform.position, bombSiteB.position) <= 5.5f) nearSite = "B";
 
                 if (nearSite != null)
                 {
@@ -1015,10 +1198,63 @@ namespace CS2Prototype.Core
             return true;
         }
 
+        public bool BuyBodyArmor()
+        {
+            if (PlayerArmor == null) PlayerArmor = new ArmorSystem();
+            if (PlayerArmor.HasBodyArmor) return false;
+            if (!SpendMoney(ArmorSystem.BodyArmorPrice)) return false;
+            PlayerArmor.BuyBodyArmor();
+            _hud?.UpdateMoney(PlayerMoney);
+            return true;
+        }
+
+        public bool BuyHelmet()
+        {
+            if (PlayerArmor == null) PlayerArmor = new ArmorSystem();
+            if (PlayerArmor.HasHelmet) return false;
+            if (!SpendMoney(ArmorSystem.HelmetPrice)) return false;
+            PlayerArmor.BuyHelmet();
+            _hud?.UpdateMoney(PlayerMoney);
+            return true;
+        }
+
+        public bool BuyFullArmor()
+        {
+            if (PlayerArmor == null) PlayerArmor = new ArmorSystem();
+            if (PlayerArmor.HasBodyArmor && PlayerArmor.HasHelmet) return false;
+            int cost = 0;
+            if (!PlayerArmor.HasBodyArmor) cost += ArmorSystem.BodyArmorPrice;
+            if (!PlayerArmor.HasHelmet) cost += ArmorSystem.HelmetPrice;
+            if (cost <= 0) return false;
+            if (!SpendMoney(cost)) return false;
+            PlayerArmor.BuyFullArmor();
+            _hud?.UpdateMoney(PlayerMoney);
+            return true;
+        }
+
         public void AddMoney(int amount)
         {
             PlayerMoney = Mathf.Min(maxMoney, PlayerMoney + amount);
             _hud?.UpdateMoney(PlayerMoney);
+        }
+
+        private void StartDeathmatch()
+        {
+            IsTrainingMode = false;
+            _trainingArena?.StopTraining();
+            ClearRoundEntities();
+            _roundTimer = ActiveModeRules.roundTimeSeconds > 0 ? ActiveModeRules.roundTimeSeconds : 600f;
+            _roundActive = true;
+            RoundNumber = 1;
+            _playerKills = 0;
+            _playerDeaths = 0;
+            _playerHeadshots = 0;
+            PlayerMoney = 16000;
+            _hud?.UpdateMoney(PlayerMoney);
+            RespawnLocalOnlinePlayer(true, true);
+            SpawnBots();
+            _hud?.ShowRoundBanner("DEATHMATCH - FFA! MATE O MAIOR NÚMERO POSSÍVEL", new Color(1f, 0.7f, 0.2f));
+            StartCoroutine(ClearBannerAfter(2.5f));
         }
 
         private void StartRound(bool isFirstRound)
@@ -1054,6 +1290,10 @@ namespace CS2Prototype.Core
             if (_playerHealth != null)
             {
                 float keptArmor = (!isFirstRound && !_playerHealth.IsDead) ? _playerHealth.CurrentArmor : 0f;
+                if (PlayerArmor != null && PlayerArmor.TotalArmor > 0f)
+                {
+                    keptArmor = Mathf.Max(keptArmor, PlayerArmor.TotalArmor);
+                }
                 _lastPlayerHealth = _playerHealth.maxHealth;
                 _playerHealth.ResetHealth(keptArmor);
             }
@@ -1098,7 +1338,7 @@ namespace CS2Prototype.Core
             if (_roundActive && _plantedBomb == null) _hud?.ShowRoundBanner("", Color.white);
         }
 
-        private void SpawnBots()
+        private void SpawnBots(int countOverride = -1)
         {
             Transform[] spawns = (_playerTeam == "T" && ctBotSpawnPoints != null && ctBotSpawnPoints.Length > 0)
                 ? ctBotSpawnPoints
@@ -1107,7 +1347,7 @@ namespace CS2Prototype.Core
             if (botPrefab == null || spawns == null || spawns.Length == 0) return;
 
             bool spawnTerroristBots = (_playerTeam == "CT");
-            int count = Mathf.Min(botsPerRound, spawns.Length);
+            int count = countOverride > 0 ? countOverride : Mathf.Min(botsPerRound, spawns.Length);
             int carrierIdx = spawnTerroristBots ? Random.Range(0, count) : -1;
             bool targetA = Random.value > 0.45f;
             Transform chosenSite = targetA ? bombSiteA : bombSiteB;
@@ -1115,7 +1355,7 @@ namespace CS2Prototype.Core
 
             for (int i = 0; i < count; i++)
             {
-                Transform sp = spawns[i];
+                Transform sp = spawns[countOverride > 0 ? Random.Range(0, spawns.Length) : i % spawns.Length];
                 GameObject botObj = Instantiate(botPrefab, sp.position, sp.rotation);
                 _activeBots.Add(botObj);
                 _aliveBots++;
@@ -1272,13 +1512,19 @@ namespace CS2Prototype.Core
             _hud?.UpdateRoundKills(_killsThisRound);
             _hud?.AddKillfeedEntry(attacker, weapon, isHeadshot, bName);
 
+            if (CurrentGameMode == GameMode.Deathmatch)
+            {
+                StartCoroutine(RespawnBotRoutine(botHealth.gameObject));
+                return;
+            }
+
             if (_roundActive && _aliveBots == 0)
             {
                 if (_playerTeam == "CT")
                 {
                     if (_plantedBomb != null && !_plantedBomb.IsFinished)
                     {
-                        _hud?.ShowWarningToast("ALL TERRORISTS ELIMINATED — DEFUSE THE BOMB!", new Color(1f, 0.75f, 0.22f), 4.0f);
+                        _hud?.ShowWarningToast("ALL TERRORISTS ELIMINATED - DEFUSE THE BOMB!", new Color(1f, 0.75f, 0.22f), 4.0f);
                     }
                     else
                     {
@@ -1287,7 +1533,7 @@ namespace CS2Prototype.Core
                 }
                 else
                 {
-                    EndRound(false, "ALL CTs ELIMINATED — TERRORISTS WIN!");
+                    EndRound(false, "ALL CTs ELIMINATED - TERRORISTS WIN!");
                 }
             }
         }
@@ -1315,7 +1561,7 @@ namespace CS2Prototype.Core
                 }
                 else
                 {
-                    _hud?.ShowRoundBanner("VOCÊ MORREU — MODO ESPECTADOR ATIVADO", new Color(1f, 0.35f, 0.35f));
+                    _hud?.ShowRoundBanner("VOCÊ MORREU - MODO ESPECTADOR ATIVADO", new Color(1f, 0.35f, 0.35f));
                     _spectator?.BeginSpectating(_onlineTeam);
                 }
                 return;
@@ -1327,10 +1573,17 @@ namespace CS2Prototype.Core
                 _botKills[attacker] = (_botKills.TryGetValue(attacker, out int k) ? k : 0) + 1;
             }
             _hud?.AddKillfeedEntry(attacker, weapon, isHeadshot, "You");
+
+            if (CurrentGameMode == GameMode.Deathmatch)
+            {
+                StartCoroutine(DeathmatchRespawnPlayerRoutine());
+                return;
+            }
+
             bool ctWonRound = (_playerTeam == "T");
             string deathMsg = attacker == "C4"
-                ? "BOMB EXPLODED — TERRORISTS WIN!"
-                : (ctWonRound ? "YOU DIED — COUNTER-TERRORISTS WIN!" : "YOU DIED — TERRORISTS WIN!");
+                ? "BOMB EXPLODED - TERRORISTS WIN!"
+                : (ctWonRound ? "YOU DIED - COUNTER-TERRORISTS WIN!" : "YOU DIED - TERRORISTS WIN!");
             EndRound(ctWonRound, deathMsg);
         }
 
@@ -1339,7 +1592,7 @@ namespace CS2Prototype.Core
             if (hp < _lastPlayerHealth)
             {
                 _hud?.TriggerDamageFlash();
-                _playerMovement?.ApplyTagging(0.58f);
+                CS2Prototype.Player.TaggingSystem.ApplyTag(_playerMovement, 1.0f);
             }
             _lastPlayerHealth = hp;
             _hud?.UpdateHealth(hp, armor);
@@ -1379,6 +1632,9 @@ namespace CS2Prototype.Core
                 return;
             }
 
+            if (playerTeamWon) _lossBonus.RecordWin(); else _lossBonus.RecordLoss();
+            int lossBonus = _lossBonus.GetBonus();
+
             if (MatchRules.HalftimePending)
             {
                 _playerTeam = _playerTeam == "CT" ? "T" : "CT";
@@ -1395,9 +1651,9 @@ namespace CS2Prototype.Core
             }
             else
             {
-                AddMoney(roundLossReward);
+                AddMoney(lossBonus);
                 _hud?.ShowRoundBanner($"{bannerMessage}  |  MVP: {mvp.playerName}", new Color(1f, 0.35f, 0.35f));
-                _hud?.ShowWarningToast($"{(ctWon ? "COUNTER-TERRORISTS" : "TERRORISTS")} WIN THE ROUND! (+${roundLossReward})", new Color(1f, 0.45f, 0.35f), 3.2f);
+                _hud?.ShowWarningToast($"{(ctWon ? "COUNTER-TERRORISTS" : "TERRORISTS")} WIN THE ROUND! (+${lossBonus})", new Color(1f, 0.45f, 0.35f), 3.2f);
             }
 
             RefreshScoreboards(_roundTimer, _plantedBomb != null);

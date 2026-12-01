@@ -11,7 +11,22 @@ namespace CS2Prototype.Weapons
         AK47,
         Scout,
         AWP,
-        Knife
+        Knife,
+        AutoPistol,
+        Tec9 = AutoPistol,
+        CZ75 = AutoPistol,
+        Revolver,
+        R8Revolver = Revolver,
+        SilencedPistol,
+        USP = SilencedPistol,
+        USPS = SilencedPistol,
+        SilencedSMG,
+        MP5SD = SilencedSMG,
+        MP7 = SilencedSMG,
+        Shotgun,
+        Nova = Shotgun,
+        LMG,
+        Negev = LMG
     }
 
     public enum WeaponSlot
@@ -19,6 +34,14 @@ namespace CS2Prototype.Weapons
         Primary = 0,
         Secondary = 1,
         Melee = 2
+    }
+
+    public enum WeaponFireMode
+    {
+        SemiAuto = 0,
+        Automatic = 1,
+        Burst = 2,
+        Fanning = 3
     }
 
     [System.Serializable]
@@ -41,6 +64,13 @@ namespace CS2Prototype.Weapons
         public int maxReserveAmmo;
         public float reloadTime;
         public float equipTime = 0.40f;            // Realistic weapon draw time
+        public float weight = 3.0f;                // Kilograms, drives draw time & movement speed
+        public float caliberPower = 1.0f;         // Stopping power for tagging
+        public bool hasSuppressor = false;
+        public int pelletCount = 1;               // Shotgun pellets
+        public bool isSilenced = false;
+        public float drawTimeMultiplier = 1.0f;
+        public WeaponFireMode fireMode = WeaponFireMode.SemiAuto;
         public float range = 160f;
 
         [Header("CS2 Accuracy & Spread (Degrees)")]
@@ -294,6 +324,215 @@ namespace CS2Prototype.Weapons
                         recoilRecoverySpeed = 12f,
                         sprayResetDelay = 0.15f,
                         fireSound = SoundType.KnifeSlash
+                    };
+
+                case WeaponId.AutoPistol:
+                    return new WeaponDefinition
+                    {
+                        id = WeaponId.AutoPistol,
+                        displayName = "Tec-9",
+                        slot = WeaponSlot.Secondary,
+                        price = 500,
+                        killReward = 300,
+                        isAutomatic = true,
+                        fireMode = WeaponFireMode.Automatic,
+                        moveSpeedMultiplier = 0.96f,
+                        baseDamage = 28f,
+                        armorPenetration = 0.47f,
+                        damageFalloffPer50m = 0.18f,
+                        fireRate = 16.0f,
+                        magazineSize = 24,
+                        maxReserveAmmo = 120,
+                        reloadTime = 1.6f,
+                        equipTime = 0.30f,
+                        weight = 1.3f,
+                        caliberPower = 0.6f,
+                        standingSpread = 0.35f,
+                        unscopedSpread = 0.35f,
+                        moveSpreadPenalty = 1.2f,
+                        airSpreadPenalty = 4.5f,
+                        recoilPitch = 0.8f,
+                        recoilYawVariance = 0.45f,
+                        recoilBloomPerShot = 0.35f,
+                        maxRecoilBloom = 4.0f,
+                        recoilRecoverySpeed = 9f,
+                        sprayResetDelay = 0.20f,
+                        fireSound = SoundType.GlockShot
+                    };
+
+                case WeaponId.Revolver:
+                    return new WeaponDefinition
+                    {
+                        id = WeaponId.Revolver,
+                        displayName = "R8 Revolver",
+                        slot = WeaponSlot.Secondary,
+                        price = 600,
+                        killReward = 300,
+                        isAutomatic = false,
+                        fireMode = WeaponFireMode.Fanning,
+                        moveSpeedMultiplier = 0.93f,
+                        baseDamage = 86f,
+                        armorPenetration = 0.93f,
+                        damageFalloffPer50m = 0.10f,
+                        fireRate = 1.2f,
+                        magazineSize = 8,
+                        maxReserveAmmo = 24,
+                        reloadTime = 2.2f,
+                        equipTime = 0.55f,
+                        weight = 1.6f,
+                        caliberPower = 1.4f,
+                        standingSpread = 0.04f,
+                        unscopedSpread = 0.04f,
+                        moveSpreadPenalty = 3.2f,
+                        airSpreadPenalty = 8.0f,
+                        recoilPitch = 4.2f,
+                        recoilYawVariance = 0.6f,
+                        recoilBloomPerShot = 1.8f,
+                        maxRecoilBloom = 6.0f,
+                        recoilRecoverySpeed = 4.0f,
+                        sprayResetDelay = 0.5f,
+                        fireSound = SoundType.DeagleShot
+                    };
+
+                case WeaponId.SilencedPistol:
+                    return new WeaponDefinition
+                    {
+                        id = WeaponId.SilencedPistol,
+                        displayName = "USP-S",
+                        slot = WeaponSlot.Secondary,
+                        price = 200,
+                        killReward = 300,
+                        isAutomatic = false,
+                        fireMode = WeaponFireMode.SemiAuto,
+                        isSilenced = true,
+                        hasSuppressor = true,
+                        moveSpeedMultiplier = 0.97f,
+                        baseDamage = 35f,
+                        armorPenetration = 0.50f,
+                        damageFalloffPer50m = 0.12f,
+                        fireRate = 5.0f,
+                        magazineSize = 12,
+                        maxReserveAmmo = 60,
+                        reloadTime = 1.6f,
+                        equipTime = 0.35f,
+                        weight = 1.2f,
+                        caliberPower = 0.5f,
+                        standingSpread = 0.08f,
+                        unscopedSpread = 0.08f,
+                        moveSpreadPenalty = 1.8f,
+                        airSpreadPenalty = 4.0f,
+                        recoilPitch = 1.2f,
+                        recoilYawVariance = 0.25f,
+                        recoilBloomPerShot = 0.4f,
+                        maxRecoilBloom = 2.2f,
+                        recoilRecoverySpeed = 10f,
+                        sprayResetDelay = 0.25f,
+                        fireSound = SoundType.GlockShot
+                    };
+
+                case WeaponId.SilencedSMG:
+                    return new WeaponDefinition
+                    {
+                        id = WeaponId.SilencedSMG,
+                        displayName = "MP5-SD",
+                        slot = WeaponSlot.Primary,
+                        price = 1500,
+                        killReward = 600,
+                        isAutomatic = true,
+                        fireMode = WeaponFireMode.Automatic,
+                        isSilenced = true,
+                        hasSuppressor = true,
+                        moveSpeedMultiplier = 0.98f,
+                        baseDamage = 28f,
+                        armorPenetration = 0.60f,
+                        damageFalloffPer50m = 0.08f,
+                        fireRate = 13.0f,
+                        magazineSize = 30,
+                        maxReserveAmmo = 120,
+                        reloadTime = 1.8f,
+                        equipTime = 0.32f,
+                        weight = 2.5f,
+                        caliberPower = 0.45f,
+                        standingSpread = 0.16f,
+                        unscopedSpread = 0.16f,
+                        moveSpreadPenalty = 0.6f,
+                        airSpreadPenalty = 3.0f,
+                        recoilPitch = 0.7f,
+                        recoilYawVariance = 0.18f,
+                        recoilBloomPerShot = 0.18f,
+                        maxRecoilBloom = 1.8f,
+                        recoilRecoverySpeed = 12f,
+                        sprayResetDelay = 0.22f,
+                        fireSound = SoundType.M4a4Shot
+                    };
+
+                case WeaponId.Shotgun:
+                    return new WeaponDefinition
+                    {
+                        id = WeaponId.Shotgun,
+                        displayName = "Nova",
+                        slot = WeaponSlot.Primary,
+                        price = 1050,
+                        killReward = 900,
+                        isAutomatic = false,
+                        fireMode = WeaponFireMode.SemiAuto,
+                        moveSpeedMultiplier = 0.92f,
+                        baseDamage = 26f,
+                        armorPenetration = 0.60f,
+                        damageFalloffPer50m = 0.35f,
+                        fireRate = 1.1f,
+                        magazineSize = 8,
+                        maxReserveAmmo = 32,
+                        reloadTime = 2.0f,
+                        equipTime = 0.40f,
+                        weight = 3.2f,
+                        caliberPower = 0.9f,
+                        pelletCount = 9,
+                        standingSpread = 2.5f,
+                        unscopedSpread = 2.5f,
+                        moveSpreadPenalty = 3.0f,
+                        airSpreadPenalty = 6.0f,
+                        recoilPitch = 4.0f,
+                        recoilYawVariance = 1.2f,
+                        recoilBloomPerShot = 1.0f,
+                        maxRecoilBloom = 3.0f,
+                        recoilRecoverySpeed = 6f,
+                        sprayResetDelay = 0.4f,
+                        fireSound = SoundType.DeagleShot
+                    };
+
+                case WeaponId.LMG:
+                    return new WeaponDefinition
+                    {
+                        id = WeaponId.LMG,
+                        displayName = "Negev",
+                        slot = WeaponSlot.Primary,
+                        price = 1700,
+                        killReward = 300,
+                        isAutomatic = true,
+                        fireMode = WeaponFireMode.Automatic,
+                        moveSpeedMultiplier = 0.80f,
+                        baseDamage = 35f,
+                        armorPenetration = 0.75f,
+                        damageFalloffPer50m = 0.04f,
+                        fireRate = 13.3f,
+                        magazineSize = 100,
+                        maxReserveAmmo = 200,
+                        reloadTime = 4.5f,
+                        equipTime = 0.95f,
+                        weight = 7.5f,
+                        caliberPower = 1.1f,
+                        standingSpread = 0.2f,
+                        unscopedSpread = 0.2f,
+                        moveSpreadPenalty = 4.0f,
+                        airSpreadPenalty = 8.0f,
+                        recoilPitch = 1.1f,
+                        recoilYawVariance = 0.35f,
+                        recoilBloomPerShot = 0.15f,
+                        maxRecoilBloom = 4.5f,
+                        recoilRecoverySpeed = 7f,
+                        sprayResetDelay = 0.35f,
+                        fireSound = SoundType.M4a4Shot
                     };
 
                 default:

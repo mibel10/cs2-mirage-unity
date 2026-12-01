@@ -15,6 +15,7 @@ namespace CS2Prototype.Combat
 
         public event Action<float, float> OnHealthChanged;
         public event Action<HealthSystem, string, string, bool> OnDied;
+        public event Action<DamageResult> OnDamageTaken;
 
         private void Awake()
         {
@@ -56,6 +57,25 @@ namespace CS2Prototype.Combat
             {
                 IsDead = true;
                 OnDied?.Invoke(this, attackerName, weaponName, isHeadshot);
+            }
+        }
+
+        public void TakeDamageRegion(float rawDamage, string attacker, string weapon, HitboxRegion region, float armor, float armorPenetration)
+        {
+            if (IsDead) return;
+
+            bool helmet = armor > 0f;
+            DamageResult result = DamageCalculator.Calculate(rawDamage, region, armor, armorPenetration, helmet);
+
+            CurrentArmor = Mathf.Max(0f, CurrentArmor - result.armorDamage);
+            CurrentHealth = Mathf.Max(0f, CurrentHealth - result.finalDamage);
+            OnHealthChanged?.Invoke(CurrentHealth, CurrentArmor);
+            OnDamageTaken?.Invoke(result);
+
+            if (CurrentHealth <= 0f)
+            {
+                IsDead = true;
+                OnDied?.Invoke(this, attacker, weapon, result.isHeadshot);
             }
         }
     }

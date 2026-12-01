@@ -5,6 +5,7 @@ using CS2Prototype.AI;
 using CS2Prototype.Core;
 using CS2Prototype.Multiplayer;
 using CS2Prototype.Player;
+using CS2Prototype.UI.UGS;
 
 namespace CS2Prototype.UI
 {
@@ -64,6 +65,26 @@ namespace CS2Prototype.UI
         [Header("Killfeed")]
         public Text killfeedText;
 
+        #region Voice / Chat
+        [Header("Voice / Chat")]
+        [SerializeField] private VoiceHudController voiceHudController;
+        [SerializeField] private ScoreboardVoiceController scoreboardVoiceController;
+        [SerializeField] private ChatPanelController chatPanelController;
+
+        private void InitializeVoiceChatIntegration()
+        {
+            if (voiceHudController == null)
+                voiceHudController = GetComponentInChildren<VoiceHudController>(true);
+            if (scoreboardVoiceController == null)
+                scoreboardVoiceController = GetComponentInChildren<ScoreboardVoiceController>(true);
+            if (chatPanelController == null)
+                chatPanelController = GetComponentInChildren<ChatPanelController>(true);
+        }
+        #endregion
+
+        [Header("Modular HUD")]
+        public ModularHudSystem HudLayout = new ModularHudSystem();
+
         [Header("CS2 Radar (Top-Left)")]
         public RectTransform radarContainer;
         public RectTransform radarPlayerArrow;
@@ -91,6 +112,7 @@ namespace CS2Prototype.UI
         {
             GameSettingsManager.OnSettingsChanged += ApplyVisualSettings;
             ApplyVisualSettings();
+            InitializeVoiceChatIntegration();
         }
 
         private void OnDestroy()
@@ -121,6 +143,136 @@ namespace CS2Prototype.UI
             if (speedText != null) speedText.gameObject.SetActive(GameSettingsManager.ShowSpeedometer);
         }
 
+        public void ApplyHudLayout()
+        {
+            if (HudLayout == null) return;
+
+            float scale = 1f;
+            float opacity = 1f;
+            if (HudLayout.widgets != null && HudLayout.widgets.Count > 0)
+            {
+                HudWidget root = null;
+                for (int i = 0; i < HudLayout.widgets.Count; i++)
+                {
+                    HudWidget w = HudLayout.widgets[i];
+                    if (w != null && (w.name == "HUD" || w.name == "Root"))
+                    {
+                        root = w;
+                        break;
+                    }
+                }
+
+                if (root == null) root = HudLayout.widgets[0];
+                if (root != null)
+                {
+                    scale = Mathf.Clamp(root.scale, 0.1f, 3f);
+                    opacity = Mathf.Clamp01(root.opacity);
+                }
+            }
+
+            CanvasGroup canvasGroup = GetComponent<CanvasGroup>();
+            if (canvasGroup != null)
+            {
+                canvasGroup.alpha = opacity;
+            }
+
+            RectTransform rectTransform = transform as RectTransform;
+            if (rectTransform != null)
+            {
+                rectTransform.localScale = new Vector3(scale, scale, 1f);
+            }
+
+            ApplyKnownHudWidgets();
+        }
+
+        private void ApplyKnownHudWidgets()
+        {
+            if (HudLayout == null || HudLayout.widgets == null) return;
+
+            for (int i = 0; i < HudLayout.widgets.Count; i++)
+            {
+                HudWidget w = HudLayout.widgets[i];
+                if (w == null || string.IsNullOrEmpty(w.name)) continue;
+
+                string key = w.name.Trim().ToLowerInvariant();
+                switch (key)
+                {
+                    case "health":
+                        ApplyWidgetToHudTarget(w, ResolveHudTarget("health", healthText, healthBarFill, armorText, armorBarFill));
+                        break;
+                    case "ammo":
+                        ApplyWidgetToHudTarget(w, ResolveHudTarget("ammo", ammoText, ammoBarFill, weaponNameText, weaponSlotsText));
+                        break;
+                    case "money":
+                        ApplyWidgetToHudTarget(w, ResolveHudTarget("money", moneyText));
+                        break;
+                    case "radar":
+                        ApplyWidgetToHudTarget(w, ResolveHudTarget("radar", radarContainer));
+                        break;
+                    case "score":
+                        ApplyWidgetToHudTarget(w, ResolveHudTarget("score", scoreText, ctScoreText, tScoreText, ctAliveText, tAliveText, roundText));
+                        break;
+                    case "timer":
+                        ApplyWidgetToHudTarget(w, ResolveHudTarget("timer", timerText));
+                        break;
+                }
+            }
+        }
+
+        private Component ResolveHudTarget(string widgetName, params Component[] fallbacks)
+        {
+            // Reflection-safe lookup for explicit RectTransform/CanvasGroup fields like healthRoot, healthRect, etc.
+            string[] suffixes = { "Root", "Rect", "RectTransform", "Container", "Group", "CanvasGroup", "Panel" };
+            System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            for (int i = 0; i < suffixes.Length; i++)
+            {
+                string fieldName = widgetName + suffixes[i];
+                System.Reflection.FieldInfo field = GetType().GetField(fieldName, flags);
+                if (field == null) continue;
+
+                object value = field.GetValue(this);
+                if (value is RectTransform rt) return rt;
+                if (value is CanvasGroup cg) return cg;
+                if (value is Component c) return c;
+                if (value is GameObject go) return go.transform as RectTransform;
+            }
+
+            for (int i = 0; i < fallbacks.Length; i++)
+            {
+                if (fallbacks[i] != null) return fallbacks[i];
+            }
+
+            return null;
+        }
+
+        private void ApplyWidgetToHudTarget(HudWidget widget, Component target)
+        {
+            if (widget == null || target == null) return;
+
+            RectTransform rt = target as RectTransform;
+            if (rt == null)
+            {
+                if (target is Graphic graphic) rt = graphic.rectTransform;
+                else rt = target.transform as RectTransform;
+            }
+
+            if (rt != null)
+            {
+                float s = Mathf.Clamp(widget.scale, 0.1f, 3f);
+                rt.localScale = new Vector3(s, s, 1f);
+                rt.anchorMin = widget.anchor;
+                rt.anchorMax = widget.anchor;
+                rt.anchoredPosition = widget.position;
+            }
+
+            CanvasGroup cg = target as CanvasGroup;
+            if (cg == null && rt != null) cg = rt.GetComponent<CanvasGroup>();
+            if (cg != null)
+            {
+                cg.alpha = Mathf.Clamp01(widget.opacity);
+            }
+        }
+
         private void ApplyCrosshairBar(RectTransform rt, Vector2 sizeDelta, Color color)
         {
             if (rt == null) return;
@@ -131,6 +283,7 @@ namespace CS2Prototype.UI
 
         private void Update()
         {
+            ApplyHudLayout();
             if (_killfeed.Count > 0)
             {
                 bool changed = false;

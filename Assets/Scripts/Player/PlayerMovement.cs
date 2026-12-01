@@ -50,7 +50,9 @@ namespace CS2Prototype.Player
         private float _jumpBufferTimer;
         private float _groundedGraceTimer;
         private float _taggingTimer;
-        private float _stepTimer;
+        public float lastHitCaliberPower = 1.0f;        private float _stepTimer;
+        private SurfaceType _currentSurface = SurfaceType.Concrete;
+        private float _surfaceFrictionMultiplier = 1f;
         private ProceduralAudio _audio;
 
         public float CurrentHorizontalSpeed => _horizontalVelocity.magnitude;
@@ -138,10 +140,38 @@ namespace CS2Prototype.Player
             _recoilYaw = Mathf.Clamp(_recoilYaw + yawKick, -6f, 6f);
         }
 
+        public void SetSurfaceType(SurfaceType surface)
+        {
+            _currentSurface = surface;
+            _surfaceFrictionMultiplier = SurfaceFriction.GetFrictionMultiplier(surface);
+        }
+
+        public SurfaceType CurrentSurface => _currentSurface;
+        public float SurfaceFrictionMultiplier => _surfaceFrictionMultiplier;
+
         public void ApplyTagging(float slowRatio = 0.55f)
         {
             _horizontalVelocity *= Mathf.Clamp(slowRatio, 0.35f, 0.9f);
             _taggingTimer = 0.22f;
+        }
+
+        public void ApplyTaggingFromCaliber(float caliberPower)
+        {
+            lastHitCaliberPower = caliberPower;
+            TaggingSystem.ApplyTag(this, caliberPower);
+        }
+
+        public void ApplyTagging(float caliberPower, bool fromCaliber)
+        {
+            if (fromCaliber)
+            {
+                lastHitCaliberPower = caliberPower;
+                TaggingSystem.ApplyTag(this, caliberPower);
+            }
+            else
+            {
+                ApplyTagging(caliberPower);
+            }
         }
 
         public void TeleportTo(Vector3 position, Quaternion rotation)
@@ -213,7 +243,7 @@ namespace CS2Prototype.Player
 
             float maxGroundSpeed = runSpeed * _weaponSpeedMultiplier;
             if (IsCrouching) maxGroundSpeed = crouchSpeed;
-            else if (IsWalking) maxGroundSpeed = walkSpeed * _weaponSpeedMultiplier;
+            else if (IsWalking) maxGroundSpeed = runSpeed * _weaponSpeedMultiplier * 0.55f;
             if (_taggingTimer > 0f) maxGroundSpeed *= 0.62f;
 
             Vector2 moveInput = CrossPlatformInput.GetMoveAxis();
@@ -279,7 +309,7 @@ namespace CS2Prototype.Player
             }
 
             float control = speed < stopSpeed ? stopSpeed : speed;
-            float drop = control * groundFriction * dt;
+            float drop = control * groundFriction * _surfaceFrictionMultiplier * dt;
             float newSpeed = Mathf.Max(0f, speed - drop);
             _horizontalVelocity *= (newSpeed / speed);
         }

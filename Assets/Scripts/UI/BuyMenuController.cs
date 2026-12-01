@@ -22,6 +22,8 @@ namespace CS2Prototype.UI
         public Button buyScoutBtn;
         public Button buyAwpBtn;
         public Button buyArmorBtn;
+        public Button buyHelmetBtn;
+        public Button buyFullArmorBtn;
         public Button closeBtn;
 
         private GameManager _gameManager;
@@ -47,7 +49,9 @@ namespace CS2Prototype.UI
             if (buyAk47Btn != null) buyAk47Btn.onClick.AddListener(() => TryBuyWeapon(WeaponId.AK47));
             if (buyScoutBtn != null) buyScoutBtn.onClick.AddListener(() => TryBuyWeapon(WeaponId.Scout));
             if (buyAwpBtn != null) buyAwpBtn.onClick.AddListener(() => TryBuyWeapon(WeaponId.AWP));
-            if (buyArmorBtn != null) buyArmorBtn.onClick.AddListener(TryBuyArmor);
+            if (buyArmorBtn != null) buyArmorBtn.onClick.AddListener(TryBuyBodyArmor);
+            if (buyHelmetBtn != null) buyHelmetBtn.onClick.AddListener(TryBuyHelmet);
+            if (buyFullArmorBtn != null) buyFullArmorBtn.onClick.AddListener(TryBuyFullArmor);
             if (closeBtn != null) closeBtn.onClick.AddListener(() => SetOpen(false));
 
             if (panelRoot != null) panelRoot.SetActive(false);
@@ -69,7 +73,15 @@ namespace CS2Prototype.UI
                 else if (Input.GetKeyDown(KeyCode.Alpha3)) TryBuyWeapon(WeaponId.AK47);
                 else if (Input.GetKeyDown(KeyCode.Alpha4)) TryBuyWeapon(WeaponId.Scout);
                 else if (Input.GetKeyDown(KeyCode.Alpha5)) TryBuyWeapon(WeaponId.AWP);
-                else if (Input.GetKeyDown(KeyCode.Alpha6)) TryBuyArmor();
+                else if (Input.GetKeyDown(KeyCode.Alpha6)) TryBuyBodyArmor();
+                else if (Input.GetKeyDown(KeyCode.Alpha7)) TryBuyHelmet();
+                else if (Input.GetKeyDown(KeyCode.Alpha8)) TryBuyFullArmor();
+                else if (Input.GetKeyDown(KeyCode.Alpha9)) TryBuyWeapon(WeaponId.AutoPistol);
+                else if (Input.GetKeyDown(KeyCode.Alpha0)) TryBuyWeapon(WeaponId.Revolver);
+                else if (Input.GetKeyDown(KeyCode.U)) TryBuyWeapon(WeaponId.SilencedPistol);
+                else if (Input.GetKeyDown(KeyCode.I)) TryBuyWeapon(WeaponId.SilencedSMG);
+                else if (Input.GetKeyDown(KeyCode.O)) TryBuyWeapon(WeaponId.Shotgun);
+                else if (Input.GetKeyDown(KeyCode.P)) TryBuyWeapon(WeaponId.LMG);
             }
         }
 
@@ -82,7 +94,7 @@ namespace CS2Prototype.UI
 
             if (open)
             {
-                if (statusText != null) statusText.text = "Use o mouse ou teclas [1-6] para comprar";
+                if (statusText != null) statusText.text = "Use [1-8] armas/armadura, [9,0,U,I,O,P] arsenal extra";
                 RefreshUI();
             }
         }
@@ -93,13 +105,26 @@ namespace CS2Prototype.UI
             int money = _gameManager.PlayerMoney;
             if (balanceText != null) balanceText.text = $"${money}";
 
+            bool hasBody = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasBodyArmor;
+            bool hasHelmet = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasHelmet;
+
             if (loadoutSummaryText != null)
             {
-                float armor = _playerHealth != null ? _playerHealth.CurrentArmor : 0f;
                 string activeWep = _weaponController != null
                     ? _weaponController.ActiveWeaponDisplayName
                     : "Glock-18";
-                loadoutSummaryText.text = $"EQUIPADO: {activeWep}   |   COLETE: {Mathf.RoundToInt(armor)}%";
+                string armorStatus = "SEM COLETE";
+                if (_gameManager.PlayerArmor != null)
+                {
+                    if (hasBody && hasHelmet) armorStatus = "COLETE + CAPACETE";
+                    else if (hasBody) armorStatus = "COLETE";
+                    else if (hasHelmet) armorStatus = "CAPACETE";
+                }
+                else if (_playerHealth != null && _playerHealth.CurrentArmor > 0f)
+                {
+                    armorStatus = $"COLETE: {Mathf.RoundToInt(_playerHealth.CurrentArmor)}%";
+                }
+                loadoutSummaryText.text = $"EQUIPADO: {activeWep}   |   {armorStatus}";
             }
 
             SetCardAffordable(buyDeagleBtn, money >= 700);
@@ -107,8 +132,16 @@ namespace CS2Prototype.UI
             SetCardAffordable(buyAk47Btn, money >= 2700);
             SetCardAffordable(buyScoutBtn, money >= 1700);
             SetCardAffordable(buyAwpBtn, money >= 4750);
-            bool needsArmor = _playerHealth == null || _playerHealth.CurrentArmor < 100f;
-            SetCardAffordable(buyArmorBtn, money >= 650 && needsArmor);
+
+            hasBody = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasBodyArmor;
+            hasHelmet = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasHelmet;
+            int fullArmorCost = 0;
+            if (!hasBody) fullArmorCost += EconomyManager.BodyArmorPrice;
+            if (!hasHelmet) fullArmorCost += EconomyManager.HelmetPrice;
+
+            SetCardAffordable(buyArmorBtn, money >= EconomyManager.BodyArmorPrice && !hasBody);
+            SetCardAffordable(buyHelmetBtn, money >= EconomyManager.HelmetPrice && !hasHelmet);
+            SetCardAffordable(buyFullArmorBtn, money >= fullArmorCost && fullArmorCost > 0);
         }
 
         private void SetCardAffordable(Button btn, bool affordable)
@@ -143,29 +176,86 @@ namespace CS2Prototype.UI
             }
         }
 
-        private void TryBuyArmor()
+        private void TryBuyBodyArmor()
         {
-            if (_gameManager == null || _playerHealth == null) return;
-            const int armorCost = 650;
-
-            if (_playerHealth.CurrentArmor >= 100f)
+            if (_gameManager == null) return;
+            if (_gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasBodyArmor)
             {
-                if (statusText != null) statusText.text = "Colete já está em 100%!";
+                if (statusText != null) statusText.text = "Você já possui Colete!";
                 return;
             }
 
-            if (_gameManager.SpendMoney(armorCost))
+            if (_gameManager.BuyBodyArmor())
             {
-                _playerHealth.GiveArmor(100f);
+                SyncPlayerArmorHealth();
                 _audio?.PlaySound(SoundType.BuySuccess, 0.8f);
-                if (statusText != null) statusText.text = "Colete Kevlar + Capacete equipado!";
+                if (statusText != null) statusText.text = $"Colete Kevlar equipado (-${EconomyManager.BodyArmorPrice})!";
                 RefreshUI();
             }
             else
             {
                 _audio?.PlaySound(SoundType.DryFire, 0.6f);
-                if (statusText != null) statusText.text = "Saldo insuficiente para Colete ($650)!";
+                if (statusText != null) statusText.text = $"Saldo insuficiente para Colete (${EconomyManager.BodyArmorPrice})!";
             }
+        }
+
+        private void TryBuyHelmet()
+        {
+            if (_gameManager == null) return;
+            if (_gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasHelmet)
+            {
+                if (statusText != null) statusText.text = "Você já possui Capacete!";
+                return;
+            }
+
+            if (_gameManager.BuyHelmet())
+            {
+                SyncPlayerArmorHealth();
+                _audio?.PlaySound(SoundType.BuySuccess, 0.8f);
+                if (statusText != null) statusText.text = $"Capacete equipado (-${EconomyManager.HelmetPrice})!";
+                RefreshUI();
+            }
+            else
+            {
+                _audio?.PlaySound(SoundType.DryFire, 0.6f);
+                if (statusText != null) statusText.text = $"Saldo insuficiente para Capacete (${EconomyManager.HelmetPrice})!";
+            }
+        }
+
+        private void TryBuyFullArmor()
+        {
+            if (_gameManager == null) return;
+            bool hasBody = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasBodyArmor;
+            bool hasHelmet = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasHelmet;
+            if (hasBody && hasHelmet)
+            {
+                if (statusText != null) statusText.text = "Você já possui Colete + Capacete!";
+                return;
+            }
+
+            int cost = 0;
+            if (!hasBody) cost += EconomyManager.BodyArmorPrice;
+            if (!hasHelmet) cost += EconomyManager.HelmetPrice;
+
+            if (_gameManager.BuyFullArmor())
+            {
+                SyncPlayerArmorHealth();
+                _audio?.PlaySound(SoundType.BuySuccess, 0.8f);
+                if (statusText != null) statusText.text = $"Colete + Capacete equipado (-${cost})!";
+                RefreshUI();
+            }
+            else
+            {
+                _audio?.PlaySound(SoundType.DryFire, 0.6f);
+                if (statusText != null) statusText.text = $"Saldo insuficiente para Colete + Capacete (${cost})!";
+            }
+        }
+
+        private void SyncPlayerArmorHealth()
+        {
+            if (_playerHealth == null || _gameManager == null || _gameManager.PlayerArmor == null) return;
+            float armorValue = Mathf.Max(_playerHealth.CurrentArmor, _gameManager.PlayerArmor.TotalArmor);
+            _playerHealth.GiveArmor(armorValue);
         }
     }
 }

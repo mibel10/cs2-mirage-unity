@@ -3,9 +3,12 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using CS2Prototype.Audio;
+using CS2Prototype.Combat;
 using CS2Prototype.Core;
 using CS2Prototype.Multiplayer;
 using CS2Prototype.Player;
+using CS2Prototype.UI;
 using CS2Prototype.Weapons;
 
 /// <summary>
@@ -43,6 +46,7 @@ public static class CompetitiveTestSuite
         TestNetworkTelemetryAndInviteCodeParsing();
         TestWeaponGunplayMathAndGraphicProfiles();
         TestSceneIntegrityAndProbes();
+        TestNewFeatureSystems();
 
         Debug.Log($"=== [CompetitiveTestSuite] FINISHED: {_passed} PASSED, {_failed} FAILED ===");
         if (_failed > 0)
@@ -193,5 +197,62 @@ public static class CompetitiveTestSuite
         Assert(UnityEngine.Object.FindFirstObjectByType<OnlineMultiplayerManager>() != null, "OnlineMultiplayerManager present");
         Assert(UnityEngine.Object.FindObjectsByType<ReflectionProbe>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length >= 4, "ReflectionProbes configured across all 4 maps");
         Assert(UnityEngine.Object.FindObjectsByType<LightProbeGroup>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length >= 4, "LightProbeGroups configured across all 4 maps");
+    }
+
+    private static void TestNewFeatureSystems()
+    {
+        // Tagging
+        Assert(TaggingSystem.CalculateSlowRatio(1.0f) < 1f, "Tagging slows movement");
+        // Localized damage
+        var dmg = DamageCalculator.Calculate(36f, HitboxRegion.Head, 100f, 0.775f, true);
+        Assert(dmg.finalDamage > 0f && dmg.isHeadshot, "Localized headshot damage");
+        // Utility inventory
+        var inv = new UtilityInventory();
+        Assert(inv.Add(UtilityType.Smoke) && inv.Add(UtilityType.Flash) && inv.Add(UtilityType.Flash), "Utility slots allow 2 flashes");
+        Assert(!inv.Add(UtilityType.Flash), "Utility enforces per-type limit");
+        // Loss bonus
+        var lb = new LossBonusTracker();
+        lb.RecordLoss(); lb.RecordLoss();
+        Assert(lb.GetBonus() > 1400, "Loss bonus escalates");
+        // Surface friction
+        Assert(SurfaceFriction.GetFrictionMultiplier(SurfaceType.Ice) < SurfaceFriction.GetFrictionMultiplier(SurfaceType.Concrete), "Ice reduces friction");
+        // Flashbang
+        var flash = new Flashbang();
+        Assert(flash.CalculateBlindAmount(Vector3.zero, new Vector3(0,0,5), Vector3.forward) >= 0f, "Flashbang blind calc");
+        // Frag
+        var frag = new FragGrenade();
+        Assert(frag.CalculateDamage(0f, false) > 0f && frag.CalculateDamage(100f, false) == 0f, "Frag damage falloff");
+        // Economy cap
+        Assert(EconomyManager.ClampMoney(20000) == 16000, "Money cap enforced");
+        // Game modes
+        var dm = GameModeRules.ForMode(GameMode.Deathmatch);
+        Assert(!dm.hasBomb && dm.playersPerTeam == 0, "Deathmatch rules");
+        var wm = GameModeRules.ForMode(GameMode.Wingman);
+        Assert(wm.activeBombsites == 1 && wm.playersPerTeam == 2, "Wingman rules");
+        // Ping resolver
+        Assert(PingContextResolver.Resolve(true, false, false, false) == PingType.Enemy, "Ping enemy resolve");
+        // Audio occlusion
+        Assert(AudioOcclusion.GetLowPassCutoff(FloorRelation.Below) < AudioOcclusion.GetLowPassCutoff(FloorRelation.SameFloor), "Vertical audio occlusion");
+        // HUD modular
+        var hud = new ModularHudSystem();
+        var w = new HudWidget { name = "radar" };
+        hud.AddWidget(w);
+        hud.SetScale("radar", 1.5f);
+        Assert(w.scale == 1.5f, "HUD modular scale");
+        // Warmup queue
+        var q = new WarmupQueueMachine();
+        q.StartSearching();
+        Assert(q.CanPlayLocally, "Warmup queue allows local play");
+        // Factions
+        Assert(FactionInfo.GetDisplayName(Faction.Vanguard) == "Vanguard", "Faction display");
+        // Draw time
+        var def = WeaponDatabase.GetDefinition(WeaponId.LMG);
+        Assert(DrawTimeCalculator.Calculate(def) > 0f, "Draw time by weight");
+        // Game feel
+        Assert(GameFeel.HitStopDuration(50f) > 0f, "Game feel hitstop");
+        // Reconnect snapshot
+        var snap = new ReconnectSnapshot { roundNumber = 3 };
+        var bytes = snap.ToBytes();
+        Assert(ReconnectSnapshot.FromBytes(bytes).roundNumber == 3, "Reconnect snapshot roundtrip");
     }
 }

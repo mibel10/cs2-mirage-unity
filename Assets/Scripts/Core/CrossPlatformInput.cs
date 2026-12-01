@@ -33,6 +33,15 @@ namespace CS2Prototype.Core
         private static bool _ltDownThisFrame;
         private static int _lastTriggerFrame = -1;
 
+        // Reflex / input buffering
+        public static readonly ReflexPipeline ReflexPipeline = new CS2Prototype.Core.ReflexPipeline();
+        private static float _jumpPressedAt = float.NegativeInfinity;
+        private static float _firePressedAt = float.NegativeInfinity;
+        private static int _jumpBufferFrame = -1;
+        private static int _fireBufferFrame = -1;
+        private static bool _jumpBufferedDown;
+        private static bool _fireBufferedDown;
+
         public static bool IsTouchUIActive => GameSettingsManager.TouchControlsMode == 1 ||
                                               (GameSettingsManager.TouchControlsMode == 0 && Application.isMobilePlatform);
 
@@ -104,9 +113,24 @@ namespace CS2Prototype.Core
 
         public static bool GetFireDown()
         {
+            if (_fireBufferFrame == Time.frameCount)
+                return _fireBufferedDown;
+
             UpdateXboxTriggers();
             bool mouse = !IsTouchUIActive && Input.GetMouseButtonDown(0);
-            return mouse || _rtDownThisFrame || TouchFireDown;
+            bool rawDown = mouse || _rtDownThisFrame || TouchFireDown;
+
+            float now = Time.unscaledTime;
+            if (rawDown)
+                _firePressedAt = now;
+
+            bool buffered = ReflexPipeline.ProcessClick(_firePressedAt, now);
+            if (buffered)
+                _firePressedAt = float.NegativeInfinity;
+
+            _fireBufferFrame = Time.frameCount;
+            _fireBufferedDown = buffered;
+            return _fireBufferedDown;
         }
 
         public static bool GetAltFireDown()
@@ -118,11 +142,26 @@ namespace CS2Prototype.Core
 
         public static bool GetJumpDown()
         {
+            if (_jumpBufferFrame == Time.frameCount)
+                return _jumpBufferedDown;
+
             bool scrollJump = KeybindManager.ScrollWheelJump && Input.GetAxis("Mouse ScrollWheel") < -0.01f;
-            return KeybindManager.GetKeyDown(GameAction.Jump) ||
-                   scrollJump ||
-                   Input.GetKeyDown(KeyCode.JoystickButton0) || // Xbox A
-                   TouchJumpDown;
+            bool rawDown = KeybindManager.GetKeyDown(GameAction.Jump) ||
+                           scrollJump ||
+                           Input.GetKeyDown(KeyCode.JoystickButton0) || // Xbox A
+                           TouchJumpDown;
+
+            float now = Time.unscaledTime;
+            if (rawDown)
+                _jumpPressedAt = now;
+
+            bool buffered = ReflexPipeline.ProcessClick(_jumpPressedAt, now);
+            if (buffered)
+                _jumpPressedAt = float.NegativeInfinity;
+
+            _jumpBufferFrame = Time.frameCount;
+            _jumpBufferedDown = buffered;
+            return _jumpBufferedDown;
         }
 
         public static bool GetCrouchHeld()

@@ -50,6 +50,8 @@ namespace CS2Prototype.Weapons
         private float _bobTimer;
         private GameObject _muzzleFlashObj;
         private float _muzzleFlashHideTime;
+        private Coroutine _hitStopCoroutine;
+        private float _hitStopPrevTimeScale = 1f;
 
         private Material _matSteel;
         private Material _matChrome;
@@ -92,6 +94,7 @@ namespace CS2Prototype.Weapons
 
         private void OnDestroy()
         {
+            ResetHitStop();
             WeaponSkinManager.OnSkinChanged -= HandleSkinChanged;
             GameSettingsManager.OnSettingsChanged -= ApplyViewModelHand;
         }
@@ -216,6 +219,7 @@ namespace CS2Prototype.Weapons
 
             if (_activeSlot != slotIdx) _lastSlot = _activeSlot;
 
+            ResetHitStop();
             StopAllCoroutines();
             _isReloading = false;
             _hud?.SetReloading(false);
@@ -225,7 +229,7 @@ namespace CS2Prototype.Weapons
             SetScopeLevel(0);
 
             _activeSlot = slotIdx;
-            _equipReadyTime = Time.time + (ActiveWeapon != null ? ActiveWeapon.def.equipTime : 0.35f);
+            _equipReadyTime = Time.time + (ActiveWeapon != null ? DrawTimeCalculator.Calculate(ActiveWeapon.def) : 0.35f);
             if (weaponHolder != null)
             {
                 weaponHolder.localPosition = _holderBasePos + new Vector3(0f, -0.18f, -0.04f);
@@ -519,6 +523,7 @@ namespace CS2Prototype.Weapons
                     BulletImpact.Spawn(hit.point, hit.normal, true);
                     _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
                     _hud?.TriggerHitMarker(hitbox.isHead);
+                    TriggerHitFeedback(dmg);
                 }
                 else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
                 {
@@ -530,6 +535,7 @@ namespace CS2Prototype.Weapons
                         BulletImpact.Spawn(hit.point, hit.normal, true);
                         _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
                         _hud?.TriggerHitMarker(remoteHitbox.isHead);
+                        TriggerHitFeedback(dmg);
                     }
                 }
                 else
@@ -585,12 +591,20 @@ namespace CS2Prototype.Weapons
                 float falloffMult = Mathf.Clamp(1f - (hit.distance / 50f) * def.damageFalloffPer50m, 0.55f, 1.0f);
                 float effectiveBaseDmg = def.baseDamage * falloffMult;
 
-                if (hitbox != null)
+                bool wallHit = hit.collider != null && hit.collider.CompareTag("Wall");
+                float wallThicknessEstimate = wallHit ? 1.0f : 0f;
+
+                if (wallHit && Ballistics.CanWallbang(def.armorPenetration, wallThicknessEstimate))
+                {
+                    tracerEnd = ApplyWallbang(def, ray, hit, wallThicknessEstimate, effectiveBaseDmg);
+                }
+                else if (hitbox != null)
                 {
                     hitbox.ApplyHit(effectiveBaseDmg, "Você", def.displayName, def.armorPenetration);
                     BulletImpact.Spawn(hit.point, hit.normal, true);
                     _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
                     _hud?.TriggerHitMarker(hitbox.isHead);
+                    TriggerHitFeedback(effectiveBaseDmg);
                 }
                 else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
                 {
@@ -602,11 +616,23 @@ namespace CS2Prototype.Weapons
                         BulletImpact.Spawn(hit.point, hit.normal, true);
                         _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
                         _hud?.TriggerHitMarker(remoteHitbox.isHead);
+                        TriggerHitFeedback(dmg);
                     }
                 }
                 else
                 {
-                    BulletImpact.Spawn(hit.point, hit.normal, false);
+                    BreakableGlass glass = hit.collider != null ? hit.collider.GetComponent<BreakableGlass>() : null;
+                    if (glass == null && hit.collider != null) glass = hit.collider.GetComponentInParent<BreakableGlass>();
+                    if (glass != null)
+                    {
+                        glass.OnHit(effectiveBaseDmg, hit.point);
+                        BulletImpact.Spawn(hit.point, hit.normal, false);
+                        _audio?.PlaySound(SoundType.BodyHit, 0.5f);
+                    }
+                    else
+                    {
+                        BulletImpact.Spawn(hit.point, hit.normal, false);
+                    }
                 }
             }
 
@@ -707,6 +733,53 @@ namespace CS2Prototype.Weapons
             }
 
             return false;
+        }
+
+        private Vector3 ApplyWallbang(WeaponDefinition def, Ray ray, RaycastHit wallHit, float wallThicknessEstimate, float baseDamage)
+        {
+            BulletImpact.Spawn(wallHit.point, wallHit.normal, false);
+
+            if (!Ballistics.CanWallbang(def.armorPenetration, wallThicknessEstimate))
+            {
+                return wallHit.point;
+            }
+
+            float reducedDamage = Ballistics.DamageAfterPenetration(baseDamage, def.armorPenetration, wallThicknessEstimate);
+            float remainingRange = Mathf.Max(0f, def.range - wallHit.distance - 0.1f);
+            Ray secondRay = new Ray(wallHit.point + ray.direction * 0.1f, ray.direction);
+
+            if (TryHitscanRaycast(secondRay, remainingRange, out RaycastHit hit2, out Hitbox hitbox2, out RemoteHitbox remoteHitbox2))
+            {
+                if (hitbox2 != null)
+                {
+                    hitbox2.ApplyHit(reducedDamage, "Você", def.displayName, def.armorPenetration);
+                    BulletImpact.Spawn(hit2.point, hit2.normal, true);
+                    _audio?.PlaySound(hitbox2.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
+                    _hud?.TriggerHitMarker(hitbox2.isHead);
+                    TriggerHitFeedback(reducedDamage);
+                }
+                else if (remoteHitbox2 != null && remoteHitbox2.ownerAvatar != null)
+                {
+                    OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+                    if (net != null && remoteHitbox2.ownerAvatar.team != net.LocalTeam)
+                    {
+                        float dmg = reducedDamage * remoteHitbox2.damageMultiplier;
+                        net.SendHitToRemote(remoteHitbox2.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox2.isHead);
+                        BulletImpact.Spawn(hit2.point, hit2.normal, true);
+                        _audio?.PlaySound(remoteHitbox2.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
+                        _hud?.TriggerHitMarker(remoteHitbox2.isHead);
+                        TriggerHitFeedback(dmg);
+                    }
+                }
+                else
+                {
+                    BulletImpact.Spawn(hit2.point, hit2.normal, false);
+                }
+
+                return hit2.point;
+            }
+
+            return wallHit.point + ray.direction * remainingRange;
         }
 
         private readonly LineRenderer[] _tracerPool = new LineRenderer[12];
@@ -841,6 +914,54 @@ namespace CS2Prototype.Weapons
                 _muzzleFlashObj.transform.localRotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
                 _muzzleFlashObj.SetActive(true);
                 _muzzleFlashHideTime = Time.time + 0.045f;
+            }
+        }
+
+        private void TriggerHitFeedback(float damage)
+        {
+            if (damage <= 0f) return;
+
+            if (_hitStopCoroutine != null)
+            {
+                StopCoroutine(_hitStopCoroutine);
+                if (Time.timeScale > 0f) Time.timeScale = _hitStopPrevTimeScale;
+                _hitStopCoroutine = null;
+            }
+
+            _hitStopCoroutine = StartCoroutine(HitStopRoutine(GameFeel.HitStopDuration(damage)));
+        }
+
+        private IEnumerator HitStopRoutine(float duration)
+        {
+            if (Time.timeScale <= 0f)
+            {
+                _hitStopCoroutine = null;
+                yield break;
+            }
+
+            _hitStopPrevTimeScale = Time.timeScale;
+            Time.timeScale = 0.98f;
+            yield return new WaitForSecondsRealtime(duration);
+
+            if (Time.timeScale > 0f)
+            {
+                Time.timeScale = _hitStopPrevTimeScale;
+            }
+
+            _hitStopCoroutine = null;
+        }
+
+        private void ResetHitStop()
+        {
+            if (_hitStopCoroutine != null)
+            {
+                StopCoroutine(_hitStopCoroutine);
+                _hitStopCoroutine = null;
+            }
+
+            if (Time.timeScale > 0f && Time.timeScale < 1f)
+            {
+                Time.timeScale = _hitStopPrevTimeScale <= 0f ? 1f : _hitStopPrevTimeScale;
             }
         }
 
@@ -1033,6 +1154,67 @@ namespace CS2Prototype.Weapons
                 CreateVMPart(PrimitiveType.Cylinder, "ScopeTube", root.transform, new Vector3(0f, 0.082f, 0.13f), new Vector3(0.044f, 0.14f, 0.044f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
                 CreateVMPart(PrimitiveType.Cylinder, "ScopeBell", root.transform, new Vector3(0f, 0.082f, 0.27f), new Vector3(0.058f, 0.045f, 0.058f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
                 CreateVMPart(PrimitiveType.Cylinder, "ScopeLens", root.transform, new Vector3(0f, 0.082f, -0.012f), new Vector3(0.038f, 0.005f, 0.038f), Quaternion.Euler(90f, 0f, 0f), _matLens);
+            }
+            else if (def.id == WeaponId.AutoPistol)
+            {
+                Material autoMat = skinMat != null ? skinMat : _matPolymer;
+                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.008f, 0.10f), new Vector3(0.046f, 0.034f, 0.25f), Quaternion.identity, autoMat);
+                CreateVMPart(PrimitiveType.Cube, "Slide", root.transform, new Vector3(0f, 0.024f, 0.11f), new Vector3(0.044f, 0.038f, 0.27f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.072f, 0.00f), new Vector3(0.044f, 0.115f, 0.060f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "MagBase", root.transform, new Vector3(0f, -0.128f, -0.016f), new Vector3(0.046f, 0.018f, 0.064f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "BarrelTip", root.transform, new Vector3(0f, 0.024f, 0.255f), new Vector3(0.030f, 0.030f, 0.040f), Quaternion.identity, _matSteel);
+            }
+            else if (def.id == WeaponId.Revolver)
+            {
+                Material revMat = skinMat != null ? skinMat : _matChrome;
+                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.006f, 0.10f), new Vector3(0.050f, 0.036f, 0.24f), Quaternion.identity, revMat);
+                CreateVMPart(PrimitiveType.Cylinder, "Cylinder", root.transform, new Vector3(0f, 0.018f, 0.07f), new Vector3(0.052f, 0.030f, 0.052f), Quaternion.Euler(0f, 0f, 90f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.024f, 0.24f), new Vector3(0.026f, 0.10f, 0.026f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.072f, -0.01f), new Vector3(0.046f, 0.115f, 0.062f), Quaternion.Euler(16f, 0f, 0f), _matWood);
+                CreateVMPart(PrimitiveType.Cube, "Hammer", root.transform, new Vector3(0f, 0.040f, -0.01f), new Vector3(0.012f, 0.020f, 0.018f), Quaternion.Euler(-20f, 0f, 0f), _matSteel);
+            }
+            else if (def.id == WeaponId.SilencedPistol)
+            {
+                Material uspMat = skinMat != null ? skinMat : _matSteel;
+                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.010f, 0.095f), new Vector3(0.045f, 0.032f, 0.235f), Quaternion.identity, uspMat);
+                CreateVMPart(PrimitiveType.Cube, "Slide", root.transform, new Vector3(0f, 0.022f, 0.095f), new Vector3(0.043f, 0.036f, 0.245f), Quaternion.identity, uspMat);
+                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.070f, 0.00f), new Vector3(0.043f, 0.110f, 0.058f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.022f, 0.27f), new Vector3(0.020f, 0.055f, 0.020f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "Suppressor", root.transform, new Vector3(0f, 0.022f, 0.38f), new Vector3(0.034f, 0.085f, 0.034f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+            }
+            else if (def.id == WeaponId.SilencedSMG)
+            {
+                Material smgMat = skinMat != null ? skinMat : _matPolymer;
+                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.13f, -0.12f, 0.04f), new Vector3(0.070f, 0.070f, 0.30f), Quaternion.Euler(18f, 30f, 0f), _matSleeve);
+                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.22f), new Vector3(0.066f, 0.060f, 0.085f), Quaternion.identity, _matGlove);
+                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.006f, 0.10f), new Vector3(0.054f, 0.078f, 0.30f), Quaternion.identity, smgMat);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.005f, -0.13f), new Vector3(0.044f, 0.070f, 0.16f), Quaternion.identity, smgMat);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.018f, 0.34f), new Vector3(0.022f, 0.10f, 0.022f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "Suppressor", root.transform, new Vector3(0f, 0.018f, 0.49f), new Vector3(0.038f, 0.11f, 0.038f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.085f, 0.12f), new Vector3(0.034f, 0.14f, 0.058f), Quaternion.Euler(6f, 0f, 0f), _matSteel);
+            }
+            else if (def.id == WeaponId.Shotgun)
+            {
+                Material shotMat = skinMat != null ? skinMat : _matSteel;
+                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.14f, -0.13f, 0.03f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 32f, 0f), _matSleeve);
+                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity, _matGlove);
+                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.004f, 0.10f), new Vector3(0.060f, 0.076f, 0.30f), Quaternion.identity, shotMat);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.015f, -0.16f), new Vector3(0.050f, 0.082f, 0.24f), Quaternion.identity, _matWood);
+                CreateVMPart(PrimitiveType.Cylinder, "WideBarrel", root.transform, new Vector3(0f, 0.022f, 0.44f), new Vector3(0.038f, 0.22f, 0.038f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Pump", root.transform, new Vector3(0f, -0.018f, 0.34f), new Vector3(0.052f, 0.050f, 0.16f), Quaternion.identity, _matWood);
+                CreateVMPart(PrimitiveType.Cube, "ShellGate", root.transform, new Vector3(0f, -0.040f, 0.08f), new Vector3(0.044f, 0.030f, 0.080f), Quaternion.identity, _matPolymer);
+            }
+            else if (def.id == WeaponId.LMG)
+            {
+                Material lmgMat = skinMat != null ? skinMat : _matSteel;
+                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f), _matSleeve);
+                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity, _matGlove);
+                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.010f, 0.10f), new Vector3(0.064f, 0.090f, 0.34f), Quaternion.identity, lmgMat);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, 0.000f, -0.18f), new Vector3(0.050f, 0.090f, 0.22f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.020f, 0.50f), new Vector3(0.026f, 0.20f, 0.026f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "BoxMag", root.transform, new Vector3(0f, -0.115f, 0.14f), new Vector3(0.085f, 0.14f, 0.11f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "TopCover", root.transform, new Vector3(0f, 0.062f, 0.12f), new Vector3(0.056f, 0.020f, 0.24f), Quaternion.identity, lmgMat);
+                CreateVMPart(PrimitiveType.Cube, "Bipod", root.transform, new Vector3(0f, -0.035f, 0.46f), new Vector3(0.070f, 0.012f, 0.020f), Quaternion.identity, _matSteel);
             }
 
             return root;

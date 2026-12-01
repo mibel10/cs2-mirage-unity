@@ -26,7 +26,7 @@ namespace CS2Prototype.Core
         private Renderer _ledRenderer;
         private Material _bodyMat;
         private Material _ledMat;
-        private float _beepTimer;
+        private C4BipController _bipController;
         private float _ledFlashTimer;
         private bool _defuseStartedSoundPlayed;
 
@@ -73,6 +73,7 @@ namespace CS2Prototype.Core
         {
             _audio = FindFirstObjectByType<ProceduralAudio>();
             TimeRemaining = fuseDuration;
+            _bipController = new C4BipController { isLastTenSeconds = true };
         }
 
         private void Update()
@@ -91,15 +92,16 @@ namespace CS2Prototype.Core
                 return;
             }
 
-            // Accelerating CS2 C4 beep interval
-            float interval = Mathf.Lerp(0.14f, 1.0f, Mathf.Clamp01(TimeRemaining / fuseDuration));
-            _beepTimer -= Time.deltaTime;
-            if (_beepTimer <= 0f)
+            // Accelerating CS2 C4 beep interval driven by C4BipController
+            if (_bipController != null)
             {
-                _beepTimer = interval;
-                _ledFlashTimer = 0.08f;
-                _audio?.PlaySoundAtPoint(SoundType.BombBeep, transform.position, 0.85f);
-                _audio?.PlaySound(SoundType.BombBeep, 0.35f);
+                float beep = _bipController.UpdateBeep(TimeRemaining, Time.deltaTime);
+                if (beep > 0f)
+                {
+                    _ledFlashTimer = 0.08f;
+                    _audio?.PlaySoundAtPoint(SoundType.BombBeep, transform.position, 0.85f);
+                    _audio?.PlaySound(SoundType.BombBeep, 0.35f);
+                }
             }
 
             if (_ledMat != null)
@@ -127,6 +129,7 @@ namespace CS2Prototype.Core
                 {
                     _defuseStartedSoundPlayed = true;
                     _audio?.PlaySound(SoundType.BombDefuseStart, 0.85f);
+                    HandleDefuseAudioCue(started: true);
                 }
 
                 DefuseProgress += dt / defuseDuration;
@@ -141,10 +144,27 @@ namespace CS2Prototype.Core
             }
             else
             {
+                if (IsDefusing)
+                {
+                    HandleDefuseAudioCue(started: false);
+                }
+
                 IsDefusing = false;
                 DefuseProgress = 0f;
                 _defuseStartedSoundPlayed = false;
             }
+        }
+
+        private void HandleDefuseAudioCue(bool started)
+        {
+            Camera cam = Camera.main;
+            if (cam == null) return;
+
+            float distance = Vector3.Distance(cam.transform.position, transform.position);
+            if (!FakeDefuseAudio.IsAudible(distance)) return;
+
+            // Distinctive spatial cue when defuse starts/stops in audible range.
+            _audio?.PlaySoundAtPoint(SoundType.BombDefuseStart, transform.position, started ? 0.9f : 0.7f);
         }
     }
 }

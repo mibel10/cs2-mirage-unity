@@ -7323,6 +7323,9 @@ MonoBehaviour:
   roundDuration: 115
   botsPerRound: 5
   startInMainMenu: 1
+  useUgsNetworking: 0
+  useLegacyNetworkingFallback: 1
+  CurrentGameMode: 0
 --- !u!114 &223387381
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -7335,6 +7338,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: caa6dce964dcda744829a83fe844d29f, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Multiplayer.OnlineMultiplayerManager
+  preferUgsBackend: 0
+  ugsFallbackToLegacy: 1
 --- !u!114 &223387382
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -9634,6 +9639,135 @@ Transform:
   m_Children: []
   m_Father: {fileID: 306976767}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &312549698
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 312549705}
+  - component: {fileID: 312549704}
+  - component: {fileID: 312549703}
+  - component: {fileID: 312549702}
+  - component: {fileID: 312549701}
+  - component: {fileID: 312549700}
+  - component: {fileID: 312549699}
+  m_Layer: 0
+  m_Name: UGS_Runtime
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &312549699
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 312549698}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ab11fdd2f94b5984e8e38d6bb9e7451a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Sessions.UgsHostMigrationService
+  GameManagerObject: {fileID: 223387379}
+  OnlineManagerObject: {fileID: 223387379}
+  autoDiscoverTargets: 1
+  logEvents: 1
+--- !u!114 &312549700
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 312549698}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c0980f07ee620a640b9764329d5458e3, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Matchmaking.UgsWarmupQueueBridge
+  autoEnterTrainingArenaOnSearch: 1
+  defaultChallenge: 0
+  defaultDifficulty: 1
+  autoBindMatchmakingService: 1
+  matchmakingServiceTypeName: CS2Prototype.Network.UGS.Matchmaking.UgsMatchmakingService
+--- !u!114 &312549701
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 312549698}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c13ad85a86e3f964c9453866cf64c983, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Matchmaking.UgsMatchResultReporter
+  endpointUrl: https://ugs-placeholder.example/api/match-results
+  reportOnStart: 0
+  verboseLogging: 1
+--- !u!114 &312549702
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 312549698}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3431350750755384a8bc52767585bdda, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Matchmaking.GameManagerMatchmakingBridge
+  gameManager: {fileID: 223387380}
+  autoStartOnlineMatchOnFound: 1
+--- !u!114 &312549703
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 312549698}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4816a5a0f14fefe428e73bb7bf3fe0fa, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Core.UgsRuntimeInstaller
+--- !u!114 &312549704
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 312549698}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 204e2a8abd8fe874982309291a4b8df7, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Core.UgsBootstrap
+  config:
+    environmentName: production
+    profileName: default
+    useUGSNetworking: 0
+    initializeOnStartup: 1
+    verboseLogging: 0
+--- !u!4 &312549705
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 312549698}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &312741893
 GameObject:
   m_ObjectHideFlags: 0
@@ -10395,6 +10529,15 @@ MonoBehaviour:
   hostOnlineBtn: {fileID: 1387441270}
   joinOnlineBtn: {fileID: 1989770374}
   onlineStatusText: {fileID: 1112994952}
+  lobbyRoomListPresenter: {fileID: 0}
+  createRoomPanelController: {fileID: 0}
+  joinRoomPanelController: {fileID: 0}
+  partyLobbyPanelController: {fileID: 0}
+  ugsCreateRoomBtn: {fileID: 0}
+  ugsJoinRoomBtn: {fileID: 0}
+  ugsRefreshLobbyBtn: {fileID: 0}
+  ugsLeaveLobbyBtn: {fileID: 0}
+  ugsLobbyPanelRoot: {fileID: 0}
   playMapButtons:
   - {fileID: 878500470}
   - {fileID: 776733345}
@@ -10502,6 +10645,8 @@ MonoBehaviour:
   buyScoutBtn: {fileID: 1545479882}
   buyAwpBtn: {fileID: 450970212}
   buyArmorBtn: {fileID: 1472493700}
+  buyHelmetBtn: {fileID: 0}
+  buyFullArmorBtn: {fileID: 0}
   closeBtn: {fileID: 2046711185}
 --- !u!114 &326881527
 MonoBehaviour:
@@ -10563,6 +10708,9 @@ MonoBehaviour:
   tabCtRowsText: {fileID: 1067151601}
   tabTRowsText: {fileID: 1610188803}
   killfeedText: {fileID: 2134578722}
+  voiceHudController: {fileID: 0}
+  scoreboardVoiceController: {fileID: 0}
+  chatPanelController: {fileID: 0}
   radarContainer: {fileID: 1678050631}
   radarPlayerArrow: {fileID: 2036278198}
   radarBombIcon: {fileID: 1055915040}
@@ -16915,6 +17063,7 @@ MonoBehaviour:
   dynamicMode: 1
   idleAlpha: 0.42
   activeAlpha: 0.92
+  opacityMultiplier: 1
 --- !u!1 &539002152
 GameObject:
   m_ObjectHideFlags: 0
@@ -49353,6 +49502,7 @@ MonoBehaviour:
   crouchLerpSpeed: 14
   mouseSensitivity: 2
   maxLookAngle: 88
+  lastHitCaliberPower: 1
 --- !u!143 &1552335851
 CharacterController:
   m_ObjectHideFlags: 0
@@ -67601,6 +67751,7 @@ RectTransform:
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
+  - {fileID: 312549705}
   - {fileID: 1394136953}
   - {fileID: 54080801}
   - {fileID: 2017425339}
