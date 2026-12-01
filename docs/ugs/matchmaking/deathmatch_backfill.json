@@ -1,0 +1,44 @@
+{
+  "name": "deathmatch-backfill",
+  "enabled": true,
+  "maxPlayersPerTicket": 4,
+  "defaultPool": {
+    "name": "deathmatch-backfill-default",
+    "enabled": true,
+    "matchHosting": {
+      "type": "MatchId"
+    },
+    "timeoutSeconds": 45,
+    "matchLogic": {
+      "name": "deathmatch-backfill-default-logic",
+      "backfillEnabled": true,
+      "matchDefinition": {
+        "teams": [
+          {
+            "name": "Players",
+            "teamCount": {
+              "min": 1,
+              "max": 1
+            },
+            "playerCount": {
+              "min": 4,
+              "max": 10,
+              "relaxations": [
+                {
+                  "type": "RangeControl.ReplaceMin",
+                  "atSeconds": 15.0,
+                  "ageType": "Oldest",
+                  "value": 2.0
+                }
+              ]
+            },
+            "teamRules": []
+          }
+        ],
+        "matchRules": []
+      }
+    },
+    "variants": []
+  },
+  "filteredPools": []
+}

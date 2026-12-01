@@ -5,6 +5,7 @@ using CS2Prototype.Audio;
 using CS2Prototype.Core;
 using CS2Prototype.Multiplayer;
 using CS2Prototype.Player;
+using CS2Prototype.UI.UGS;
 using CS2Prototype.Weapons;
 
 namespace CS2Prototype.UI
@@ -48,6 +49,21 @@ namespace CS2Prototype.UI
         public Button hostOnlineBtn;
         public Button joinOnlineBtn;
         public Text onlineStatusText;
+
+        #region UGS Lobby Integration
+        [Header("UGS Lobby Integration")]
+        public LobbyRoomListPresenter lobbyRoomListPresenter;
+        public CreateRoomPanelController createRoomPanelController;
+        public JoinRoomPanelController joinRoomPanelController;
+        public PartyLobbyPanelController partyLobbyPanelController;
+
+        [Header("UGS Lobby Controls (Optional)")]
+        public Button ugsCreateRoomBtn;
+        public Button ugsJoinRoomBtn;
+        public Button ugsRefreshLobbyBtn;
+        public Button ugsLeaveLobbyBtn;
+        public GameObject ugsLobbyPanelRoot;
+        #endregion
 
         [Header("Play Tab Controls")]
         public Button[] playMapButtons;
@@ -133,6 +149,10 @@ namespace CS2Prototype.UI
         private float _orbitAngle;
         private GameAction? _listeningAction;
 
+        private WarmupQueueMachine _warmupQueue;
+        private GameMode _selectedGameMode = GameMode.Competitive;
+        private GameModeRules _selectedGameModeRules;
+
         public bool IsInMenuOrPaused => _inMainMenu || _isPaused;
 
         private void Awake()
@@ -142,6 +162,9 @@ namespace CS2Prototype.UI
             _weaponController = FindFirstObjectByType<WeaponController>();
             _buyMenu = FindFirstObjectByType<BuyMenuController>();
             _audio = FindFirstObjectByType<ProceduralAudio>();
+
+            _warmupQueue = new WarmupQueueMachine();
+            _selectedGameModeRules = GameModeRules.ForMode(_selectedGameMode);
         }
 
         private void Start()
@@ -244,6 +267,10 @@ namespace CS2Prototype.UI
             if (onlineCopyCodeBtn != null) onlineCopyCodeBtn.onClick.AddListener(OnCopyRoomCodeClicked);
             if (onlinePasteCodeBtn != null) onlinePasteCodeBtn.onClick.AddListener(OnPasteRoomCodeClicked);
             if (pauseCopyCodeBtn != null) pauseCopyCodeBtn.onClick.AddListener(OnCopyRoomCodeClicked);
+
+            #region UGS Lobby Integration
+            BindUgsLobbyUi();
+            #endregion
 
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
             if (net != null)
@@ -761,6 +788,150 @@ namespace CS2Prototype.UI
             _gameManager?.StartOnlineMatch(_selectedOnlineTeam);
         }
 
+        #region UGS Lobby Integration
+        private void BindUgsLobbyUi()
+        {
+            if (ugsCreateRoomBtn != null)
+            {
+                ugsCreateRoomBtn.onClick.RemoveListener(OnUgsCreateRoomClicked);
+                ugsCreateRoomBtn.onClick.AddListener(OnUgsCreateRoomClicked);
+            }
+
+            if (ugsJoinRoomBtn != null)
+            {
+                ugsJoinRoomBtn.onClick.RemoveListener(OnUgsJoinRoomClicked);
+                ugsJoinRoomBtn.onClick.AddListener(OnUgsJoinRoomClicked);
+            }
+
+            if (ugsRefreshLobbyBtn != null)
+            {
+                ugsRefreshLobbyBtn.onClick.RemoveListener(OnUgsRefreshLobbyClicked);
+                ugsRefreshLobbyBtn.onClick.AddListener(OnUgsRefreshLobbyClicked);
+            }
+
+            if (ugsLeaveLobbyBtn != null)
+            {
+                ugsLeaveLobbyBtn.onClick.RemoveListener(OnUgsLeaveLobbyClicked);
+                ugsLeaveLobbyBtn.onClick.AddListener(OnUgsLeaveLobbyClicked);
+            }
+
+            // Non-breaking: optional init hook for UGS panel controllers when present.
+            SendUgsPanelMessage(lobbyRoomListPresenter, "BindMainMenu", this);
+            SendUgsPanelMessage(createRoomPanelController, "BindMainMenu", this);
+            SendUgsPanelMessage(joinRoomPanelController, "BindMainMenu", this);
+            SendUgsPanelMessage(partyLobbyPanelController, "BindMainMenu", this);
+        }
+
+        private static void SendUgsPanelMessage(Component panel, string methodName, object arg = null)
+        {
+            if (panel == null || string.IsNullOrEmpty(methodName)) return;
+            if (arg == null) panel.SendMessage(methodName, SendMessageOptions.DontRequireReceiver);
+            else panel.SendMessage(methodName, arg, SendMessageOptions.DontRequireReceiver);
+        }
+
+        private static void SetUgsPanelVisible(Component panel, bool visible)
+        {
+            if (panel == null) return;
+            // Prefer panel-provided show/hide hooks; fall back to GameObject active state.
+            SendUgsPanelMessage(panel, visible ? "ShowPanel" : "HidePanel");
+            if (panel.gameObject.activeSelf != visible)
+                panel.gameObject.SetActive(visible);
+        }
+
+        private void OnUgsCreateRoomClicked()
+        {
+            PlayClick();
+            ShowUgsCreateRoomPanel();
+        }
+
+        private void OnUgsJoinRoomClicked()
+        {
+            PlayClick();
+            ShowUgsJoinRoomPanel();
+        }
+
+        private void OnUgsRefreshLobbyClicked()
+        {
+            PlayClick();
+            SendUgsPanelMessage(lobbyRoomListPresenter, "RefreshList");
+            SendUgsPanelMessage(lobbyRoomListPresenter, "Refresh");
+        }
+
+        private void OnUgsLeaveLobbyClicked()
+        {
+            PlayClick();
+            SendUgsPanelMessage(partyLobbyPanelController, "LeaveLobby");
+            SendUgsPanelMessage(partyLobbyPanelController, "Leave");
+            HideUgsLobbyPanels();
+        }
+
+        public void ShowUgsLobbyRoot(bool show)
+        {
+            if (ugsLobbyPanelRoot != null) ugsLobbyPanelRoot.SetActive(show);
+        }
+
+        public void ShowUgsCreateRoomPanel()
+        {
+            ShowUgsLobbyRoot(true);
+            SetUgsPanelVisible(createRoomPanelController, true);
+            SetUgsPanelVisible(joinRoomPanelController, false);
+        }
+
+        public void ShowUgsJoinRoomPanel()
+        {
+            ShowUgsLobbyRoot(true);
+            SetUgsPanelVisible(joinRoomPanelController, true);
+            SetUgsPanelVisible(createRoomPanelController, false);
+        }
+
+        public void ShowUgsPartyLobbyPanel()
+        {
+            ShowUgsLobbyRoot(true);
+            SetUgsPanelVisible(partyLobbyPanelController, true);
+        }
+
+        public void HideUgsLobbyPanels()
+        {
+            SetUgsPanelVisible(createRoomPanelController, false);
+            SetUgsPanelVisible(joinRoomPanelController, false);
+            SetUgsPanelVisible(partyLobbyPanelController, false);
+            ShowUgsLobbyRoot(false);
+        }
+
+        // Fallback wrappers so UGS lobby controllers can reuse the existing online flow without duplicating it.
+        public void UgsHostFallback(string playerName, string team, string mapId)
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
+            if (net == null) return;
+            if (onlineStatusText != null) onlineStatusText.text = "Criando sala online (aguarde)...";
+            net.StartHostAsync(playerName, team, mapId);
+        }
+
+        public void UgsJoinFallback(string joinCode, string playerName, string team)
+        {
+            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
+            if (net == null) return;
+            if (onlineStatusText != null) onlineStatusText.text = "Conectando à sala...";
+            net.JoinByCodeAsync(joinCode, playerName, team);
+        }
+
+        public string GetSelectedOnlineTeam() => _selectedOnlineTeam;
+        public string GetSelectedMapId()
+        {
+            return (_gameManager != null && _gameManager.ActiveMap != null) ? _gameManager.ActiveMap.mapId : "mirage";
+        }
+
+        public string GetOnlinePlayerName()
+        {
+            return onlineNameInput != null && !string.IsNullOrWhiteSpace(onlineNameInput.text) ? onlineNameInput.text : "Player";
+        }
+
+        public void SetOnlineStatus(string msg)
+        {
+            if (onlineStatusText != null) onlineStatusText.text = msg;
+        }
+        #endregion
+
         private void SetTabHighlight(Button btn, bool active)
         {
             if (btn == null) return;
@@ -802,6 +973,7 @@ namespace CS2Prototype.UI
             _isPaused = false;
             _listeningAction = null;
             Time.timeScale = 1f;
+            HideUgsLobbyPanels();
 
             if (mainMenuRoot != null) mainMenuRoot.SetActive(true);
             if (teamSelectRoot != null) teamSelectRoot.SetActive(false);
@@ -935,6 +1107,73 @@ namespace CS2Prototype.UI
         {
             AudioListener.volume = val;
             if (volumeValueText != null) volumeValueText.text = Mathf.RoundToInt(val * 100f) + "%";
+        }
+
+        public void StartWarmupQueue()
+        {
+            if (_warmupQueue == null)
+                _warmupQueue = new WarmupQueueMachine();
+
+            _warmupQueue.StartSearching();
+            ShowQueueStatus($"WARMUP QUEUE: SEARCHING ({_selectedGameMode})", new Color(0.35f, 0.95f, 0.55f));
+        }
+
+        public void CancelWarmupQueue()
+        {
+            if (_warmupQueue == null)
+                _warmupQueue = new WarmupQueueMachine();
+
+            _warmupQueue.Reset();
+            ShowQueueStatus("WARMUP QUEUE: CANCELLED", new Color(1f, 0.75f, 0.25f));
+        }
+
+        public void SetGameMode(string mode)
+        {
+            if (string.IsNullOrWhiteSpace(mode))
+                return;
+
+            try
+            {
+                object parsed = Enum.Parse(typeof(GameMode), mode, true);
+                if (parsed is GameMode gm)
+                {
+                    SetGameMode((int)gm);
+                    return;
+                }
+            }
+            catch
+            {
+                // Fall through to integer parsing.
+            }
+
+            if (int.TryParse(mode, out int modeInt))
+            {
+                SetGameMode(modeInt);
+                return;
+            }
+
+            ShowQueueStatus($"GAME MODE: INVALID ({mode})", new Color(1f, 0.45f, 0.35f));
+        }
+
+        public void SetGameMode(int mode)
+        {
+            if (!Enum.IsDefined(typeof(GameMode), mode))
+            {
+                ShowQueueStatus($"GAME MODE: INVALID ({mode})", new Color(1f, 0.45f, 0.35f));
+                return;
+            }
+
+            _selectedGameMode = (GameMode)mode;
+            _selectedGameModeRules = GameModeRules.ForMode(_selectedGameMode);
+            if (_gameManager != null) _gameManager.SetGameMode(_selectedGameMode);
+            ShowQueueStatus($"GAME MODE: {_selectedGameMode.ToString().ToUpperInvariant()}", new Color(0.35f, 0.85f, 1f));
+        }
+
+        private void ShowQueueStatus(string message, Color color)
+        {
+            if (onlineStatusText != null) onlineStatusText.text = message;
+            HUDController hud = FindFirstObjectByType<HUDController>();
+            hud?.ShowWarningToast(message, color, 2.5f);
         }
 
         private void PlayClick()

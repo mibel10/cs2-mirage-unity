@@ -11,6 +11,7 @@ using UnityEngine;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
 using CS2Prototype.Core;
+using CS2Prototype.Network.UGS.Core;
 using CS2Prototype.Player;
 using CS2Prototype.UI;
 
@@ -21,7 +22,7 @@ namespace CS2Prototype.Multiplayer
     /// Host creates a room -> gets a CS2-... invite code -> friend pastes code and joins with zero port forwarding or VPN.
     /// Supports reliable UDP messages for CS2 Bomb Defusal rounds, C4 plant/defuse/explosion, hits, kills, and 25 Hz player state.
     /// </summary>
-    public class OnlineMultiplayerManager : MonoBehaviour
+    public class OnlineMultiplayerManager : MonoBehaviour, INetworkGameService
     {
         public static OnlineMultiplayerManager Instance { get; private set; }
 
@@ -52,6 +53,7 @@ namespace CS2Prototype.Multiplayer
 
         private string _lastJoinedInviteCode = "";
         private int _reconnectAttempts;
+        private ReconnectSnapshot _lastReconnectSnapshot;
         private Vector3 _lastSentPos;
         private float _lastSentYaw;
         private float _lastSentHp = -1f;
@@ -62,6 +64,42 @@ namespace CS2Prototype.Multiplayer
         private float _keepAliveStateTimer;
 
         public readonly Dictionary<int, RemotePlayerAvatar> RemotePlayers = new Dictionary<int, RemotePlayerAvatar>();
+        Dictionary<int, RemotePlayerAvatar> INetworkGameService.RemotePlayers => RemotePlayers;
+
+        #region UGS Integration / Fallback Toggle Hooks
+        [Header("UGS Integration / Fallback")]
+        [SerializeField] private bool preferUgsBackend;
+        [SerializeField] private bool ugsFallbackToLegacy = true;
+
+        /// <summary>When true, prefer an injected UGS INetworkGameService over legacy Noray transport.</summary>
+        public bool PreferUgsBackend { get => preferUgsBackend; set => preferUgsBackend = value; }
+        /// <summary>When true, fall back to legacy transport if UGS is preferred but unavailable.</summary>
+        public bool UgsFallbackToLegacy { get => ugsFallbackToLegacy; set => ugsFallbackToLegacy = value; }
+
+        /// <summary>Optional UGS backend service. Injected by integration/bootstrap code.</summary>
+        public INetworkGameService UgsService { get; set; }
+        /// <summary>Optional availability hook for the injected UGS backend.</summary>
+        public Func<bool> UgsAvailabilityHook { get; set; }
+
+        public bool IsUgsBackendAvailable => UgsService != null && (UgsAvailabilityHook?.Invoke() ?? true);
+        public bool ShouldUseUgsBackend => preferUgsBackend && IsUgsBackendAvailable;
+        public bool CanFallbackToLegacy => !preferUgsBackend || ugsFallbackToLegacy;
+        public INetworkGameService ActiveNetworkService => ShouldUseUgsBackend ? UgsService : this;
+
+        public bool TrySelectUgsBackend(out INetworkGameService service)
+        {
+            if (ShouldUseUgsBackend)
+            {
+                service = UgsService;
+                return true;
+            }
+
+            service = null;
+            if (preferUgsBackend && !ugsFallbackToLegacy)
+                Debug.LogWarning("[OnlineMultiplayerManager] UGS backend preferred but unavailable and legacy fallback is disabled.");
+            return false;
+        }
+        #endregion
 
         // Events for UI & GameManager (always fired on Unity main thread)
         public event Action<string> OnHostReady;
@@ -1168,9 +1206,80 @@ namespace CS2Prototype.Multiplayer
             SendToHostOrBroadcast(msg, false);
         }
 
+        public byte[] GetReconnectSnapshotBytes()
+        {
+            if (_lastReconnectSnapshot == null) return null;
+            try { return _lastReconnectSnapshot.ToBytes(); } catch { return null; }
+        }
+
+        public void StoreReconnectSnapshot(ReconnectSnapshot snapshot)
+        {
+            _lastReconnectSnapshot = snapshot;
+        }
+
+        private void StoreReconnectSnapshot(int roundNum, int ctScore, int tScore, float timeRem, bool isFreeze, bool isWarmup, int bombCarrierPeerId, bool bombPlanted, Vector3 bombPos, string bombSite, float bombTimeRem)
+        {
+            _lastReconnectSnapshot = BuildReconnectSnapshot(roundNum, ctScore, tScore, timeRem, isFreeze, isWarmup, bombCarrierPeerId, bombPlanted, bombPos, bombSite, bombTimeRem);
+        }
+
+        private static ReconnectSnapshot BuildReconnectSnapshot(int roundNum, int ctScore, int tScore, float timeRem, bool isFreeze, bool isWarmup, int bombCarrierPeerId, bool bombPlanted, Vector3 bombPos, string bombSite, float bombTimeRem)
+        {
+            return new ReconnectSnapshot
+            {
+                roundNumber = roundNum,
+                ctScore = ctScore,
+                tScore = tScore,
+                timeRemaining = timeRem,
+                isFreeze = isFreeze,
+                isWarmup = isWarmup,
+                bombCarrierPeerId = bombCarrierPeerId,
+                bombPlanted = bombPlanted,
+                bombPosition = bombPos,
+                bombSite = string.IsNullOrEmpty(bombSite) ? "A" : bombSite,
+                bombTimeRemaining = bombTimeRem
+            };
+        }
+
+        private static string EncodeReconnectSnapshotBase64(ReconnectSnapshot snapshot)
+        {
+            if (snapshot == null) return null;
+            try
+            {
+                byte[] bytes = snapshot.ToBytes();
+                return bytes != null && bytes.Length > 0 ? Convert.ToBase64String(bytes) : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static ReconnectSnapshot DecodeReconnectSnapshotBase64(string b64)
+        {
+            if (string.IsNullOrEmpty(b64)) return null;
+            try
+            {
+                byte[] bytes = Convert.FromBase64String(b64);
+                return ReconnectSnapshot.FromBytes(bytes);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void ApplyReconnectSnapshotBasicState(ReconnectSnapshot snapshot)
+        {
+            if (snapshot == null) return;
+            _lastReconnectSnapshot = snapshot;
+            // Basic state is applied by the ROUND_SYNC event flow (GameManager handles round/time/scores).
+            // This hook stores the snapshot for reconnect integration and future consumers.
+        }
+
         public void BroadcastRoundStart(int roundNum, int ctScore, int tScore, float freezeSecs, float roundSecs, int bombCarrierPeerId, bool isWarmup)
         {
             if (!IsHost) return;
+            StoreReconnectSnapshot(roundNum, ctScore, tScore, roundSecs, isFreeze: false, isWarmup, bombCarrierPeerId, false, Vector3.zero, "", 0f);
             string msg = string.Format(CultureInfo.InvariantCulture,
                 "ROUND_START|{0}|{1}|{2}|{3:0.0}|{4:0.0}|{5}|{6}",
                 roundNum, ctScore, tScore, freezeSecs, roundSecs, bombCarrierPeerId, isWarmup ? 1 : 0);
@@ -1187,10 +1296,13 @@ namespace CS2Prototype.Multiplayer
             }
             if (ep == null) return;
 
+            StoreReconnectSnapshot(roundNum, ctScore, tScore, timeRem, isFreeze, isWarmup, bombCarrierPeerId, bombPlanted, bombPos, bombSite, bombTimeRem);
             string msg = string.Format(CultureInfo.InvariantCulture,
                 "ROUND_SYNC|{0}|{1}|{2}|{3:0.00}|{4}|{5}|{6}|{7}|{8:0.00}|{9:0.00}|{10:0.00}|{11}|{12:0.00}",
                 roundNum, ctScore, tScore, timeRem, isFreeze ? 1 : 0, isWarmup ? 1 : 0, bombCarrierPeerId,
                 bombPlanted ? 1 : 0, bombPos.x, bombPos.y, bombPos.z, string.IsNullOrEmpty(bombSite) ? "A" : bombSite, bombTimeRem);
+            string snapB64 = EncodeReconnectSnapshotBase64(_lastReconnectSnapshot);
+            if (!string.IsNullOrEmpty(snapB64)) msg += "|" + snapB64;
             SendReliableToEndpoint(ep, msg);
         }
 
@@ -1512,6 +1624,12 @@ namespace CS2Prototype.Multiplayer
                         Vector3 bPos = new Vector3(ParseF(p[9]), ParseF(p[10]), ParseF(p[11]));
                         string bSite = p[12];
                         float bTime = ParseF(p[13]);
+                        ReconnectSnapshot snap = (p.Length >= 15) ? DecodeReconnectSnapshotBase64(p[14]) : null;
+                        if (snap == null)
+                        {
+                            snap = BuildReconnectSnapshot(rNum, ctS, tS, timeRem, isFreeze, isWarmup, carrierId, bombPlanted, bPos, bSite, bTime);
+                        }
+                        ApplyReconnectSnapshotBasicState(snap);
                         OnRoundSyncReceived?.Invoke(rNum, ctS, tS, timeRem, isFreeze, isWarmup, carrierId, bombPlanted, bPos, bSite, bTime);
                     }
                     break;

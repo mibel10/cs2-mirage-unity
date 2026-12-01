@@ -1,5 +1,13 @@
 {
   "dependencies": {
+    "com.unity.services.core": "1.14.0",
+    "com.unity.services.authentication": "3.4.1",
+    "com.unity.services.multiplayer": "1.1.3",
+    "com.unity.services.matchmaker": "1.1.5",
+    "com.unity.services.qos": "1.3.0",
+    "com.unity.services.vivox": "16.6.0",
+    "com.unity.netcode.gameobjects": "1.12.0",
+    "com.unity.transport": "2.4.0",
     "com.unity.ugui": "2.0.0",
     "com.unity.multiplayer.center": "1.0.1",
     "com.unity.modules.accessibility": "1.0.0",

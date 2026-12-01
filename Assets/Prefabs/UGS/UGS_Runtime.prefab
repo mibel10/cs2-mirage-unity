@@ -1,0 +1,131 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &4298026336618623184
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 4210608723959844766}
+  - component: {fileID: 5313043121634605766}
+  - component: {fileID: 523457351528053689}
+  - component: {fileID: 40029387829442201}
+  - component: {fileID: 4103497636897947976}
+  - component: {fileID: 8556325976424648660}
+  - component: {fileID: 5407123317768933738}
+  m_Layer: 0
+  m_Name: UGS_Runtime
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &4210608723959844766
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &5313043121634605766
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 204e2a8abd8fe874982309291a4b8df7, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Core.UgsBootstrap
+  config:
+    environmentName: production
+    profileName: default
+    useUGSNetworking: 0
+    initializeOnStartup: 1
+    verboseLogging: 0
+--- !u!114 &523457351528053689
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4816a5a0f14fefe428e73bb7bf3fe0fa, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Core.UgsRuntimeInstaller
+--- !u!114 &40029387829442201
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3431350750755384a8bc52767585bdda, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Matchmaking.GameManagerMatchmakingBridge
+  gameManager: {fileID: 0}
+  autoStartOnlineMatchOnFound: 1
+--- !u!114 &4103497636897947976
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c13ad85a86e3f964c9453866cf64c983, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Matchmaking.UgsMatchResultReporter
+  endpointUrl: https://ugs-placeholder.example/api/match-results
+  reportOnStart: 0
+  verboseLogging: 1
+--- !u!114 &8556325976424648660
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c0980f07ee620a640b9764329d5458e3, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Matchmaking.UgsWarmupQueueBridge
+  autoEnterTrainingArenaOnSearch: 1
+  defaultChallenge: 0
+  defaultDifficulty: 1
+  autoBindMatchmakingService: 1
+  matchmakingServiceTypeName: CS2Prototype.Network.UGS.Matchmaking.UgsMatchmakingService
+--- !u!114 &5407123317768933738
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ab11fdd2f94b5984e8e38d6bb9e7451a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Sessions.UgsHostMigrationService
+  GameManagerObject: {fileID: 0}
+  OnlineManagerObject: {fileID: 0}
+  autoDiscoverTargets: 1
+  logEvents: 1

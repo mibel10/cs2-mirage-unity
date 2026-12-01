@@ -1,0 +1,48 @@
+{
+  "name": "competitive-5v5",
+  "enabled": true,
+  "maxPlayersPerTicket": 5,
+  "defaultPool": {
+    "name": "competitive-5v5-default",
+    "enabled": true,
+    "matchHosting": {
+      "type": "MatchId"
+    },
+    "timeoutSeconds": 90,
+    "matchLogic": {
+      "name": "competitive-5v5-default-logic",
+      "backfillEnabled": false,
+      "matchDefinition": {
+        "teams": [
+          {
+            "name": "CounterTerrorists",
+            "teamCount": {
+              "min": 1,
+              "max": 1
+            },
+            "playerCount": {
+              "min": 5,
+              "max": 5
+            },
+            "teamRules": []
+          },
+          {
+            "name": "Terrorists",
+            "teamCount": {
+              "min": 1,
+              "max": 1
+            },
+            "playerCount": {
+              "min": 5,
+              "max": 5
+            },
+            "teamRules": []
+          }
+        ],
+        "matchRules": []
+      }
+    },
+    "variants": []
+  },
+  "filteredPools": []
+}
