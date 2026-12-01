@@ -26,9 +26,11 @@ namespace CS2Prototype.Editor.UGS
         {
             "com.unity.services.core",
             "com.unity.services.authentication",
-            "com.unity.services.economy",
-            "com.unity.services.cloudsave",
-            "com.unity.services.cloudcode"
+            "com.unity.services.multiplayer",
+            "com.unity.services.qos",
+            "com.unity.services.vivox",
+            "com.unity.transport",
+            "com.unity.netcode.gameobjects"
         };
 
         private static readonly string[] OptionalPackages =
@@ -36,9 +38,60 @@ namespace CS2Prototype.Editor.UGS
             "com.unity.services.analytics",
             "com.unity.remote-config",
             "com.unity.services.leaderboards",
-            "com.unity.services.lobby",
-            "com.unity.services.relay"
+            "com.unity.services.economy",
+            "com.unity.services.cloudsave",
+            "com.unity.services.cloudcode"
         };
+
+        private static readonly string[] RequiredUgsDefines =
+        {
+            "UNITY_SERVICES_CORE",
+            "UNITY_SERVICES_AUTHENTICATION",
+            "UNITY_SERVICES_MULTIPLAYER",
+            "UNITY_SERVICES_MATCHMAKER",
+            "UNITY_SERVICES_RELAY",
+            "UNITY_SERVICES_QOS",
+            "UNITY_NETWORKING_TRANSPORT",
+            "UNITY_SERVICES_VIVOX",
+            "VIVOX",
+            "UGS_ENABLED"
+        };
+
+        [MenuItem(MenuRoot + "Apply UGS Scripting Defines")]
+        public static void ApplyUgsScriptingDefines()
+        {
+            NamedBuildTarget[] targets =
+            {
+                NamedBuildTarget.Standalone,
+                NamedBuildTarget.Android
+            };
+
+            foreach (NamedBuildTarget target in targets)
+            {
+                string current = PlayerSettings.GetScriptingDefineSymbols(target);
+                HashSet<string> set = ParseDefines(current);
+                bool changed = false;
+
+                foreach (string define in RequiredUgsDefines)
+                {
+                    if (set.Add(define))
+                        changed = true;
+                }
+
+                if (changed)
+                {
+                    string updated = string.Join(";", set.OrderBy(s => s, StringComparer.Ordinal));
+                    PlayerSettings.SetScriptingDefineSymbols(target, updated);
+                    Debug.Log($"[UGS] Updated scripting defines for {target.TargetName}: {updated}");
+                }
+                else
+                {
+                    Debug.Log($"[UGS] Scripting defines already present for {target.TargetName}.");
+                }
+            }
+
+            AssetDatabase.SaveAssets();
+        }
 
         [MenuItem(MenuRoot + "Validate UGS Setup")]
         public static void ValidateUgsSetup()
@@ -74,10 +127,13 @@ namespace CS2Prototype.Editor.UGS
                 Debug.Log(report.ToString());
             }
 
-            EditorUtility.DisplayDialog(
-                "UGS Setup Validation",
-                $"Validation complete.\n\nErrors: {errors}\nWarnings: {warnings}\n\nSee Console for full report.",
-                "OK");
+            if (!Application.isBatchMode)
+            {
+                EditorUtility.DisplayDialog(
+                    "UGS Setup Validation",
+                    $"Validation complete.\n\nErrors: {errors}\nWarnings: {warnings}\n\nSee Console for full report.",
+                    "OK");
+            }
         }
 
         [MenuItem(MenuRoot + "Create Default UgsConfig Asset")]
@@ -89,10 +145,13 @@ namespace CS2Prototype.Editor.UGS
                 Debug.LogWarning(
                     "[UGS] UgsConfig ScriptableObject type was not found in loaded assemblies. " +
                     "Create a UgsConfig ScriptableObject class first, then rerun this command.");
-                EditorUtility.DisplayDialog(
-                    "UGS Config",
-                    "UgsConfig ScriptableObject type not found.\n\nCreate a UgsConfig class that inherits from ScriptableObject, then try again.",
-                    "OK");
+                if (!Application.isBatchMode)
+                {
+                    EditorUtility.DisplayDialog(
+                        "UGS Config",
+                        "UgsConfig ScriptableObject type not found.\n\nCreate a UgsConfig class that inherits from ScriptableObject, then try again.",
+                        "OK");
+                }
                 return;
             }
 
@@ -107,7 +166,8 @@ namespace CS2Prototype.Editor.UGS
             {
                 Debug.Log($"[UGS] UgsConfig asset already exists at: {existingPath}");
                 Selection.activeObject = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(existingPath);
-                EditorUtility.DisplayDialog("UGS Config", $"UgsConfig asset already exists:\n{existingPath}", "OK");
+                if (!Application.isBatchMode)
+                    EditorUtility.DisplayDialog("UGS Config", $"UgsConfig asset already exists:\n{existingPath}", "OK");
                 return;
             }
 
@@ -128,7 +188,8 @@ namespace CS2Prototype.Editor.UGS
                 AssetDatabase.Refresh();
                 Selection.activeObject = instance;
                 Debug.Log($"[UGS] Created default UgsConfig asset at: {DefaultUgsConfigPath}");
-                EditorUtility.DisplayDialog("UGS Config", $"Created default UgsConfig asset:\n{DefaultUgsConfigPath}", "OK");
+                if (!Application.isBatchMode)
+                    EditorUtility.DisplayDialog("UGS Config", $"Created default UgsConfig asset:\n{DefaultUgsConfigPath}", "OK");
             }
             catch (Exception ex)
             {

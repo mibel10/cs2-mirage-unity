@@ -32,7 +32,6 @@ namespace CS2Prototype.Editor.UGS
             "com.unity.services.core",
             "com.unity.services.authentication",
             "com.unity.services.multiplayer",
-            "com.unity.services.matchmaker",
             "com.unity.services.qos",
             "com.unity.services.vivox"
         };
@@ -47,7 +46,11 @@ namespace CS2Prototype.Editor.UGS
             "CS2Prototype.Network.UGS.Matchmaking.UgsQueueCatalog",
             "CS2Prototype.Network.UGS.Relay.UgsRelayService",
             "CS2Prototype.Network.UGS.Sessions.UgsSessionCreateService",
+            "CS2Prototype.Network.UGS.Sessions.UgsLobbyFlowCoordinator",
             "CS2Prototype.Network.UGS.Vivox.VivoxVoiceService",
+            "CS2Prototype.Network.UGS.Vivox.UgsVivoxCoordinator",
+            "CS2Prototype.Network.UGS.Core.UgsNetworkGameService",
+            "CS2Prototype.UI.UGS.LobbyRoomListRowView",
             "CS2Prototype.Multiplayer.UgsLegacyNetworkBridge"
         };
 
@@ -118,12 +121,15 @@ namespace CS2Prototype.Editor.UGS
                 Debug.LogError(report);
             }
 
-            EditorUtility.DisplayDialog(
-                "UGS Integration Validation",
-                result.Success
-                    ? $"PASS\n\n{result.Passes.Count}/{result.Total} checks passed.\nWarnings: {result.Warnings.Count}\n\nSee Console for details."
-                    : $"FAIL\n\n{result.Passes.Count}/{result.Total} checks passed.\nFailures: {result.Failures.Count}\nWarnings: {result.Warnings.Count}\n\nSee Console for details.",
-                "OK");
+            if (!Application.isBatchMode)
+            {
+                EditorUtility.DisplayDialog(
+                    "UGS Integration Validation",
+                    result.Success
+                        ? $"PASS\n\n{result.Passes.Count}/{result.Total} checks passed.\nWarnings: {result.Warnings.Count}\n\nSee Console for details."
+                        : $"FAIL\n\n{result.Passes.Count}/{result.Total} checks passed.\nFailures: {result.Failures.Count}\nWarnings: {result.Warnings.Count}\n\nSee Console for details.",
+                    "OK");
+            }
         }
 
         public static ValidationResult RunValidation()
@@ -139,6 +145,7 @@ namespace CS2Prototype.Editor.UGS
             ValidateUgsSetupValidatorContract(result);
             ValidateUgsAuthServiceContract(result);
             ValidateUgsMatchmakerServiceContract(result);
+            ValidateRuntimeDefaultsAndSecurity(result);
 
             return result;
         }
@@ -571,6 +578,32 @@ namespace CS2Prototype.Editor.UGS
             {
                 result.Failures.Add($"UgsMatchmakerService contract validation threw exception: {ex.Message}");
             }
+        }
+
+        private static void ValidateRuntimeDefaultsAndSecurity(ValidationResult result)
+        {
+            CheckEqual(result, "UgsConfig.DefaultEnvironment is production", UgsConfig.ProductionEnvironment, UgsConfig.DefaultEnvironment);
+
+            var stt = new CS2Prototype.Network.UGS.Vivox.VivoxSpeechToTextService();
+            CheckEqual(result, "VivoxSpeechToTextService default IsEnabled is false", false, stt.IsEnabled);
+
+            Type authType = typeof(CS2Prototype.Network.UGS.Auth.UgsAuthService);
+            AssertInstanceMethodExists(result, authType, "SignUpWithUsernamePasswordAsync");
+            AssertInstanceMethodExists(result, authType, "SignInWithUsernamePasswordAsync");
+
+            var validator = new CS2Prototype.Network.UGS.Security.HostAuthorityValidator();
+            var invalidPurchase = CS2Prototype.Network.UGS.Security.PurchaseValidationRequest.CreateDefault(1, "ak47", 2700, 800);
+            var purchaseResult = validator.ValidatePurchase(invalidPurchase);
+            CheckEqual(result, "HostAuthorityValidator rejects insufficient money purchase", false, purchaseResult.IsAccepted);
+
+            var rateLimiter = new CS2Prototype.Network.UGS.Security.NetworkRateLimiter();
+            rateLimiter.SetRule("test_action", CS2Prototype.Network.UGS.Security.NetworkRateLimitRule.PerWindow(1, 10.0));
+            bool firstAllowed = rateLimiter.TryConsume("peer1", "test_action").Allowed;
+            bool secondAllowed = rateLimiter.TryConsume("peer1", "test_action").Allowed;
+            if (firstAllowed && !secondAllowed)
+                result.Passes.Add("NetworkRateLimiter enforces burst window limit");
+            else
+                result.Failures.Add($"NetworkRateLimiter burst check failed (first={firstAllowed}, second={secondAllowed})");
         }
 
         private static void CheckMenuItem(ValidationResult result, Type type, string methodName, string expectedMenuPath)

@@ -35,10 +35,13 @@ namespace CS2Prototype.Editor.UGS
 
             var created = new List<string>
             {
+                BuildAuthPanelPrefab(),
                 BuildLobbyRoomListPrefab(),
                 BuildCreateRoomPanelPrefab(),
                 BuildJoinRoomPanelPrefab(),
-                BuildMatchmakingPanelPrefab()
+                BuildPartyLobbyPanelPrefab(),
+                BuildMatchmakingPanelPrefab(),
+                BuildMatchFoundPanelPrefab()
             };
 
             AssetDatabase.SaveAssets();
@@ -46,7 +49,8 @@ namespace CS2Prototype.Editor.UGS
 
             string message = "Built UGS lobby UI prefabs:\n" + string.Join("\n", created);
             Debug.Log("[UgsLobbyUiBuilder] " + message);
-            EditorUtility.DisplayDialog("UGS Lobby UI Builder", message, "OK");
+            if (!Application.isBatchMode)
+                EditorUtility.DisplayDialog("UGS Lobby UI Builder", message, "OK");
         }
 
         [MenuItem(MenuRoot + "Build Lobby Room List Prefab")]
@@ -87,7 +91,8 @@ namespace CS2Prototype.Editor.UGS
             AssetDatabase.Refresh();
             string message = "Built prefabs:\n" + string.Join("\n", paths);
             Debug.Log("[UgsLobbyUiBuilder] " + message);
-            EditorUtility.DisplayDialog("UGS Lobby UI Builder", message, "OK");
+            if (!Application.isBatchMode)
+                EditorUtility.DisplayDialog("UGS Lobby UI Builder", message, "OK");
         }
 
         private static string BuildLobbyRoomListPrefab()
@@ -270,6 +275,124 @@ namespace CS2Prototype.Editor.UGS
                 so.ApplyModifiedPropertiesWithoutUndo();
 
                 return SavePrefab(root, "JoinRoomPanel.prefab");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        private static string BuildAuthPanelPrefab()
+        {
+            GameObject root = CreatePanelRoot("AuthPanel", new Vector2(560f, 440f));
+            try
+            {
+                CreateHeader(root.transform, "Account / UGS Auth");
+
+                InputField username = CreateLabeledInput(root.transform, "Username", "Username", new Vector2(40f, -90f), new Vector2(-40f, -124f));
+                InputField password = CreateLabeledInput(root.transform, "Password", "Password", new Vector2(40f, -160f), new Vector2(-40f, -194f));
+                password.contentType = InputField.ContentType.Password;
+                InputField displayName = CreateLabeledInput(root.transform, "DisplayName", "Display Name (Optional)", new Vector2(40f, -230f), new Vector2(-40f, -264f));
+
+                Button signInBtn = CreateButton(root.transform, "SignInButton", "SIGN IN", new Vector2(40f, 70f), new Vector2(180f, 118f), ButtonColor);
+                Button signUpBtn = CreateButton(root.transform, "SignUpButton", "SIGN UP", new Vector2(195f, 70f), new Vector2(335f, 118f), SecondaryButtonColor);
+                Button anonBtn = CreateButton(root.transform, "AnonymousButton", "GUEST", new Vector2(350f, 70f), new Vector2(520f, 118f), SecondaryButtonColor);
+                Text status = CreateStatusText(root.transform, "StatusText", new Vector2(40f, 20f), new Vector2(-40f, 54f));
+
+                UgsAuthPanelController controller = root.AddComponent<UgsAuthPanelController>();
+                controller.usernameInput = username;
+                controller.passwordInput = password;
+                controller.displayNameInput = displayName;
+                controller.signUpBtn = signUpBtn;
+                controller.signInBtn = signInBtn;
+                controller.anonymousBtn = anonBtn;
+                controller.statusText = status;
+
+                return SavePrefab(root, "AuthPanel.prefab");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        private static string BuildPartyLobbyPanelPrefab()
+        {
+            GameObject root = CreatePanelRoot("PartyLobbyPanel", new Vector2(640f, 460f));
+            try
+            {
+                CreateHeader(root.transform, "Party Lobby");
+
+                Text memberList = CreateTextObject("MemberListText", root.transform, "No party members yet.", 16, LabelColor, TextAnchor.UpperLeft).GetComponent<Text>();
+                SetAnchored(memberList.GetComponent<RectTransform>(), new Vector2(40f, -84f), new Vector2(600f, -230f));
+
+                Text inviteCodeText = CreateTextObject("InviteCodeText", root.transform, "Code: -", 16, HeaderColor, TextAnchor.MiddleLeft).GetComponent<Text>();
+                SetAnchored(inviteCodeText.GetComponent<RectTransform>(), new Vector2(40f, -244f), new Vector2(340f, -274f));
+
+                InputField joinCodeInput = CreateLabeledInput(root.transform, "JoinPartyCode", "Party Code", new Vector2(40f, -290f), new Vector2(-220f, -324f));
+                Button joinByCodeBtn = CreateButton(root.transform, "JoinPartyButton", "JOIN", new Vector2(430f, 120f), new Vector2(600f, 158f), SecondaryButtonColor);
+
+                Button createPartyBtn = CreateButton(root.transform, "CreatePartyButton", "CREATE PARTY", new Vector2(40f, 64f), new Vector2(210f, 110f), SecondaryButtonColor);
+                Button readyBtn = CreateButton(root.transform, "ReadyButton", "READY", new Vector2(225f, 64f), new Vector2(395f, 110f), ButtonColor);
+                Button startBtn = CreateButton(root.transform, "StartMatchButton", "START", new Vector2(410f, 64f), new Vector2(580f, 110f), ButtonColor);
+                Text readyBtnText = readyBtn.GetComponentInChildren<Text>();
+                Text startBtnText = startBtn.GetComponentInChildren<Text>();
+                Text readyStatus = CreateStatusText(root.transform, "ReadyStatusText", new Vector2(40f, 34f), new Vector2(320f, 58f));
+                Text status = CreateStatusText(root.transform, "StatusText", new Vector2(40f, 10f), new Vector2(-40f, 34f));
+
+                PartyLobbyPanelController controller = root.AddComponent<PartyLobbyPanelController>();
+                SerializedObject so = new SerializedObject(controller);
+                so.FindProperty("memberListText").objectReferenceValue = memberList;
+                so.FindProperty("inviteCodeText").objectReferenceValue = inviteCodeText;
+                so.FindProperty("joinCodeInputField").objectReferenceValue = joinCodeInput;
+                so.FindProperty("joinByCodeButton").objectReferenceValue = joinByCodeBtn;
+                so.FindProperty("createPartyButton").objectReferenceValue = createPartyBtn;
+                so.FindProperty("readyButton").objectReferenceValue = readyBtn;
+                so.FindProperty("readyButtonText").objectReferenceValue = readyBtnText;
+                so.FindProperty("readyStatusText").objectReferenceValue = readyStatus;
+                so.FindProperty("startButton").objectReferenceValue = startBtn;
+                so.FindProperty("startButtonText").objectReferenceValue = startBtnText;
+                so.FindProperty("statusText").objectReferenceValue = status;
+                so.ApplyModifiedPropertiesWithoutUndo();
+
+                return SavePrefab(root, "PartyLobbyPanel.prefab");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        private static string BuildMatchFoundPanelPrefab()
+        {
+            GameObject root = CreatePanelRoot("MatchFoundPanel", new Vector2(460f, 280f));
+            try
+            {
+                Text title = CreateTextObject("TitleText", root.transform, "MATCH FOUND", 26, HeaderColor, TextAnchor.MiddleCenter).GetComponent<Text>();
+                SetAnchored(title.GetComponent<RectTransform>(), new Vector2(30f, -24f), new Vector2(430f, -64f));
+
+                Text status = CreateTextObject("StatusText", root.transform, "Waiting for players...", 16, LabelColor, TextAnchor.MiddleCenter).GetComponent<Text>();
+                SetAnchored(status.GetComponent<RectTransform>(), new Vector2(30f, -74f), new Vector2(430f, -108f));
+
+                Text timer = CreateTextObject("TimerText", root.transform, "10s", 22, HeaderColor, TextAnchor.MiddleCenter).GetComponent<Text>();
+                SetAnchored(timer.GetComponent<RectTransform>(), new Vector2(30f, -114f), new Vector2(430f, -148f));
+
+                Button acceptBtn = CreateButton(root.transform, "AcceptButton", "ACCEPT", new Vector2(50f, 36f), new Vector2(220f, 88f), ButtonColor);
+                Button declineBtn = CreateButton(root.transform, "DeclineButton", "DECLINE", new Vector2(240f, 36f), new Vector2(410f, 88f), SecondaryButtonColor);
+                Text acceptBtnText = acceptBtn.GetComponentInChildren<Text>();
+
+                MatchFoundPanelController controller = root.AddComponent<MatchFoundPanelController>();
+                SerializedObject so = new SerializedObject(controller);
+                so.FindProperty("panelRoot").objectReferenceValue = root;
+                so.FindProperty("titleText").objectReferenceValue = title;
+                so.FindProperty("statusText").objectReferenceValue = status;
+                so.FindProperty("timerText").objectReferenceValue = timer;
+                so.FindProperty("acceptButtonText").objectReferenceValue = acceptBtnText;
+                so.FindProperty("acceptButton").objectReferenceValue = acceptBtn;
+                so.FindProperty("declineButton").objectReferenceValue = declineBtn;
+                so.ApplyModifiedPropertiesWithoutUndo();
+
+                return SavePrefab(root, "MatchFoundPanel.prefab");
             }
             finally
             {

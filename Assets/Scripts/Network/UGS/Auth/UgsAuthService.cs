@@ -4,6 +4,7 @@ using UnityEngine;
 
 #if UNITY_SERVICES_AUTHENTICATION
 using Unity.Services.Authentication;
+using Unity.Services.Core;
 #endif
 
 namespace CS2Prototype.Network.UGS.Auth
@@ -28,8 +29,37 @@ namespace CS2Prototype.Network.UGS.Auth
 #if UNITY_SERVICES_AUTHENTICATION
         private bool _eventsSubscribed;
 
+        private static bool IsCoreInitialized()
+        {
+            try
+            {
+                return UnityServices.State == ServicesInitializationState.Initialized;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool TryGetAuthService(out IAuthenticationService service)
+        {
+            service = null;
+            if (!IsCoreInitialized())
+                return false;
+
+            try
+            {
+                service = AuthenticationService.Instance;
+                return service != null;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         /// <summary>Whether the player is currently signed in.</summary>
-        public bool IsSignedIn => AuthenticationService.Instance != null && AuthenticationService.Instance.IsSignedIn;
+        public bool IsSignedIn => TryGetAuthService(out IAuthenticationService auth) && auth.IsSignedIn;
 
         /// <summary>The current player's ID, or empty string when not signed in.</summary>
         public string PlayerId
@@ -76,22 +106,22 @@ namespace CS2Prototype.Network.UGS.Auth
         {
             try
             {
-                if (AuthenticationService.Instance == null)
+                if (!TryGetAuthService(out IAuthenticationService auth))
                 {
-                    const string message = "AuthenticationService.Instance is null. Ensure Unity Services are initialized.";
+                    const string message = "AuthenticationService.Instance is unavailable. Ensure Unity Services are initialized.";
                     Debug.LogError($"[UgsAuthService] {message}");
                     SignInFailed?.Invoke(message);
                     return false;
                 }
 
-                if (AuthenticationService.Instance.IsSignedIn)
+                if (auth.IsSignedIn)
                 {
                     Debug.Log("[UgsAuthService] Already signed in.");
                     return true;
                 }
 
                 SubscribeToAuthEvents();
-                await AuthenticationService.Instance.SignInAnonymouslyAsync();
+                await auth.SignInAnonymouslyAsync();
 
                 Debug.Log($"[UgsAuthService] Signed in anonymously. PlayerId={PlayerId}");
                 SignedIn?.Invoke();
@@ -171,15 +201,15 @@ namespace CS2Prototype.Network.UGS.Auth
         {
             try
             {
-                if (AuthenticationService.Instance == null)
+                if (!TryGetAuthService(out IAuthenticationService auth))
                 {
-                    const string message = "AuthenticationService.Instance is null. Ensure Unity Services are initialized.";
+                    const string message = "AuthenticationService.Instance is unavailable. Ensure Unity Services are initialized.";
                     Debug.LogError($"[UgsAuthService] {message}");
                     SignInFailed?.Invoke(message);
                     return false;
                 }
 
-                if (AuthenticationService.Instance.IsSignedIn)
+                if (auth.IsSignedIn)
                 {
                     Debug.Log("[UgsAuthService] Already signed in.");
                     return true;
@@ -194,7 +224,7 @@ namespace CS2Prototype.Network.UGS.Auth
                 }
 
                 SubscribeToAuthEvents();
-                await AuthenticationService.Instance.SignUpWithUsernamePasswordAsync(username.Trim(), password);
+                await auth.SignUpWithUsernamePasswordAsync(username.Trim(), password);
                 Debug.Log($"[UgsAuthService] Signed up with username/password. PlayerId={PlayerId}");
                 SignedIn?.Invoke();
                 return true;
@@ -226,15 +256,15 @@ namespace CS2Prototype.Network.UGS.Auth
         {
             try
             {
-                if (AuthenticationService.Instance == null)
+                if (!TryGetAuthService(out IAuthenticationService auth))
                 {
-                    const string message = "AuthenticationService.Instance is null. Ensure Unity Services are initialized.";
+                    const string message = "AuthenticationService.Instance is unavailable. Ensure Unity Services are initialized.";
                     Debug.LogError($"[UgsAuthService] {message}");
                     SignInFailed?.Invoke(message);
                     return false;
                 }
 
-                if (AuthenticationService.Instance.IsSignedIn)
+                if (auth.IsSignedIn)
                 {
                     Debug.Log("[UgsAuthService] Already signed in.");
                     return true;
@@ -249,7 +279,7 @@ namespace CS2Prototype.Network.UGS.Auth
                 }
 
                 SubscribeToAuthEvents();
-                await AuthenticationService.Instance.SignInWithUsernamePasswordAsync(username.Trim(), password);
+                await auth.SignInWithUsernamePasswordAsync(username.Trim(), password);
                 Debug.Log($"[UgsAuthService] Signed in with username/password. PlayerId={PlayerId}");
                 SignedIn?.Invoke();
                 return true;

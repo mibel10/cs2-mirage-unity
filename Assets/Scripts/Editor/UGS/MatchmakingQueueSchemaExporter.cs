@@ -29,7 +29,8 @@ namespace CS2Prototype.Editor.UGS
             AssetDatabase.Refresh();
             string message = "Exported matchmaking queue schemas:\n" + string.Join("\n", results);
             Debug.Log("[UGS Matchmaking] " + message);
-            EditorUtility.DisplayDialog("Matchmaking Queue Export", message, "OK");
+            if (!Application.isBatchMode)
+                EditorUtility.DisplayDialog("Matchmaking Queue Export", message, "OK");
         }
 
         [MenuItem(MenuRoot + "Export Premier 5v5")]
@@ -61,7 +62,8 @@ namespace CS2Prototype.Editor.UGS
             string path = ExportQueue(queue, fileName);
             AssetDatabase.Refresh();
             Debug.Log($"[UGS Matchmaking] Exported queue schema: {path}");
-            EditorUtility.DisplayDialog("Matchmaking Queue Export", $"Exported:\n{path}", "OK");
+            if (!Application.isBatchMode)
+                EditorUtility.DisplayDialog("Matchmaking Queue Export", $"Exported:\n{path}", "OK");
         }
 
         private static string ExportQueue(Dictionary<string, object> queue, string fileName)

@@ -36,6 +36,12 @@ namespace CS2Prototype.Network.UGS.Core
 
         private static bool IsUgsNetworkingEnabled()
         {
+            if (UgsBootstrap.ActiveConfig != null && UgsBootstrap.ActiveConfig.UseUGSNetworking)
+                return true;
+
+            if (UgsBootstrap.Instance != null && UgsBootstrap.Instance.Config != null && UgsBootstrap.Instance.Config.UseUGSNetworking)
+                return true;
+
             try
             {
                 Type configType = FindType("CS2Prototype.Network.UGS.Core.UgsConfig") ?? FindType("UgsConfig");

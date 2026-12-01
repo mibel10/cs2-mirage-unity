@@ -49,8 +49,13 @@ namespace CS2Prototype.Network.UGS.Core
 
         private static bool IsUgsNetworkingEnabled()
         {
-            // Compile-safe lookup: UgsConfig may be introduced by another agent/wave.
-            // Expected shape: static bool/property/field named UseUGSNetworking.
+            if (UgsBootstrap.ActiveConfig != null && UgsBootstrap.ActiveConfig.UseUGSNetworking)
+                return true;
+
+            if (UgsBootstrap.Instance != null && UgsBootstrap.Instance.Config != null && UgsBootstrap.Instance.Config.UseUGSNetworking)
+                return true;
+
+            // Compile-safe lookup: UgsConfig may also expose a static UseUGSNetworking flag.
             Type configType = Type.GetType("CS2Prototype.Network.UGS.Core.UgsConfig, Assembly-CSharp")
                 ?? Type.GetType("CS2Prototype.Network.UGS.Core.UgsConfig");
 

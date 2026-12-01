@@ -104,3 +104,17 @@ Minimal compile fixes only:
 - **Working tree is dirty:** Repo contains many pre-existing modified/untracked files from prior waves; this QA pass did not clean or restructure them.
 - **Test scope:** `CompetitiveTestSuite` covers targeted competitive/math/scene/feature checks; it is not a full end-to-end UGS live-service validation (Auth/Relay/Matchmaking/Vivox/Sessions require configured UGS project/services and runtime credentials).
 - **UGS live validation pending:** Dashboard/service configuration, real network flows, host migration, and Vivox end-to-end behavior should be validated in a configured UGS environment per `docs/ugs/UGS_RUNBOOK.md` and `docs/ugs/UGS_DASHBOARD_SETUP.md`.
+
+---
+
+## Integration & Scene Wiring Pass (2026-12-01, Real SDKs Enabled)
+
+- **Defines enabled (`Standalone` & `Android`):** `UGS_ENABLED`, `UNITY_SERVICES_CORE`, `UNITY_SERVICES_AUTHENTICATION`, `UNITY_SERVICES_MULTIPLAYER`, `UNITY_SERVICES_MATCHMAKER`, `UNITY_SERVICES_RELAY`, `UNITY_SERVICES_QOS`, `UNITY_NETWORKING_TRANSPORT`, `UNITY_SERVICES_VIVOX`, `VIVOX`.
+- **Package conflict resolved:** Removed duplicate `com.unity.services.matchmaker` (`1.1.5`) from `Packages/manifest.json` because `com.unity.services.multiplayer` (`1.1.3`) bundles Matchmaker, Relay, and Sessions/Lobbies.
+- **SDK compatibility fixes:** `UgsAuthService` (`Unity.Services.Core` + pre-init guard), `UgsBootstrap` (`Unity.Services.Authentication`), `VivoxTextChatService` (`ResolveLocalDisplayName`), `UgsMatchmakerService` (`Unity.Services.Matchmaker.Models.Player`, `MultiplayAssignment`), `UgsRelayService` (`AllocationUtils.ToRelayServerData`).
+- **Config & Runtime updates:** `UgsConfig` defaults to `development` during QA (`ProductionEnvironment` ready for release); `NetworkServiceSelector` & `UgsRuntimeInstaller` inspect `UgsBootstrap.ActiveConfig`; `MainMenuVoiceSettingsController` adds opt-in STT toggle (off by default).
+- **Builders & Scene Wiring:** Built all 7 Lobby UI prefabs + 4 Voice/HUD UI prefabs and wired `CS2Prototype.unity` (`UGS_Runtime`, `UgsLegacyNetworkBridge`, `MainMenuController`, `HUDController`) + `UGS_Runtime.prefab` with 0 warnings.
+- **Validation results (`UgsSceneBuilder.RunFullBatchSetupAndTests`):**
+  - `UgsSetupValidator.ValidateUgsSetup`: **0 error(s)** (`PlayerSettings.runInBackground` enabled)
+  - `UgsIntegrationTests.RunValidation`: **86/86 PASSED, 0 warnings**
+  - `CompetitiveTestSuite.RunAllTests`: **69/69 PASSED, 0 FAILED**

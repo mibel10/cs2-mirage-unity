@@ -86,7 +86,7 @@ PlayerSettings:
   androidApplicationEntry: 2
   defaultIsNativeResolution: 1
   macRetinaSupport: 1
-  runInBackground: 0
+  runInBackground: 1
   muteOtherAudioSources: 0
   Prepare IOS For Recording: 0
   Force IOS Speakers When Recording: 0
@@ -178,7 +178,7 @@ PlayerSettings:
     tvOS: 0
   overrideDefaultApplicationIdentifier: 1
   AndroidBundleVersionCode: 1
-  AndroidMinSdkVersion: 25
+  AndroidMinSdkVersion: 24
   AndroidTargetSdkVersion: 0
   AndroidPreferredInstallLocation: 1
   AndroidPreferredDataLocation: 1
@@ -777,7 +777,9 @@ PlayerSettings:
   webGLCloseOnQuit: 0
   webWasm2023: 0
   webEnableSubmoduleStrippingCompatibility: 0
-  scriptingDefineSymbols: {}
+  scriptingDefineSymbols:
+    Android: UGS_ENABLED;UNITY_NETWORKING_TRANSPORT;UNITY_SERVICES_AUTHENTICATION;UNITY_SERVICES_CORE;UNITY_SERVICES_MATCHMAKER;UNITY_SERVICES_MULTIPLAYER;UNITY_SERVICES_QOS;UNITY_SERVICES_RELAY;UNITY_SERVICES_VIVOX;VIVOX
+    Standalone: UGS_ENABLED;UNITY_NETWORKING_TRANSPORT;UNITY_SERVICES_AUTHENTICATION;UNITY_SERVICES_CORE;UNITY_SERVICES_MATCHMAKER;UNITY_SERVICES_MULTIPLAYER;UNITY_SERVICES_QOS;UNITY_SERVICES_RELAY;UNITY_SERVICES_VIVOX;VIVOX
   additionalCompilerArguments: {}
   platformArchitecture: {}
   scriptingBackend:

@@ -548,7 +548,7 @@ GameObject:
   - component: {fileID: 1482980519244707316}
   - component: {fileID: 6218987667386684649}
   - component: {fileID: 5291134574540764688}
-  - component: {fileID: 171926699201559509}
+  - component: {fileID: 3481236842578481159}
   m_Layer: 0
   m_Name: RoomRowTemplate
   m_TagString: Untagged
@@ -709,7 +709,7 @@ MonoBehaviour:
   m_OnClick:
     m_PersistentCalls:
       m_Calls: []
---- !u!114 &171926699201559509
+--- !u!114 &3481236842578481159
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -718,7 +718,7 @@ MonoBehaviour:
   m_GameObject: {fileID: 3767644029175166188}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 0}
+  m_Script: {fileID: 11500000, guid: b978e174cb44efb458fcf23bdc9399f1, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.UI.UGS.LobbyRoomListRowView
   roomNameText: {fileID: 4091715905603751150}
@@ -1000,7 +1000,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.UI.UGS.LobbyRoomListPresenter
   contentRoot: {fileID: 1670467750650120875}
-  rowTemplate: {fileID: 171926699201559509}
+  rowTemplate: {fileID: 3481236842578481159}
   emptyStateRoot: {fileID: 1634634328339910705}
   emptyStateLabel: {fileID: 3125216370822385456}
   emptyStateMessage: No rooms found.

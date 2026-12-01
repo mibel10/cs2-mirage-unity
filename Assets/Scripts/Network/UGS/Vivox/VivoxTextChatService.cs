@@ -540,9 +540,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                 if (VivoxService.Instance != null && VivoxService.Instance.IsLoggedIn)
                 {
                     senderId = VivoxService.Instance.SignedInPlayerId ?? senderId;
-                    senderName = VivoxService.Instance.SignedInDisplayName;
-                    if (string.IsNullOrWhiteSpace(senderName))
-                        senderName = senderId;
+                    senderName = ResolveLocalDisplayName(senderId);
                 }
             }
             catch
@@ -572,6 +570,25 @@ namespace CS2Prototype.Network.UGS.Vivox
             _eventsSubscribed = true;
         }
 
+        private static string ResolveLocalDisplayName(string fallbackId)
+        {
+#if UNITY_SERVICES_AUTHENTICATION
+            try
+            {
+                if (Unity.Services.Authentication.AuthenticationService.Instance != null &&
+                    !string.IsNullOrWhiteSpace(Unity.Services.Authentication.AuthenticationService.Instance.PlayerName))
+                {
+                    return Unity.Services.Authentication.AuthenticationService.Instance.PlayerName;
+                }
+            }
+            catch
+            {
+                // Ignore auth lookup failures; fall back to Vivox player ID.
+            }
+#endif
+            return string.IsNullOrWhiteSpace(fallbackId) ? "LocalPlayer" : fallbackId;
+        }
+
         private void UnsubscribeFromVivoxEvents()
         {
             if (!_eventsSubscribed || VivoxService.Instance == null)
@@ -594,7 +611,7 @@ namespace CS2Prototype.Network.UGS.Vivox
 
                 string senderId = message.FromSelf ? (VivoxService.Instance?.SignedInPlayerId ?? string.Empty) : (message.SenderPlayerId ?? string.Empty);
                 string senderName = message.FromSelf
-                    ? (VivoxService.Instance?.SignedInDisplayName ?? senderId)
+                    ? ResolveLocalDisplayName(senderId)
                     : (message.SenderDisplayName ?? senderId);
 
                 var chatMessage = new VivoxChatMessage(

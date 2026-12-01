@@ -18,6 +18,7 @@ namespace CS2Prototype.Editor.UGS
         private const string VoiceSettingsPrefabPath = PrefabFolder + "/VoiceSettingsPanel.prefab";
         private const string ChatPrefabPath = PrefabFolder + "/ChatPanel.prefab";
         private const string ScoreboardVoicePrefabPath = PrefabFolder + "/ScoreboardVoicePanel.prefab";
+        private const string VoiceHudPrefabPath = PrefabFolder + "/VoiceHudPanel.prefab";
 
         [MenuItem(MenuRoot + "Build All Voice UI Prefabs")]
         public static void BuildAll()
@@ -25,6 +26,7 @@ namespace CS2Prototype.Editor.UGS
             string voice = BuildVoiceSettingsPanelPrefab();
             string chat = BuildChatPanelPrefab();
             string scoreboard = BuildScoreboardVoicePanelPrefab();
+            string voiceHud = BuildVoiceHudPanelPrefab();
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
@@ -32,10 +34,12 @@ namespace CS2Prototype.Editor.UGS
                 "Built UGS voice UI prefabs:\n" +
                 "- " + voice + "\n" +
                 "- " + chat + "\n" +
-                "- " + scoreboard;
+                "- " + scoreboard + "\n" +
+                "- " + voiceHud;
 
             Debug.Log("[UgsVoiceUiBuilder] " + message.Replace("\n", " | "));
-            EditorUtility.DisplayDialog("UGS Voice UI Builder", message, "OK");
+            if (!Application.isBatchMode)
+                EditorUtility.DisplayDialog("UGS Voice UI Builder", message, "OK");
         }
 
         [MenuItem(MenuRoot + "Build Voice Settings Panel Prefab")]
@@ -89,17 +93,20 @@ namespace CS2Prototype.Editor.UGS
             GameObject pttRow = CreateRow(root.transform, "PushToTalkRow", 34f);
             Toggle pushToTalkToggle = CreateLabeledToggle(pttRow.transform, "PushToTalkToggle", "Push To Talk", false);
 
+            GameObject sttRow = CreateRow(root.transform, "SttEnabledRow", 34f);
+            Toggle sttEnabledToggle = CreateLabeledToggle(sttRow.transform, "SttEnabledToggle", "Speech-To-Text (Opt-In)", false);
+
             GameObject volumeRow = CreateRow(root.transform, "VoiceVolumeRow", 52f);
             Slider voiceVolumeSlider = CreateLabeledSlider(volumeRow.transform, "VoiceVolumeSlider", "Voice Volume", 0f, 1f, 1f);
 
             GameObject micRow = CreateRow(root.transform, "MicSensitivityRow", 52f);
             Slider micSensitivitySlider = CreateLabeledSlider(micRow.transform, "MicSensitivitySlider", "Mic Sensitivity", 0f, 1f, 0.5f);
 
-            Text voiceStatusText = CreateText(root.transform, "VoiceStatusText", "Voice: Open Mic | Vol 100%", 18, FontStyle.Normal, TextAnchor.MiddleLeft, 30f);
+            Text voiceStatusText = CreateText(root.transform, "VoiceStatusText", "Voice: Open Mic | Vol 100% | STT Off", 18, FontStyle.Normal, TextAnchor.MiddleLeft, 30f);
             voiceStatusText.color = new Color(0.8f, 0.9f, 1f, 1f);
 
             MainMenuVoiceSettingsController controller = root.AddComponent<MainMenuVoiceSettingsController>();
-            WireVoiceSettingsController(controller, root, voiceEnabledToggle, pushToTalkToggle, voiceVolumeSlider, micSensitivitySlider, voiceStatusText);
+            WireVoiceSettingsController(controller, root, voiceEnabledToggle, pushToTalkToggle, sttEnabledToggle, voiceVolumeSlider, micSensitivitySlider, voiceStatusText);
 
             string path = SavePrefab(root, VoiceSettingsPrefabPath);
             Object.DestroyImmediate(root);
@@ -192,7 +199,73 @@ namespace CS2Prototype.Editor.UGS
             inputField.name = "ChatInputField";
             sendButton.name = "SendButton";
 
+            Text chatLogText = CreateText(content.transform, "ChatLogText", string.Empty, 16, FontStyle.Normal, TextAnchor.UpperLeft, 0f);
+            chatLogText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            chatLogText.verticalOverflow = VerticalWrapMode.Overflow;
+
+            ChatPanelController chatController = root.AddComponent<ChatPanelController>();
+            SerializedObject chatSo = new SerializedObject(chatController);
+            chatSo.Update();
+            SetObjectRef(chatSo, "panelRoot", root);
+            SetObjectRef(chatSo, "chatWindowRoot", root);
+            SetObjectRef(chatSo, "chatLogText", chatLogText);
+            SetObjectRef(chatSo, "scrollRect", scrollRect);
+            SetObjectRef(chatSo, "chatInput", inputField);
+            SetObjectRef(chatSo, "sendButton", sendButton);
+            chatSo.ApplyModifiedPropertiesWithoutUndo();
+
             string path = SavePrefab(root, ChatPrefabPath);
+            Object.DestroyImmediate(root);
+            return path;
+        }
+
+        private static string BuildVoiceHudPanelPrefab()
+        {
+            EnsureFolder(PrefabFolder);
+
+            GameObject root = CreateUiRoot("VoiceHudPanel", new Vector2(260f, 180f));
+            RectTransform rootRect = root.GetComponent<RectTransform>();
+            rootRect.anchorMin = new Vector2(0f, 0.5f);
+            rootRect.anchorMax = new Vector2(0f, 0.5f);
+            rootRect.pivot = new Vector2(0f, 0.5f);
+            rootRect.anchoredPosition = new Vector2(20f, 0f);
+
+            VerticalLayoutGroup layout = root.AddComponent<VerticalLayoutGroup>();
+            layout.padding = new RectOffset(8, 8, 8, 8);
+            layout.spacing = 6f;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+
+            GameObject localRow = CreateRow(root.transform, "LocalVoiceRow", 28f);
+            GameObject iconGo = CreateUiObject("LocalSpeakingIcon", localRow.transform);
+            Image iconImage = iconGo.AddComponent<Image>();
+            iconImage.color = new Color(0.3f, 1f, 0.4f, 1f);
+            LayoutElement iconLe = iconGo.AddComponent<LayoutElement>();
+            iconLe.preferredWidth = 22f;
+            iconLe.preferredHeight = 22f;
+            Text localLabel = CreateText(localRow.transform, "LocalVoiceLabel", "MIC", 14, FontStyle.Bold, TextAnchor.MiddleLeft, 24f);
+            localLabel.color = Color.white;
+            iconGo.SetActive(false);
+
+            GameObject speakersRoot = CreateUiObject("SpeakerListRoot", root.transform);
+            VerticalLayoutGroup speakersLayout = speakersRoot.AddComponent<VerticalLayoutGroup>();
+            speakersLayout.spacing = 4f;
+            speakersLayout.childControlWidth = true;
+            speakersLayout.childControlHeight = true;
+            speakersLayout.childForceExpandWidth = true;
+            speakersLayout.childForceExpandHeight = false;
+
+            VoiceHudController controller = root.AddComponent<VoiceHudController>();
+            SerializedObject so = new SerializedObject(controller);
+            so.Update();
+            SetObjectRef(so, "localSpeakingIcon", iconGo);
+            SetObjectRef(so, "localSpeakingImage", iconImage);
+            SetObjectRef(so, "speakerListRoot", speakersRoot.transform);
+            so.ApplyModifiedPropertiesWithoutUndo();
+
+            string path = SavePrefab(root, VoiceHudPrefabPath);
             Object.DestroyImmediate(root);
             return path;
         }
@@ -279,6 +352,7 @@ namespace CS2Prototype.Editor.UGS
             GameObject settingsRoot,
             Toggle voiceEnabledToggle,
             Toggle pushToTalkToggle,
+            Toggle sttEnabledToggle,
             Slider voiceVolumeSlider,
             Slider micSensitivitySlider,
             Text voiceStatusText)
@@ -292,6 +366,7 @@ namespace CS2Prototype.Editor.UGS
             so.Update();
             SetObjectRef(so, "voiceEnabledToggle", voiceEnabledToggle);
             SetObjectRef(so, "pushToTalkToggle", pushToTalkToggle);
+            SetObjectRef(so, "sttEnabledToggle", sttEnabledToggle);
             SetObjectRef(so, "voiceVolumeSlider", voiceVolumeSlider);
             SetObjectRef(so, "micSensitivitySlider", micSensitivitySlider);
             SetObjectRef(so, "voiceStatusText", voiceStatusText);
@@ -580,7 +655,8 @@ namespace CS2Prototype.Editor.UGS
         private static void ShowSingleResult(string path)
         {
             Debug.Log("[UgsVoiceUiBuilder] Built UGS voice UI prefab: " + path);
-            EditorUtility.DisplayDialog("UGS Voice UI Builder", "Built prefab:\n" + path, "OK");
+            if (!Application.isBatchMode)
+                EditorUtility.DisplayDialog("UGS Voice UI Builder", "Built prefab:\n" + path, "OK");
             GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             if (prefab != null)
             {

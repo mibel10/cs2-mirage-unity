@@ -9,7 +9,9 @@ namespace CS2Prototype.Network.UGS.Core
     [Serializable]
     public class UgsConfig
     {
-        public const string DefaultEnvironment = "production";
+        public const string DevelopmentEnvironment = "development";
+        public const string ProductionEnvironment = "production";
+        public const string DefaultEnvironment = ProductionEnvironment;
         public const string DefaultProfile = "default";
 
         [Header("Environment")]

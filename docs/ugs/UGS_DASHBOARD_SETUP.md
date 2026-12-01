@@ -21,11 +21,12 @@ This document describes how to configure Unity Gaming Services (UGS) for the CS2
 | Queue configs (dashboard JSON) | `docs/ugs/matchmaking/*.json` | Matchmaker queue definitions to mirror in Unity Dashboard. |
 | Migration matrix | `docs/ugs/UGS_MIGRATION_MATRIX.md` | Target architecture, package candidates, risks, phased plan. |
 
-### Important current gaps
+### Current repo state (updated)
 
-- `Packages/manifest.json` currently has no UGS packages; package selection/version pinning must be validated for Unity 6000.3.29f1 before enabling UGS in production builds.
-- `ProjectSettings/ProjectSettings.asset` has empty `cloudProjectId` / `organizationId` values. The Unity project must be linked to a Unity Dashboard project before UGS services can initialize against a real project.
-- UGS code paths are present, but enabling them is a runtime/config decision (`UgsConfig.UseUGSNetworking`). Do not enable broadly until the required packages and dashboard configuration are in place.
+- `Packages/manifest.json` includes `com.unity.services.core` (`1.14.0`), `com.unity.services.authentication` (`3.4.1`), `com.unity.services.multiplayer` (`1.1.3`, which bundles Sessions/Lobbies, Relay, and Matchmaker), `com.unity.services.qos` (`1.3.0`), `com.unity.services.vivox` (`16.6.0`), `com.unity.netcode.gameobjects` (`1.12.0`), and `com.unity.transport` (`2.4.0`). Do **not** install standalone `com.unity.services.matchmaker` alongside `com.unity.services.multiplayer` `1.1.3` (causes `CS0433` duplicate type conflicts).
+- `ProjectSettings/ProjectSettings.asset` is linked to `Cs2JoJo` (`cloudProjectId: 22bf844b-1c9a-4b64-a5d1-9014663627c3`, `organizationId: miguelbpercymtsvlo3s`) with all UGS/Vivox scripting defines enabled on `Standalone` and `Android`.
+- `UgsConfig.DefaultEnvironment` is set to `development` during integration/QA (`UgsConfig.DevelopmentEnvironment`), with `UgsConfig.ProductionEnvironment` (`production`) ready for release promotion.
+- Auth uses **Username/Password** as primary sign-in with **Anonymous** enabled as fallback; Vivox **Speech-to-Text (STT)** is disabled by default and exposed as an opt-in toggle in Voice Settings.
 
 ## 2. Prerequisites
 
@@ -115,7 +116,7 @@ Do **not** commit:
 
 ### 6.3 Local development configuration
 
-- **Default behavior:** `UgsConfig.CreateDefault()` uses `production` environment name, `default` profile, `UseUGSNetworking=false`, `InitializeOnStartup=true`, `VerboseLogging=false`.
+- **Default behavior:** `UgsConfig.CreateDefault()` uses `development` (`UgsConfig.DefaultEnvironment`) during QA, `default` profile, `UseUGSNetworking=false`, `InitializeOnStartup=true`, `VerboseLogging=false`. Promote `DefaultEnvironment` (or scene override) to `production` for final release builds.
 - **Safe local testing:** use a `development` UGS environment and a non-production project/dashboard configuration when possible.
 - **Feature flag:** keep `UseUGSNetworking` disabled until packages, project linking, and dashboard services are ready.
 - **Profiles:** `ProfileName` isolates local service state; use distinct profiles when testing multiple local clients on one machine if supported by the installed UGS packages.

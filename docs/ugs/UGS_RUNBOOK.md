@@ -91,8 +91,9 @@ Use this when UGS initialization, matchmaking, or session services are causing p
 
 ### 4.1 Environment handling
 
-- `UgsConfig.EnvironmentName` selects the UGS environment. Default is `production`.
+- `UgsConfig.EnvironmentName` selects the UGS environment. Default during integration/QA is `development` (`UgsConfig.DevelopmentEnvironment`); promote to `production` (`UgsConfig.ProductionEnvironment`) at release sign-off.
 - Use `development` for local/integration testing, `staging` for pre-release, `production` for live.
+- Auth supports Username/Password primary sign-in and Anonymous fallback; Vivox Speech-to-Text (STT) is disabled by default (opt-in via `MainMenuVoiceSettingsController`).
 - Never test destructive queue/config changes directly in production.
 - When reproducing a production issue, capture environment, timestamp, and IDs, then reproduce in staging with equivalent config.
 

@@ -1,45 +1,40 @@
 # FALTA_FAZER - CS2 Tactical (Unity 6 + UGS)
 
-Status atual: **compila e `CompetitiveTestSuite` passa (69/69)**. A base UGS (Auth/Relay/Sessions/Matchmaker/Vivox), UI/builders, segurança e wiring inicial foram adicionados, mas ainda falta fechar integração/runtime real para ficar **100% production-ready**.
+Status atual: **compila com todos os SDKs reais do UGS/Vivox habilitados (`UNITY_SERVICES_*`, `VIVOX`, `UGS_ENABLED`), `UgsIntegrationTests` passa (86/86) e `CompetitiveTestSuite` passa (69/69)**. Os 11 prefabs de UI UGS/Vivox foram gerados, a cena `CS2Prototype.unity` e o prefab `UGS_Runtime.prefab` estão conectados e salvos com 0 erros. Ainda resta validar o runtime ao vivo contra o Unity Cloud Dashboard (`development` -> `production`) com 2+ clientes reais.
 
-## 1) Unity Cloud / Dashboard (bloqueador)
-- [ ] Confirmar projeto vinculado no Editor (`ProjectSettings > Services`): `cloudProjectId` e `organizationId` preenchidos.
-- [ ] Ativar no mesmo environment: **Authentication, Relay, Multiplayer/Sessions (ou Lobby), Matchmaker, QoS, Vivox**.
-- [ ] **Authentication:** provider Username/Password ativo; decidir se Anonymous fica como fallback.
-- [ ] **Matchmaker:** criar filas com IDs finais alinhados ao código:
+## 1) Unity Cloud / Dashboard (pré-requisito externo)
+- [x] Confirmar projeto vinculado no Editor (`ProjectSettings > Services`): `cloudProjectId` (`22bf844b-1c9a-4b64-a5d1-9014663627c3`, `Cs2JoJo`) e `organizationId` (`miguelbpercymtsvlo3s`) preenchidos em `ProjectSettings.asset`.
+- [ ] Confirmar no Unity Dashboard (environment `development`) os serviços ativos: **Authentication, Relay, Multiplayer/Sessions, Matchmaker, QoS, Vivox**.
+- [x] **Authentication (decisão + código):** `Username/Password` como fluxo principal + `Anonymous` mantido como fallback (`UgsAuthService` + `AuthPanel.prefab`); falta confirmar os provedores no Dashboard.
+- [ ] **Matchmaker:** criar/confirmar filas no Dashboard com IDs alinhados ao código:
   - `premier-5v5` (max ticket 5)
   - `competitive-5v5` (max ticket 5)
   - `wingman-2v2` (max ticket 2)
   - `deathmatch-backfill` (max ticket 4, backfill true) — *código já aceita alias `deathmatch`*.
-- [ ] **Vivox:** configurar domínio/credenciais SDK v16, canais por time/geral, PTT/Open Mic; definir se STT fica ligado.
-- [ ] Definir environment oficial (`development`/`production`) e documentar.
+- [x] **Vivox (decisão + código):** domínio/credenciais em `Settings.json` (`46742-cs2jo-32420`, `mtu1xp.vivox.com`); STT desligado por padrão com opção *opt-in* em `VoiceSettingsPanel` (`MainMenuVoiceSettingsController`).
+- [x] **Environment oficial:** definido `development` como padrão durante integração/QA (`UgsConfig.DevelopmentEnvironment`), com promoção planejada para `production` (`UgsConfig.ProductionEnvironment`) no fechamento.
 
 ## 2) Unity Editor / Pacotes / Cena
-- [ ] Abrir projeto no Unity Editor e resolver pacotes do `Packages/manifest.json` (atualizar `packages-lock.json` sem erros).
-- [ ] Validar versões/APIs reais dos pacotes UGS instalados (Sessions/Matchmaker/Vivox podem variar por versão).
-- [ ] Executar builders: `CS2 Prototype/UGS/UI/Build All Lobby UI Prefabs`, `Build Voice UI Prefabs`, `Create Or Wire Runtime In Scene`.
-- [ ] Revisar `Assets/Scenes/CS2Prototype.unity` e conectar SerializedFields faltantes:
-  - MainMenu: Lobby/RoomList/CreateRoom/JoinRoom/Party/Matchmaking/MatchFound/Auth panels.
-  - HUD: VoiceHud, ScoreboardVoice, ChatPanel.
-  - GameManager/UGS_Runtime: refs de serviços, bridges, toggles.
-- [ ] Salvar cena/prefabs e confirmar que não há erros no Console.
+- [x] Pacotes resolvidos no `Packages/manifest.json` e `packages-lock.json` (`com.unity.services.multiplayer` 1.1.3 já inclui Matchmaker/Relay/Sessions; removido `com.unity.services.matchmaker` duplicado para evitar conflito CS0433).
+- [x] Versões/APIs reais validadas e compilando com todos os defines UGS/Vivox ativos (`ProjectSettings.asset` + `UgsSetupValidator.ApplyUgsScriptingDefines`).
+- [x] Builders executados: `UgsLobbyUiBuilder.BuildAll` (7 prefabs), `UgsVoiceUiBuilder.BuildAll` (4 prefabs), `UgsSceneBuilder.CreateOrWireRuntimeInScene`, `WireReferencesInScene`, `CreateOrUpdateRuntimePrefab`.
+- [x] `Assets/Scenes/CS2Prototype.unity` revisada e salva com `UGS_Runtime`, `UgsLegacyNetworkBridge`, painéis do `MainMenuController` (`UGS_LobbyPanels`) e do `HUDController` (`UGS_HudPanels`) conectados.
+- [x] `UgsSetupValidator.ValidateUgsSetup` sem erros (0 errors) e `PlayerSettings.runInBackground = true`.
 
-## 3) Runtime E2E UGS (código + teste)
-- [ ] **Auth:** fluxo completo Username/Password (signup/signin/erro/sessão expirada), display name, fallback anonymous opcional.
-- [ ] **Sessions/Lobby:** criar sala pública sem senha e privada com senha; listar salas; filtro; ícone cadeado; join por código; modal senha; party pré-jogo.
-- [ ] **Relay/Transporte:** host/client 100% via Relay (sem servidor dedicado), sem port forwarding/VPN.
-- [ ] **Matchmaking:** filas Premier/Competitive/Wingman/DM, QoS/ping max, warmup em fila, "Partida Encontrada - Aceitar", transição para sessão.
-- [ ] **Host Migration:** `SessionHostChanged` + `ReconnectSnapshot` rebind, retomada <5s, validação de estado de round/bomba.
-- [ ] **Vivox:** login, canal por equipe, canal compartilhado halftime/endgame/DM, PTT/Open Mic, seleção/teste de microfone, mute/volume por jogador no placar, ícone de fala, `/team` `/all`, STT (se habilitado).
-- [ ] **Segurança host-authoritative:** validar compras, hits, plant/defuse, round actions, rate limit e lag compensation no fluxo real.
-- [ ] **Fallback:** toggle legado/UGS funcional e rollback seguro.
+## 3) Runtime E2E UGS (código pronto, pendente teste ao vivo no Dashboard)
+- [x] **Código e wiring base:** Auth (`UgsAuthService` com guard pré-init), Sessions/Lobby (`Create`/`Join`/`Browser`/`Party`), Relay (`ToRelayServerData`), Matchmaking (`UgsMatchmakerService` + `UgsQoSService` + `UgsWarmupQueueBridge`), Host Migration (`UgsHostMigrationService` + `ReconnectSnapshot`), Vivox (voz/chat/placar/STT opt-in), Segurança (`HostAuthorityValidator`, `HostLagCompensation`, `NetworkRateLimiter`) e Fallback (`NetworkServiceSelector`, `UgsLegacyNetworkBridge`) compilando e testados offline.
+- [ ] **Auth (ao vivo):** validar signup/signin Username/Password, erro/sessão expirada e fallback Anonymous no `development`.
+- [ ] **Sessions/Lobby + Relay (ao vivo):** criar sala pública/privada com senha, listar/filtrar, cadeado, join por código, modal senha, party pré-jogo e tráfego 100% via Relay.
+- [ ] **Matchmaking (ao vivo):** filas Premier/Competitive/Wingman/DM, QoS/ping max, warmup em fila, "Partida Encontrada - Aceitar", transição para sessão.
+- [ ] **Host Migration (ao vivo):** `SessionHostChanged` + `ReconnectSnapshot` rebind (<5s) e estado de round/bomba.
+- [ ] **Vivox (ao vivo):** canais por time vs compartilhado, PTT/Open Mic, seleção/teste de microfone, mute/volume no placar, `/team` `/all`, STT opt-in.
 
 ## 4) QA / Produção
-- [ ] Testes E2E com 2+ clientes reais (Editor + build): sala pública/privada, senha errada/correta, join por código, migração host, matchmaking, voz/chat, reconexão.
-- [ ] Adicionar testes PlayMode/Integration para UGS (além da `CompetitiveTestSuite`).
-- [ ] Telemetria/logs de erros UGS (Auth/Relay/Sessions/Matchmaker/Vivox).
-- [ ] Revisar docs: `docs/ugs/UGS_DASHBOARD_SETUP.md`, `docs/ugs/UGS_RUNBOOK.md`, `docs/ugs/UGS_FINAL_QA_REPORT.md`.
-- [ ] Build Windows/Android e smoke test.
+- [ ] Testes E2E com 2+ clientes reais (Editor + build Windows): sala pública/privada, senha errada/correta, join por código, migração host, matchmaking, voz/chat, reconexão.
+- [x] Testes automatizados expandidos: `UgsIntegrationTests` (86/86) + `CompetitiveTestSuite` (69/69).
+- [x] Logs de diagnóstico UGS padronizados nos serviços e `UgsBootstrap`.
+- [x] Docs atualizados: `docs/ugs/UGS_DASHBOARD_SETUP.md`, `docs/ugs/UGS_RUNBOOK.md`, `docs/ugs/UGS_FINAL_QA_REPORT.md`.
+- [ ] Build Windows/Android e smoke test final + promoção `development` -> `production`.
 
 ## Comandos úteis
 ```powershell

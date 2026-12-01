@@ -184,7 +184,7 @@ namespace CS2Prototype.Network.UGS.Relay
         {
             try
             {
-                result.ServerData = new RelayServerData(allocation, "dtls");
+                result.ServerData = allocation.ToRelayServerData("dtls");
                 result.HasServerData = true;
             }
             catch (Exception)
@@ -198,7 +198,7 @@ namespace CS2Prototype.Network.UGS.Relay
         {
             try
             {
-                result.ServerData = new RelayServerData(joinAllocation, "dtls");
+                result.ServerData = joinAllocation.ToRelayServerData("dtls");
                 result.HasServerData = true;
             }
             catch (Exception)

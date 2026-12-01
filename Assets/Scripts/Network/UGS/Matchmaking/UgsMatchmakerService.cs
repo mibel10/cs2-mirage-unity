@@ -149,9 +149,9 @@ namespace CS2Prototype.Network.UGS.Matchmaking
 
             try
             {
-                var players = new List<Player>
+                var players = new List<Unity.Services.Matchmaker.Models.Player>
                 {
-                    new Player(normalizedPlayerId, new Dictionary<string, object>(), playerAttributes ?? new Dictionary<string, object>())
+                    new Unity.Services.Matchmaker.Models.Player(normalizedPlayerId, playerAttributes ?? new Dictionary<string, object>())
                 };
 
                 var options = new CreateTicketOptions(normalizedQueue, ticketAttributes ?? new Dictionary<string, object>());
@@ -210,7 +210,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                     return failed;
                 }
 
-                UgsMatchmakerAssignment assignment = BuildAssignment(response.Value);
+                UgsMatchmakerAssignment assignment = BuildAssignment(response.Value as MultiplayAssignment);
                 UgsMatchmakerTicketStatus status = assignment?.Status ?? UgsMatchmakerTicketStatus.Unknown;
 
                 CurrentTicketId = id;
@@ -306,13 +306,14 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 return new UgsMatchmakerAssignment { Status = UgsMatchmakerTicketStatus.Unknown };
             }
 
+            int port = assignment.Port.GetValueOrDefault();
             var result = new UgsMatchmakerAssignment
             {
                 Status = MapStatus(assignment.Status),
                 MatchId = assignment.MatchId ?? string.Empty,
                 Ip = assignment.Ip ?? string.Empty,
-                Port = assignment.Port.GetValueOrDefault(),
-                ConnectionString = assignment.ConnectionString ?? string.Empty,
+                Port = port,
+                ConnectionString = (!string.IsNullOrWhiteSpace(assignment.Ip) && port > 0) ? $"{assignment.Ip}:{port}" : string.Empty,
                 LastError = assignment.Message ?? string.Empty,
                 RawAssignment = assignment
             };

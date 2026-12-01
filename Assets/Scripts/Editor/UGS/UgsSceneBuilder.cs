@@ -3,13 +3,21 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using CS2Prototype.Core;
+using CS2Prototype.Multiplayer;
 using CS2Prototype.Network.UGS.Core;
 using CS2Prototype.Network.UGS.Matchmaking;
+using CS2Prototype.Network.UGS.Security;
 using CS2Prototype.Network.UGS.Sessions;
+using CS2Prototype.Network.UGS.Vivox;
+using CS2Prototype.UI;
+using CS2Prototype.UI.UGS;
+using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
 namespace CS2Prototype.Editor.UGS
 {
@@ -20,18 +28,41 @@ namespace CS2Prototype.Editor.UGS
     public static class UgsSceneBuilder
     {
         private const string MenuRoot = "CS2 Prototype/UGS/Scene Builder/";
+        private const string DefaultScenePath = "Assets/Scenes/CS2Prototype.unity";
         private const string RuntimeRootName = "UGS_Runtime";
         private const string RuntimePrefabFolder = "Assets/Prefabs/UGS";
         private const string RuntimePrefabPath = RuntimePrefabFolder + "/UGS_Runtime.prefab";
 
+        [MenuItem("CS2 Prototype/UGS/Run Full Batch Setup And Tests")]
+        public static void RunFullBatchSetupAndTests()
+        {
+            Debug.Log("=== [UgsSceneBuilder] Starting RunFullBatchSetupAndTests ===");
+
+            UgsLobbyUiBuilder.BuildAll();
+            UgsVoiceUiBuilder.BuildAll();
+            CreateOrWireRuntimeInScene();
+            WireReferencesInScene();
+            CreateOrUpdateRuntimePrefab();
+            UgsSetupValidator.ValidateUgsSetup();
+
+            var integrationResult = UgsIntegrationTests.RunValidation();
+            Debug.Log(integrationResult.BuildReport());
+            if (!integrationResult.Success)
+                throw new Exception($"UgsIntegrationTests failed ({integrationResult.Failures.Count} failures).");
+
+            CompetitiveTestSuite.RunAllTests();
+            Debug.Log("=== [UgsSceneBuilder] Finished RunFullBatchSetupAndTests (GREEN) ===");
+        }
+
         [MenuItem(MenuRoot + "Create Or Wire Runtime In Scene")]
         public static void CreateOrWireRuntimeInScene()
         {
-            Scene activeScene = SceneManager.GetActiveScene();
+            Scene activeScene = EnsurePrototypeSceneLoaded();
             if (!activeScene.IsValid() || !activeScene.isLoaded)
             {
                 Debug.LogError("[UgsSceneBuilder] No valid active scene is loaded.");
-                EditorUtility.DisplayDialog("UGS Scene Builder", "No valid active scene is loaded.", "OK");
+                if (!Application.isBatchMode)
+                    EditorUtility.DisplayDialog("UGS Scene Builder", "No valid active scene is loaded.", "OK");
                 return;
             }
 
@@ -42,19 +73,53 @@ namespace CS2Prototype.Editor.UGS
             GameObject root = FindOrCreateRuntimeRoot(out bool createdRoot);
             Undo.RegisterFullObjectHierarchyUndo(root, createdRoot ? "Create UGS Runtime Root" : "Wire UGS Runtime Root");
 
-            // Core bootstrap/installer
+            // Core bootstrap/installer & NGO/Relay transport
             UgsBootstrap bootstrap = GetOrAddComponent<UgsBootstrap>(root, ref addedComponents);
             UgsRuntimeInstaller installer = GetOrAddComponent<UgsRuntimeInstaller>(root, ref addedComponents);
+            UnityTransport unityTransport = GetOrAddComponent<UnityTransport>(root, ref addedComponents);
+            NetworkManager networkManager = GetOrAddComponent<NetworkManager>(root, ref addedComponents);
+            if (networkManager != null && unityTransport != null)
+            {
+                if (networkManager.NetworkConfig == null)
+                    networkManager.NetworkConfig = new NetworkConfig();
+                if (networkManager.NetworkConfig.NetworkTransport != unityTransport)
+                {
+                    networkManager.NetworkConfig.NetworkTransport = unityTransport;
+                    wiredReferences++;
+                }
+            }
+            HostAuthorityValidator authorityValidator = GetOrAddComponent<HostAuthorityValidator>(root, ref addedComponents);
+            UgsNetworkGameService ugsNetworkService = GetOrAddComponent<UgsNetworkGameService>(root, ref addedComponents);
 
-            // Matchmaking / session runtime services
+            // Matchmaking / session / vivox runtime services
             GameManagerMatchmakingBridge matchmakingBridge = GetOrAddComponent<GameManagerMatchmakingBridge>(root, ref addedComponents);
             UgsMatchResultReporter matchResultReporter = GetOrAddComponent<UgsMatchResultReporter>(root, ref addedComponents);
             UgsWarmupQueueBridge warmupQueueBridge = GetOrAddComponent<UgsWarmupQueueBridge>(root, ref addedComponents);
             UgsHostMigrationService hostMigrationService = GetOrAddComponent<UgsHostMigrationService>(root, ref addedComponents);
+            UgsLegacyNetworkBridge legacyBridge = GetOrAddComponent<UgsLegacyNetworkBridge>(root, ref addedComponents);
+            UgsLobbyFlowCoordinator lobbyCoordinator = GetOrAddComponent<UgsLobbyFlowCoordinator>(root, ref addedComponents);
+            UgsVivoxCoordinator vivoxCoordinator = GetOrAddComponent<UgsVivoxCoordinator>(root, ref addedComponents);
+
+            // Enable UGS networking on GameManager (keeping legacy fallback enabled)
+            GameManager gm = FindFirstInScene<GameManager>();
+            if (gm != null && !gm.useUgsNetworking)
+            {
+                Undo.RecordObject(gm, "Enable UGS Networking on GameManager");
+                gm.useUgsNetworking = true;
+                EditorUtility.SetDirty(gm);
+                wiredReferences++;
+            }
 
             // Wire references safely.
             wiredReferences += WireGameManagerReferences(matchmakingBridge, warnings);
             wiredReferences += WireHostMigrationReferences(hostMigrationService, warnings);
+            wiredReferences += WireLegacyNetworkBridgeReferences(legacyBridge, warnings);
+            wiredReferences += WireSceneUiPanels(warnings);
+
+            if (!PlayerSettings.runInBackground)
+            {
+                PlayerSettings.runInBackground = true;
+            }
 
             // Ensure deterministic ordering/name (best effort).
             root.name = RuntimeRootName;
@@ -68,6 +133,7 @@ namespace CS2Prototype.Editor.UGS
             if (matchResultReporter != null) EditorUtility.SetDirty(matchResultReporter);
             if (warmupQueueBridge != null) EditorUtility.SetDirty(warmupQueueBridge);
             if (hostMigrationService != null) EditorUtility.SetDirty(hostMigrationService);
+            if (legacyBridge != null) EditorUtility.SetDirty(legacyBridge);
 
             string summary =
                 $"UGS runtime wired in scene '{activeScene.name}'.\n\n" +
@@ -87,17 +153,22 @@ namespace CS2Prototype.Editor.UGS
                 summary += "\n\n" + string.Join("\n- ", PrependDash(warnings));
             }
 
-            EditorUtility.DisplayDialog("UGS Scene Builder", summary, "OK");
+            if (Application.isBatchMode)
+                EditorSceneManager.SaveScene(activeScene);
+
+            if (!Application.isBatchMode)
+                EditorUtility.DisplayDialog("UGS Scene Builder", summary, "OK");
         }
 
         [MenuItem(MenuRoot + "Wire References In Scene")]
         public static void WireReferencesInScene()
         {
-            Scene activeScene = SceneManager.GetActiveScene();
+            Scene activeScene = EnsurePrototypeSceneLoaded();
             if (!activeScene.IsValid() || !activeScene.isLoaded)
             {
                 Debug.LogError("[UgsSceneBuilder] No valid active scene is loaded.");
-                EditorUtility.DisplayDialog("UGS Scene Builder", "No valid active scene is loaded.", "OK");
+                if (!Application.isBatchMode)
+                    EditorUtility.DisplayDialog("UGS Scene Builder", "No valid active scene is loaded.", "OK");
                 return;
             }
 
@@ -129,7 +200,16 @@ namespace CS2Prototype.Editor.UGS
                     scannedComponents++;
                     wiredReferences += WireGameManagerReferences(rootBridges[i], warnings);
                 }
+
+                var legacyBridges = runtimeRoot.GetComponentsInChildren<UgsLegacyNetworkBridge>(true);
+                for (int i = 0; i < legacyBridges.Length; i++)
+                {
+                    scannedComponents++;
+                    wiredReferences += WireLegacyNetworkBridgeReferences(legacyBridges[i], warnings);
+                }
             }
+
+            wiredReferences += WireSceneUiPanels(warnings);
 
             if (wiredReferences > 0)
             {
@@ -153,17 +233,22 @@ namespace CS2Prototype.Editor.UGS
                 summary += "\n\n" + string.Join("\n- ", PrependDash(warnings));
             }
 
-            EditorUtility.DisplayDialog("UGS Scene Builder", summary, "OK");
+            if (Application.isBatchMode && activeScene.isDirty)
+                EditorSceneManager.SaveScene(activeScene);
+
+            if (!Application.isBatchMode)
+                EditorUtility.DisplayDialog("UGS Scene Builder", summary, "OK");
         }
 
         [MenuItem(MenuRoot + "Create Or Update Runtime Prefab")]
         public static void CreateOrUpdateRuntimePrefab()
         {
-            Scene activeScene = SceneManager.GetActiveScene();
+            Scene activeScene = EnsurePrototypeSceneLoaded();
             if (!activeScene.IsValid() || !activeScene.isLoaded)
             {
                 Debug.LogError("[UgsSceneBuilder] No valid active scene is loaded.");
-                EditorUtility.DisplayDialog("UGS Scene Builder", "No valid active scene is loaded.", "OK");
+                if (!Application.isBatchMode)
+                    EditorUtility.DisplayDialog("UGS Scene Builder", "No valid active scene is loaded.", "OK");
                 return;
             }
 
@@ -178,7 +263,8 @@ namespace CS2Prototype.Editor.UGS
             if (runtimeRoot == null)
             {
                 Debug.LogError("[UgsSceneBuilder] Unable to locate or create UGS runtime root for prefab creation.");
-                EditorUtility.DisplayDialog("UGS Scene Builder", "Unable to locate or create UGS runtime root.", "OK");
+                if (!Application.isBatchMode)
+                    EditorUtility.DisplayDialog("UGS Scene Builder", "Unable to locate or create UGS runtime root.", "OK");
                 return;
             }
 
@@ -201,18 +287,33 @@ namespace CS2Prototype.Editor.UGS
             if (prefabAsset == null)
             {
                 Debug.LogError($"[UgsSceneBuilder] Failed to create/update prefab at {RuntimePrefabPath}.");
-                EditorUtility.DisplayDialog("UGS Scene Builder", $"Failed to create/update prefab:\n{RuntimePrefabPath}", "OK");
+                if (!Application.isBatchMode)
+                    EditorUtility.DisplayDialog("UGS Scene Builder", $"Failed to create/update prefab:\n{RuntimePrefabPath}", "OK");
                 return;
             }
 
             EditorUtility.SetDirty(prefabAsset);
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
+            if (Application.isBatchMode)
+                EditorSceneManager.SaveScene(activeScene);
 
             string action = created ? "Created" : "Updated";
             Debug.Log($"[UgsSceneBuilder] {action} UGS runtime prefab: {RuntimePrefabPath}");
-            EditorUtility.DisplayDialog("UGS Scene Builder", $"{action} UGS runtime prefab:\n{RuntimePrefabPath}", "OK");
+            if (!Application.isBatchMode)
+                EditorUtility.DisplayDialog("UGS Scene Builder", $"{action} UGS runtime prefab:\n{RuntimePrefabPath}", "OK");
             Selection.activeObject = prefabAsset;
+        }
+
+        private static Scene EnsurePrototypeSceneLoaded()
+        {
+            Scene activeScene = SceneManager.GetActiveScene();
+            if ((!activeScene.IsValid() || !activeScene.isLoaded || string.IsNullOrEmpty(activeScene.path))
+                && File.Exists(DefaultScenePath))
+            {
+                activeScene = EditorSceneManager.OpenScene(DefaultScenePath, OpenSceneMode.Single);
+            }
+            return activeScene;
         }
 
         private static GameObject FindOrCreateRuntimeRoot(out bool created)
@@ -344,6 +445,225 @@ namespace CS2Prototype.Editor.UGS
             }
 
             return wired;
+        }
+
+        private static int WireLegacyNetworkBridgeReferences(UgsLegacyNetworkBridge bridge, List<string> warnings)
+        {
+            if (bridge == null)
+                return 0;
+
+            OnlineMultiplayerManager legacy = FindFirstInScene<OnlineMultiplayerManager>();
+            if (legacy == null)
+            {
+                warnings?.Add("OnlineMultiplayerManager not found in scene; UgsLegacyNetworkBridge.legacyManager was not wired.");
+                return 0;
+            }
+
+            SerializedObject so = new SerializedObject(bridge);
+            int wired = SetObjectReferenceIfDifferent(so, bridge, "legacyManager", legacy, "Wire UGS LegacyNetworkBridge legacyManager");
+            if (wired > 0)
+            {
+                so.ApplyModifiedPropertiesWithoutUndo();
+                EditorUtility.SetDirty(bridge);
+            }
+
+            return wired;
+        }
+
+        private static int WireSceneUiPanels(List<string> warnings)
+        {
+            const string uiPrefabDir = "Assets/Prefabs/UI/UGS";
+            int wired = 0;
+
+            MainMenuController mainMenu = FindFirstInScene<MainMenuController>();
+            if (mainMenu != null)
+            {
+                Transform menuParent = mainMenu.mainMenuRoot != null
+                    ? mainMenu.mainMenuRoot.transform
+                    : (mainMenu.GetComponentInParent<Canvas>()?.transform ?? mainMenu.transform);
+
+                GameObject ugsLobbyRoot = FindOrCreateChild(menuParent, "UGS_LobbyPanels");
+                if (ugsLobbyRoot.activeSelf)
+                    ugsLobbyRoot.SetActive(false);
+
+                EnsureUiPanelInstance(ugsLobbyRoot.transform, uiPrefabDir + "/AuthPanel.prefab", "AuthPanel", false);
+                GameObject roomListGo = EnsureUiPanelInstance(ugsLobbyRoot.transform, uiPrefabDir + "/LobbyRoomListPanel.prefab", "LobbyRoomListPanel", true);
+                GameObject createRoomGo = EnsureUiPanelInstance(ugsLobbyRoot.transform, uiPrefabDir + "/CreateRoomPanel.prefab", "CreateRoomPanel", false);
+                GameObject joinRoomGo = EnsureUiPanelInstance(ugsLobbyRoot.transform, uiPrefabDir + "/JoinRoomPanel.prefab", "JoinRoomPanel", false);
+                GameObject partyGo = EnsureUiPanelInstance(ugsLobbyRoot.transform, uiPrefabDir + "/PartyLobbyPanel.prefab", "PartyLobbyPanel", false);
+                EnsureUiPanelInstance(ugsLobbyRoot.transform, uiPrefabDir + "/MatchmakingPanel.prefab", "MatchmakingPanel", false);
+                EnsureUiPanelInstance(ugsLobbyRoot.transform, uiPrefabDir + "/MatchFoundPanel.prefab", "MatchFoundPanel", false);
+                EnsureUiPanelInstance(ugsLobbyRoot.transform, uiPrefabDir + "/VoiceSettingsPanel.prefab", "VoiceSettingsPanel", false);
+
+                SerializedObject menuSo = new SerializedObject(mainMenu);
+                int menuWired = 0;
+                menuWired += SetObjectReferenceIfDifferent(menuSo, mainMenu, "ugsLobbyPanelRoot", ugsLobbyRoot, "Wire MainMenu ugsLobbyPanelRoot");
+                if (roomListGo != null)
+                    menuWired += SetObjectReferenceIfDifferent(menuSo, mainMenu, "lobbyRoomListPresenter", roomListGo.GetComponent<LobbyRoomListPresenter>(), "Wire MainMenu lobbyRoomListPresenter");
+                if (createRoomGo != null)
+                    menuWired += SetObjectReferenceIfDifferent(menuSo, mainMenu, "createRoomPanelController", createRoomGo.GetComponent<CreateRoomPanelController>(), "Wire MainMenu createRoomPanelController");
+                if (joinRoomGo != null)
+                    menuWired += SetObjectReferenceIfDifferent(menuSo, mainMenu, "joinRoomPanelController", joinRoomGo.GetComponent<JoinRoomPanelController>(), "Wire MainMenu joinRoomPanelController");
+                if (partyGo != null)
+                    menuWired += SetObjectReferenceIfDifferent(menuSo, mainMenu, "partyLobbyPanelController", partyGo.GetComponent<PartyLobbyPanelController>(), "Wire MainMenu partyLobbyPanelController");
+
+                if (mainMenu.onlineTabPanel != null)
+                {
+                    GameObject quickBar = FindOrCreateChild(mainMenu.onlineTabPanel.transform, "UGS_QuickBar");
+                    RectTransform qbRect = quickBar.GetComponent<RectTransform>();
+                    qbRect.anchorMin = new Vector2(0f, 0f);
+                    qbRect.anchorMax = new Vector2(1f, 0f);
+                    qbRect.pivot = new Vector2(0.5f, 0f);
+                    qbRect.sizeDelta = new Vector2(-40f, 44f);
+                    qbRect.anchoredPosition = new Vector2(0f, 14f);
+                    if (quickBar.GetComponent<HorizontalLayoutGroup>() == null)
+                    {
+                        var hlg = quickBar.AddComponent<HorizontalLayoutGroup>();
+                        hlg.spacing = 8f;
+                        hlg.childControlWidth = true;
+                        hlg.childControlHeight = true;
+                        hlg.childForceExpandWidth = true;
+                        hlg.childForceExpandHeight = true;
+                    }
+
+                    Button createBtn = FindOrCreateQuickButton(quickBar.transform, "UgsCreateRoomBtn", "UGS Create Room");
+                    Button joinBtn = FindOrCreateQuickButton(quickBar.transform, "UgsJoinRoomBtn", "UGS Join Room");
+                    Button refreshBtn = FindOrCreateQuickButton(quickBar.transform, "UgsRefreshLobbyBtn", "UGS Refresh");
+                    Button leaveBtn = FindOrCreateQuickButton(quickBar.transform, "UgsLeaveLobbyBtn", "UGS Leave");
+
+                    menuWired += SetObjectReferenceIfDifferent(menuSo, mainMenu, "ugsCreateRoomBtn", createBtn, "Wire MainMenu ugsCreateRoomBtn");
+                    menuWired += SetObjectReferenceIfDifferent(menuSo, mainMenu, "ugsJoinRoomBtn", joinBtn, "Wire MainMenu ugsJoinRoomBtn");
+                    menuWired += SetObjectReferenceIfDifferent(menuSo, mainMenu, "ugsRefreshLobbyBtn", refreshBtn, "Wire MainMenu ugsRefreshLobbyBtn");
+                    menuWired += SetObjectReferenceIfDifferent(menuSo, mainMenu, "ugsLeaveLobbyBtn", leaveBtn, "Wire MainMenu ugsLeaveLobbyBtn");
+                }
+
+                if (menuWired > 0)
+                {
+                    menuSo.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(mainMenu);
+                    wired += menuWired;
+                }
+            }
+            else
+            {
+                warnings?.Add("MainMenuController not found in scene; UGS lobby UI panels were not wired.");
+            }
+
+            HUDController hud = FindFirstInScene<HUDController>();
+            if (hud != null)
+            {
+                Transform hudParent = hud.GetComponentInParent<Canvas>()?.transform ?? hud.transform;
+                GameObject ugsHudRoot = FindOrCreateChild(hudParent, "UGS_HudPanels");
+
+                GameObject voiceHudGo = EnsureUiPanelInstance(ugsHudRoot.transform, uiPrefabDir + "/VoiceHudPanel.prefab", "VoiceHudPanel", true);
+                GameObject scoreboardVoiceGo = EnsureUiPanelInstance(ugsHudRoot.transform, uiPrefabDir + "/ScoreboardVoicePanel.prefab", "ScoreboardVoicePanel", false);
+                GameObject chatPanelGo = EnsureUiPanelInstance(ugsHudRoot.transform, uiPrefabDir + "/ChatPanel.prefab", "ChatPanel", false);
+
+                SerializedObject hudSo = new SerializedObject(hud);
+                int hudWired = 0;
+                if (voiceHudGo != null)
+                    hudWired += SetObjectReferenceIfDifferent(hudSo, hud, "voiceHudController", voiceHudGo.GetComponent<VoiceHudController>(), "Wire HUD voiceHudController");
+                if (scoreboardVoiceGo != null)
+                    hudWired += SetObjectReferenceIfDifferent(hudSo, hud, "scoreboardVoiceController", scoreboardVoiceGo.GetComponent<ScoreboardVoiceController>(), "Wire HUD scoreboardVoiceController");
+                if (chatPanelGo != null)
+                    hudWired += SetObjectReferenceIfDifferent(hudSo, hud, "chatPanelController", chatPanelGo.GetComponent<ChatPanelController>(), "Wire HUD chatPanelController");
+
+                if (hudWired > 0)
+                {
+                    hudSo.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(hud);
+                    wired += hudWired;
+                }
+            }
+            else
+            {
+                warnings?.Add("HUDController not found in scene; UGS voice/chat HUD panels were not wired.");
+            }
+
+            return wired;
+        }
+
+        private static GameObject FindOrCreateChild(Transform parent, string name)
+        {
+            if (parent != null)
+            {
+                Transform existing = parent.Find(name);
+                if (existing != null)
+                    return existing.gameObject;
+            }
+
+            GameObject go = new GameObject(name, typeof(RectTransform));
+            if (parent != null)
+            {
+                go.transform.SetParent(parent, false);
+            }
+
+            RectTransform rect = go.GetComponent<RectTransform>();
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+            Undo.RegisterCreatedObjectUndo(go, "Create " + name);
+            return go;
+        }
+
+        private static Button FindOrCreateQuickButton(Transform parent, string name, string label)
+        {
+            Transform existing = parent.Find(name);
+            if (existing != null)
+            {
+                Button existingBtn = existing.GetComponent<Button>();
+                if (existingBtn != null) return existingBtn;
+            }
+
+            GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+            Image img = go.GetComponent<Image>();
+            img.color = new Color(0.18f, 0.36f, 0.54f, 0.95f);
+
+            GameObject textGo = new GameObject("Label", typeof(RectTransform), typeof(Text));
+            textGo.transform.SetParent(go.transform, false);
+            RectTransform tRect = textGo.GetComponent<RectTransform>();
+            tRect.anchorMin = Vector2.zero;
+            tRect.anchorMax = Vector2.one;
+            tRect.offsetMin = Vector2.zero;
+            tRect.offsetMax = Vector2.zero;
+            Text t = textGo.GetComponent<Text>();
+            t.text = label;
+            t.alignment = TextAnchor.MiddleCenter;
+            t.color = Color.white;
+            t.fontSize = 14;
+            t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+            Undo.RegisterCreatedObjectUndo(go, "Create " + name);
+            return go.GetComponent<Button>();
+        }
+
+        private static GameObject EnsureUiPanelInstance(Transform parent, string prefabPath, string objectName, bool activeByDefault)
+        {
+            if (parent != null)
+            {
+                Transform existing = parent.Find(objectName);
+                if (existing != null)
+                    return existing.gameObject;
+            }
+
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefab == null)
+            {
+                Debug.LogWarning($"[UgsSceneBuilder] Missing UI prefab at '{prefabPath}'. Run Lobby/Voice UI builders first.");
+                return null;
+            }
+
+            GameObject instance = PrefabUtility.InstantiatePrefab(prefab, parent) as GameObject;
+            if (instance != null)
+            {
+                instance.name = objectName;
+                instance.SetActive(activeByDefault);
+                Undo.RegisterCreatedObjectUndo(instance, "Instantiate " + objectName);
+            }
+
+            return instance;
         }
 
         private static int SetObjectReferenceIfDifferent(SerializedObject so, UnityEngine.Object target, string propertyName, UnityEngine.Object value, string undoName)

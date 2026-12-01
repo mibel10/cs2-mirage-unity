@@ -8,6 +8,7 @@ namespace CS2Prototype.UI.UGS
         [Header("Voice Settings")]
         [SerializeField] private Toggle voiceEnabledToggle;
         [SerializeField] private Toggle pushToTalkToggle;
+        [SerializeField] private Toggle sttEnabledToggle;
         [SerializeField] private Slider voiceVolumeSlider;
         [SerializeField] private Slider micSensitivitySlider;
         [SerializeField] private Text voiceStatusText;
@@ -15,13 +16,21 @@ namespace CS2Prototype.UI.UGS
         [Header("Optional References")]
         [SerializeField] private GameObject settingsRoot;
 
+        private const string SttPrefKey = "CS2_Vivox_SttOptIn";
+
         public bool IsVoiceEnabled => voiceEnabledToggle == null || voiceEnabledToggle.isOn;
         public bool IsPushToTalkEnabled => pushToTalkToggle != null && pushToTalkToggle.isOn;
+        public bool IsSttEnabled => sttEnabledToggle != null
+            ? sttEnabledToggle.isOn
+            : PlayerPrefs.GetInt(SttPrefKey, 0) == 1;
         public float VoiceVolume => voiceVolumeSlider != null ? voiceVolumeSlider.value : 1f;
         public float MicSensitivity => micSensitivitySlider != null ? micSensitivitySlider.value : 0.5f;
 
         private void Awake()
         {
+            if (sttEnabledToggle != null)
+                sttEnabledToggle.isOn = PlayerPrefs.GetInt(SttPrefKey, 0) == 1;
+
             BindUiEvents();
             RefreshStatus();
         }
@@ -63,6 +72,12 @@ namespace CS2Prototype.UI.UGS
                 pushToTalkToggle.onValueChanged.AddListener(OnPushToTalkChanged);
             }
 
+            if (sttEnabledToggle != null)
+            {
+                sttEnabledToggle.onValueChanged.RemoveListener(OnSttEnabledChanged);
+                sttEnabledToggle.onValueChanged.AddListener(OnSttEnabledChanged);
+            }
+
             if (voiceVolumeSlider != null)
             {
                 voiceVolumeSlider.onValueChanged.RemoveListener(OnVoiceVolumeChanged);
@@ -82,6 +97,8 @@ namespace CS2Prototype.UI.UGS
                 voiceEnabledToggle.onValueChanged.RemoveListener(OnVoiceEnabledChanged);
             if (pushToTalkToggle != null)
                 pushToTalkToggle.onValueChanged.RemoveListener(OnPushToTalkChanged);
+            if (sttEnabledToggle != null)
+                sttEnabledToggle.onValueChanged.RemoveListener(OnSttEnabledChanged);
             if (voiceVolumeSlider != null)
                 voiceVolumeSlider.onValueChanged.RemoveListener(OnVoiceVolumeChanged);
             if (micSensitivitySlider != null)
@@ -95,6 +112,13 @@ namespace CS2Prototype.UI.UGS
 
         private void OnPushToTalkChanged(bool enabled)
         {
+            RefreshStatus();
+        }
+
+        private void OnSttEnabledChanged(bool enabled)
+        {
+            PlayerPrefs.SetInt(SttPrefKey, enabled ? 1 : 0);
+            PlayerPrefs.Save();
             RefreshStatus();
         }
 
@@ -120,7 +144,8 @@ namespace CS2Prototype.UI.UGS
             }
 
             string mode = IsPushToTalkEnabled ? "Push-to-Talk" : "Open Mic";
-            voiceStatusText.text = $"Voice: {mode} | Vol {Mathf.RoundToInt(VoiceVolume * 100f)}%";
+            string stt = IsSttEnabled ? "STT On" : "STT Off";
+            voiceStatusText.text = $"Voice: {mode} | Vol {Mathf.RoundToInt(VoiceVolume * 100f)}% | {stt}";
         }
     }
 }

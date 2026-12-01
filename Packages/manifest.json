@@ -3,7 +3,6 @@
     "com.unity.services.core": "1.14.0",
     "com.unity.services.authentication": "3.4.1",
     "com.unity.services.multiplayer": "1.1.3",
-    "com.unity.services.matchmaker": "1.1.5",
     "com.unity.services.qos": "1.3.0",
     "com.unity.services.vivox": "16.6.0",
     "com.unity.netcode.gameobjects": "1.12.0",

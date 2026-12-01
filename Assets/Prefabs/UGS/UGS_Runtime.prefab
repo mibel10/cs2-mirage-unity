@@ -15,6 +15,13 @@ GameObject:
   - component: {fileID: 4103497636897947976}
   - component: {fileID: 8556325976424648660}
   - component: {fileID: 5407123317768933738}
+  - component: {fileID: 8395055591759755697}
+  - component: {fileID: 5584820391427522293}
+  - component: {fileID: 8462273611085833490}
+  - component: {fileID: 7137185293041039415}
+  - component: {fileID: 5951302252403813611}
+  - component: {fileID: 76324965990851312}
+  - component: {fileID: 2139755419327967966}
   m_Layer: 0
   m_Name: UGS_Runtime
   m_TagString: Untagged
@@ -129,3 +136,170 @@ MonoBehaviour:
   OnlineManagerObject: {fileID: 0}
   autoDiscoverTargets: 1
   logEvents: 1
+--- !u!114 &8395055591759755697
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b695a9a4844d80b4eb7faf0041908943, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Multiplayer.UgsLegacyNetworkBridge
+  legacyManager: {fileID: 0}
+  ugsMultiplayerEnabledFallback: 0
+  ugsRelayEnabledFallback: 0
+--- !u!114 &5584820391427522293
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6960e84d07fb87f47956e7a81d71c4e6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.Transports.UTP.UnityTransport
+  m_ProtocolType: 0
+  m_UseWebSockets: 0
+  m_UseEncryption: 0
+  m_MaxPacketQueueSize: 128
+  m_MaxPayloadSize: 6144
+  m_HeartbeatTimeoutMS: 500
+  m_ConnectTimeoutMS: 1000
+  m_MaxConnectAttempts: 60
+  m_DisconnectTimeoutMS: 30000
+  ConnectionData:
+    Address: 127.0.0.1
+    Port: 7777
+    ServerListenAddress: 
+  DebugSimulator:
+    PacketDelayMS: 0
+    PacketJitterMS: 0
+    PacketDropRate: 0
+--- !u!114 &8462273611085833490
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 593a2fe42fa9d37498c96f9a383b6521, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkManager
+  NetworkConfig:
+    ProtocolVersion: 0
+    NetworkTransport: {fileID: 5584820391427522293}
+    PlayerPrefab: {fileID: 0}
+    Prefabs:
+      NetworkPrefabsLists:
+      - {fileID: 11400000, guid: 149201d04d0f886448ec80b381aad145, type: 2}
+    TickRate: 30
+    ClientConnectionBufferTimeout: 10
+    ConnectionApproval: 0
+    ConnectionData: 
+    EnableTimeResync: 0
+    TimeResyncInterval: 30
+    EnsureNetworkVariableLengthSafety: 0
+    EnableSceneManagement: 1
+    ForceSamePrefabs: 1
+    RecycleNetworkIds: 1
+    NetworkIdRecycleDelay: 120
+    RpcHashSize: 0
+    LoadSceneTimeOut: 120
+    SpawnTimeout: 10
+    EnableNetworkLogs: 1
+    OldPrefabList: []
+  RunInBackground: 1
+  LogLevel: 1
+--- !u!114 &7137185293041039415
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 75ac96e2ef63b674abd3ce4fe568e6ff, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Security.HostAuthorityValidator
+  requireHostAuthority: 1
+  autoResolveHostAuthority: 1
+  treatNoNetworkAsHost: 1
+  maxPurchasePrice: 16000
+  minPurchaseIntervalSeconds: 0.05
+  maxPurchasesPerWindow: 12
+  purchaseWindowSeconds: 5
+  maxDamagePerHit: 500
+  maxHitDistance: 500
+  minHitIntervalSeconds: 0.03
+  maxHitsPerWindow: 30
+  hitWindowSeconds: 2
+  minRoundActionIntervalSeconds: 0.1
+  maxRoundActionsPerWindow: 10
+  roundActionWindowSeconds: 3
+  defaultMaxHorizontalSpeed: 12
+  defaultMaxVerticalSpeed: 20
+  defaultMaxTeleportDistance: 5
+  movementSpeedTolerance: 1.35
+  movementTeleportTolerance: 1.1
+  maxMovementViolationsBeforeReject: 3
+  verboseLogging: 0
+--- !u!114 &5951302252403813611
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4f03e23dca6fb2947af3b64e6b2cd917, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Core.UgsNetworkGameService
+  networkManager: {fileID: 0}
+  unityTransport: {fileID: 0}
+  hostAuthorityValidator: {fileID: 0}
+--- !u!114 &76324965990851312
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 929a9de60c8d5a848bf49db0f154ea57, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Sessions.UgsLobbyFlowCoordinator
+  lobbyRoomListPresenter: {fileID: 0}
+  joinRoomPanelController: {fileID: 0}
+  matchmakingPanelController: {fileID: 0}
+  matchFoundPanelController: {fileID: 0}
+  hostMigrationService: {fileID: 0}
+  matchmakingBridge: {fileID: 0}
+  networkGameService: {fileID: 0}
+--- !u!114 &2139755419327967966
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4298026336618623184}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d70e54bd51df16748bae4e484754230c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CS2Prototype.Network.UGS.Vivox.UgsVivoxCoordinator
+  voiceHudController: {fileID: 0}
+  scoreboardVoiceController: {fileID: 0}
+  chatPanelController: {fileID: 0}
+  voiceSettingsController: {fileID: 0}
+  allChatKey: 116
+  teamChatKey: 121

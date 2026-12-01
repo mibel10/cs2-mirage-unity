@@ -6,6 +6,9 @@ using UnityEngine;
 using Unity.Services.Core;
 using Unity.Services.Core.Environments;
 #endif
+#if UNITY_SERVICES_AUTHENTICATION
+using Unity.Services.Authentication;
+#endif
 
 namespace CS2Prototype.Network.UGS.Core
 {
@@ -194,7 +197,11 @@ namespace CS2Prototype.Network.UGS.Core
 
             if (!string.IsNullOrWhiteSpace(effectiveConfig.ProfileName))
             {
+#if UNITY_SERVICES_AUTHENTICATION
                 options.SetProfile(effectiveConfig.ProfileName);
+#else
+                options.SetOption("com.unity.services.core.profile", effectiveConfig.ProfileName);
+#endif
             }
 
             return options;
