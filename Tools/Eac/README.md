@@ -36,3 +36,11 @@ das filas pode ser testada com `dotnet run --project Tools/Eac/PolicyTests`
 `-- /caminho/certificado-de-teste.pfx`. Use uma CA temporária já confiável
 somente no processo de teste, SAN `localhost`, um ponto de distribuição de CRL
 alcançável e senha de fixture `test-only`. Não use a chave de produção para testes.
+
+### Testar um módulo baixado do Portal sem distribuí-lo
+
+Acrescente `--test-module-config "C:/pasta-privada/modulo-baixado.eac"` ao
+comando protegido e use `--output Builds/Mirage-eac-test`. A opção copia
+os bytes do arquivo oficial para `CS2Tactical.exe.eac`, sem interpretar
+nem publicar o conteúdo. O empacotador recusa arquivos `.eac` nas pastas
+de entrada de qualquer distribuição. Não publique a saída de teste.
