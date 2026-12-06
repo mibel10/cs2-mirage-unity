@@ -1,6 +1,9 @@
 from pathlib import Path
+import stat
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from stage_windows import MAX_SETTINGS_BYTES, stage
 
@@ -166,6 +169,27 @@ class PackageTest(unittest.TestCase):
         (self.game / self.player.name).write_bytes(self.player.read_bytes())
         with self.assertRaisesRegex(ValueError, "fora do local esperado"):
             stage(self.game, self.launcher, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_reject_windows_reparse_point_before_descending(self):
+        redirected_dir = self.game / "Redirected"
+        redirected_dir.mkdir()
+        read_metadata = Path.lstat
+        list_entries = Path.iterdir
+
+        def lstat(path, *args, **kwargs):
+            if path == redirected_dir:
+                return SimpleNamespace(st_mode=stat.S_IFDIR,
+                                       st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            return read_metadata(path, *args, **kwargs)
+
+        def iterdir(path):
+            self.assertNotEqual(path, redirected_dir, "the package must not traverse a reparse point")
+            return list_entries(path)
+
+        with patch.object(Path, "lstat", lstat), patch.object(Path, "iterdir", iterdir):
+            with self.assertRaisesRegex(ValueError, "redirecionamento"):
+                stage(self.game, self.launcher, self.output)
         self.assertFalse(self.output.exists())
 
     def test_reject_symlink_from_dist(self):

@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -20,36 +21,54 @@ PRIVATE_FILE_SUFFIXES = frozenset({".key", ".pfx", ".p12", ".kdbx"})
 PRIVATE_DIRS = frozenset({".git", ".ssh", ".aws", ".azure", ".gnupg", ".docker"})
 
 
+def redirected(metadata):
+    # Junctions are not necessarily reported as symbolic links by pathlib.
+    return stat.S_ISLNK(metadata.st_mode) or bool(
+        getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
 def require_plain_tree(root):
-    if not root.is_dir() or root.is_symlink():
-        raise ValueError(f"Esperava uma pasta sem links: {root}")
+    metadata = root.lstat()
+    if redirected(metadata) or not stat.S_ISDIR(metadata.st_mode):
+        raise ValueError(f"Esperava uma pasta sem redirecionamento: {root}")
     names = set()
-    for path in root.rglob("*"):
-        if path.is_symlink() or not (path.is_dir() or path.is_file()):
-            raise ValueError(f"Arquivo especial ou link não permitido: {path}")
-        relative = path.relative_to(root)
-        for part in relative.parts:
-            base = part.split(".", 1)[0].rstrip(" ").casefold()
-            if (part != part.rstrip(" .") or any(ord(c) < 32 or c in ':<>|"\\?*' for c in part)
-                    or base in WINDOWS_DEVICES):
-                raise ValueError("O pacote contém um nome incompatível com Windows.")
-        windows_name = tuple(part.casefold() for part in relative.parts)
-        leaf = windows_name[-1]
-        if (any(part in PRIVATE_DIRS or part == ".env" or part.startswith(".env.") for part in windows_name)
-                or path.suffix.casefold() in PRIVATE_FILE_SUFFIXES
-                or leaf in {"mirage-eos-server.json", "credentials.json", "id_rsa", "id_ed25519"}):
-            raise ValueError("O pacote contém um possível arquivo privado. Use entradas limpas.")
-        if leaf == PUBLIC_PLAYER_CONFIG.name and relative != PUBLIC_PLAYER_CONFIG:
-            raise ValueError("A configuração EOS pública está fora do local esperado.")
-        if windows_name in names:
-            raise ValueError("O pacote contém caminhos que se confundem no Windows.")
-        names.add(windows_name)
+    pending = [root]
+    while pending:
+        for path in pending.pop().iterdir():
+            metadata = path.lstat()
+            directory = stat.S_ISDIR(metadata.st_mode)
+            if redirected(metadata) or not (directory or stat.S_ISREG(metadata.st_mode)):
+                raise ValueError(f"Arquivo especial ou redirecionamento não permitido: {path}")
+            relative = path.relative_to(root)
+            for part in relative.parts:
+                base = part.split(".", 1)[0].rstrip(" ").casefold()
+                if (part != part.rstrip(" .") or any(ord(c) < 32 or c in ':<>|"\\?*' for c in part)
+                        or base in WINDOWS_DEVICES):
+                    raise ValueError("O pacote contém um nome incompatível com Windows.")
+            windows_name = tuple(part.casefold() for part in relative.parts)
+            leaf = windows_name[-1]
+            if (any(part in PRIVATE_DIRS or part == ".env" or part.startswith(".env.") for part in windows_name)
+                    or path.suffix.casefold() in PRIVATE_FILE_SUFFIXES
+                    or leaf in {"mirage-eos-server.json", "credentials.json", "id_rsa", "id_ed25519"}):
+                raise ValueError("O pacote contém um possível arquivo privado. Use entradas limpas.")
+            if leaf == PUBLIC_PLAYER_CONFIG.name and relative != PUBLIC_PLAYER_CONFIG:
+                raise ValueError("A configuração EOS pública está fora do local esperado.")
+            if windows_name in names:
+                raise ValueError("O pacote contém caminhos que se confundem no Windows.")
+            names.add(windows_name)
+            if directory:
+                pending.append(path)
 
 
 def require_file(root, rel):
     p = root / rel
-    if not p.is_file() or p.is_symlink() or p.stat().st_size == 0:
-        raise ValueError(f"Arquivo obrigatório ausente/vazio: {rel}")
+    try:
+        metadata = p.lstat()
+    except FileNotFoundError:
+        raise ValueError(f"Arquivo obrigatório ausente/vazio: {rel}") from None
+    if redirected(metadata) or not stat.S_ISREG(metadata.st_mode) or metadata.st_size == 0:
+        raise ValueError(f"Arquivo obrigatório inválido/vazio: {rel}")
     return p
 
 
