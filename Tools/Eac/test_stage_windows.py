@@ -103,6 +103,44 @@ class PackageTest(unittest.TestCase):
             stage(self.game, self.launcher, self.output)
         self.assertFalse(self.output.exists())
 
+    def test_open_allows_absent_eos_config(self):
+        self.player.unlink()
+        stage(self.game, self.launcher, self.output)
+        self.assertTrue(self.output.is_dir())
+
+    def test_open_does_not_copy_a_server_shaped_client_config(self):
+        self.player.write_text('{"expectedPlayerClientId":"misplaced server setup"}')
+        with self.assertRaisesRegex(ValueError, "Configuração de jogador inválida"):
+            stage(self.game, self.launcher, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_refuses_private_artifacts_from_either_input_without_logging_values(self):
+        for root, name in ((self.game, ".ENV.local"), (self.dist / "EasyAntiCheat", "server.P12")):
+            with self.subTest(name=name):
+                file = root / name
+                file.write_text("sensitive fixture")
+                with self.assertRaisesRegex(ValueError, "arquivo privado") as result:
+                    stage(self.game, self.launcher, self.output, self.dist)
+                self.assertNotIn("sensitive fixture", str(result.exception))
+                self.assertFalse(self.output.exists())
+                file.unlink()
+
+    def test_refuses_reserved_win32_device_names(self):
+        device = self.game / "COM¹.txt"
+        try:
+            device.write_bytes(b"fixture")
+        except OSError:
+            self.skipTest("o sistema já impede criar nomes reservados")
+        with self.assertRaisesRegex(ValueError, "incompatível com Windows"):
+            stage(self.game, self.launcher, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_refuses_second_public_configuration_outside_streamingassets(self):
+        (self.game / self.player.name).write_bytes(self.player.read_bytes())
+        with self.assertRaisesRegex(ValueError, "fora do local esperado"):
+            stage(self.game, self.launcher, self.output)
+        self.assertFalse(self.output.exists())
+
     def test_reject_symlink_from_dist(self):
         (self.dist / "EasyAntiCheat/extra").symlink_to(self.launcher)
         with self.assertRaises(ValueError):

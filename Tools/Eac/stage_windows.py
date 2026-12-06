@@ -9,6 +9,14 @@ import sys
 import tempfile
 
 
+PUBLIC_PLAYER_CONFIG = Path("CS2Tactical_Data/StreamingAssets/mirage-eos-client.json")
+WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$"}) | frozenset(
+    prefix + digit for prefix in ("com", "lpt") for digit in "123456789¹²³"
+)
+PRIVATE_FILE_SUFFIXES = frozenset({".key", ".pfx", ".p12", ".kdbx"})
+PRIVATE_DIRS = frozenset({".git", ".ssh", ".aws", ".azure", ".gnupg", ".docker"})
+
+
 def require_plain_tree(root):
     if not root.is_dir() or root.is_symlink():
         raise ValueError(f"Esperava uma pasta sem links: {root}")
@@ -18,9 +26,18 @@ def require_plain_tree(root):
             raise ValueError(f"Arquivo especial ou link não permitido: {path}")
         relative = path.relative_to(root)
         for part in relative.parts:
-            if part != part.rstrip(" .") or any(c in part for c in ':<>|"\\?*'):
+            base = part.split(".", 1)[0].rstrip(" ").casefold()
+            if (part != part.rstrip(" .") or any(ord(c) < 32 or c in ':<>|"\\?*' for c in part)
+                    or base in WINDOWS_DEVICES):
                 raise ValueError("O pacote contém um nome incompatível com Windows.")
         windows_name = tuple(part.casefold() for part in relative.parts)
+        leaf = windows_name[-1]
+        if (any(part in PRIVATE_DIRS or part == ".env" or part.startswith(".env.") for part in windows_name)
+                or path.suffix.casefold() in PRIVATE_FILE_SUFFIXES
+                or leaf in {"mirage-eos-server.json", "credentials.json", "id_rsa", "id_ed25519"}):
+            raise ValueError("O pacote contém um possível arquivo privado. Use entradas limpas.")
+        if leaf == PUBLIC_PLAYER_CONFIG.name and relative != PUBLIC_PLAYER_CONFIG:
+            raise ValueError("A configuração EOS pública está fora do local esperado.")
         if windows_name in names:
             raise ValueError("O pacote contém caminhos que se confundem no Windows.")
         names.add(windows_name)
@@ -67,7 +84,7 @@ def validate_settings(path):
 
 
 def validate_player_settings(game):
-    config = require_file(game, "CS2Tactical_Data/StreamingAssets/mirage-eos-client.json")
+    config = require_file(game, PUBLIC_PLAYER_CONFIG)
     data = read_settings(config)
     fields = {"productId", "sandboxId", "deploymentId", "clientId", "clientSecret"}
     if not isinstance(data, dict) or set(data) != fields or any(
@@ -89,6 +106,11 @@ def stage(game, launcher, output, official_dist=None):
     game = game.resolve()
     if output.is_relative_to(game):
         raise ValueError("A pasta de saída não pode ficar dentro do build da Unity.")
+    player = None
+    if (game / PUBLIC_PLAYER_CONFIG).exists():
+        # The open output is also distributed to clients: do not let it ship
+        # malformed or server-shaped player configuration by accident.
+        player = validate_player_settings(game)
     if official_dist is not None:
         require_plain_tree(official_dist)
         if output.is_relative_to(official_dist.resolve()):
@@ -97,7 +119,8 @@ def stage(game, launcher, output, official_dist=None):
         require_file(official_dist, "EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe")
         settings = require_file(official_dist, "EasyAntiCheat/Settings.json")
         bootstrap = validate_settings(settings)
-        player = validate_player_settings(game)
+        if player is None:
+            raise ValueError("A build protegida precisa da configuração EOS pública do jogador.")
         if any(bootstrap[key.casefold()] != player[key] for key in ("productId", "sandboxId", "deploymentId")):
             raise ValueError("Produto, sandbox e deployment do launcher e do jogo precisam coincidir.")
         if not any(p.is_file() and p.stat().st_size for p in game.rglob("EOSSDK-Win64-Shipping.dll")):

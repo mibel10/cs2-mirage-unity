@@ -18,3 +18,5 @@
 - Verificação desta rodada: 12 testes do empacotador aprovados, incluindo duplicação de campos de jogador e colisão de caminhos.
 
 - Bots: visão e verificação de impactos reaproveitam um buffer por bot em vez de alocar e ordenar todos os resultados. Com o buffer cheio, consultam todos os hits para não ignorar a cobertura. Busca do jogador sem alvo espaçada, referências nulas de patrulha toleradas. Compilação isolada dos bots e dependências reais com referências Unity em Windows/Linux. Validar patrulha e oclusão (inclusive buffer cheio) no Play Mode; FPS não medido.
+
+- Empacotamento EAC: valida a forma da configuração pública também na distribuição aberta, recusa uma segunda cópia fora de StreamingAssets, nomes Win32 reservados e tipos comuns de arquivos privados em ambas as pastas de entrada. Não é um scanner de conteúdo: mantenha servidor, configuração secreta e chaves em diretórios separados. Foram aprovados 17 testes Python locais de preparação; o SDK/portal e a instalação real não foram executados nesta rodada.
