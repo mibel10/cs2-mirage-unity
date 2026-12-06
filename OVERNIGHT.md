@@ -1,0 +1,10 @@
+# Operação Overnight • CS2 Mirage Unity
+
+- Branch: `overnight/2026-12-06` (base pública `2e6c833`).
+- Primeira rodada: preservado o piloto existente; iniciando revisão do ciclo EOS/EAC.
+- Ajuste desta rodada: falhas terminais de login, sessão e transporte EAC encerram a conexão protegida sem esperar a expiração geral; mensagem oficial de integridade é exibida quando disponível. O dedicado continua exigindo identidade e `RemoteAuthComplete`; não há fallback silencioso nem banimento por erro técnico.
+- Referências: [interfaces oficiais](https://dev.epicgames.com/docs/epic-online-services/trust-and-safety/anti-cheat-interfaces/anti-cheat-interfaces) e [checklist da Epic](https://dev.epicgames.com/docs/epic-online-services/trust-and-safety/anti-cheat-interfaces/anti-cheat-integration-check-list).
+- Pendente: teste real em Windows limpo, bootstrapper e instalador do produto, contas de teste e deployment na Epic, servidor dedicado e TLS. Procedimentos detalhados em `docs/EAC-SDK.md`.
+- Próxima rodada: validar ciclo login/logout e preparar roteiro de testes de regressão com servidor dedicado.
+
+- Verificação local: 10 testes de empacotamento e suíte de política/TLS. A Unity e o serviço live não foram executados.

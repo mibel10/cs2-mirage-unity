@@ -23,6 +23,7 @@ namespace CS2Prototype.Multiplayer
     public interface IMirageEacProvider
     {
         bool ClientReady { get; }
+        string ClientFailureMessage { get; }
         bool ServerReady { get; }
         string ClientProductUserId { get; }
         string ClientIdentityToken { get; }

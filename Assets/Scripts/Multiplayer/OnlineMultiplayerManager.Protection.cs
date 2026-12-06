@@ -68,9 +68,10 @@ namespace CS2Prototype.Multiplayer
             }
             bool started = server ? _eac.StartServer() && _eac.ServerReady : _eac.StartClient();
             if (started) return true;
+            string details = server ? null : _eac.ClientFailureMessage;
             ReleaseProtectedSession();
             ConnectionError(server ? "Servidor protegido não pôde iniciar o EAC." :
-                "Não foi possível iniciar o EAC. Abra o modo protegido no launcher.");
+                details ?? "Não foi possível iniciar o EAC. Abra o modo protegido no launcher.");
             return false;
         }
 
@@ -124,15 +125,14 @@ namespace CS2Prototype.Multiplayer
                     RejectProtectedPeer(peer);
                 return;
             }
-            if (IsJoined)
+            string failure = _eac.ClientFailureMessage;
+            if (!string.IsNullOrEmpty(failure) || (IsJoined && !_eac.ClientReady))
             {
-                if (!_eac.ClientReady)
-                {
-                    Disconnect();
-                    ConnectionError("A sessão protegida do EAC foi interrompida.");
-                }
+                Disconnect();
+                ConnectionError(failure ?? "A sessão protegida do EAC foi interrompida.");
                 return;
             }
+            if (IsJoined) return;
             if (NowMs() >= _eacDeadline)
             {
                 Disconnect();

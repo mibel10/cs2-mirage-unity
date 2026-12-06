@@ -72,6 +72,7 @@ namespace CS2Prototype.Network.EacSdk
         private bool _stopClientAfterTick;
 
         public bool ClientReady => _clientActive && !_clientInvalid && !_faulted;
+        public string ClientFailureMessage { get; private set; }
         public bool ServerReady => _serverActive && !_faulted;
         public string ClientProductUserId => ClientReady ? _productUser.ToString() : null;
 
@@ -185,13 +186,23 @@ namespace CS2Prototype.Network.EacSdk
 
         public bool StartClient()
         {
-            if (Application.platform != RuntimePlatform.WindowsPlayer || IsDedicated() ||
-                !EnsurePlatform(false)) return false;
             if (ClientReady || _clientStarting) return true;
+            ClientFailureMessage = null;
+            if (Application.platform != RuntimePlatform.WindowsPlayer || IsDedicated())
+            {
+                ClientFailureMessage = "A fila protegida requer o cliente oficial para Windows.";
+                return false;
+            }
+            if (!EnsurePlatform(false))
+            {
+                ClientFailureMessage = "Não foi possível inicializar o EOS. Confira a instalação do modo protegido.";
+                return false;
+            }
             _client = _platform.GetAntiCheatClientInterface();
             _auth = _platform.GetAuthInterface();
             if (_client == null || _auth == null)
             {
+                ClientFailureMessage = "Não foi possível carregar o Easy Anti-Cheat. Abra o modo protegido pelo launcher.";
                 Debug.LogWarning("EOS/EAC: inicie pelo bootstrapper oficial do EAC.");
                 return false;
             }
@@ -277,8 +288,13 @@ namespace CS2Prototype.Network.EacSdk
                     ClientMessageToServer?.Invoke(payload);
             });
             var invalid = new Client.AddNotifyClientIntegrityViolatedOptions();
-            _integrityId = _client.AddNotifyClientIntegrityViolated(ref invalid, null, (ref Client.OnClientIntegrityViolatedCallbackInfo _) =>
+            _integrityId = _client.AddNotifyClientIntegrityViolated(ref invalid, null, (ref Client.OnClientIntegrityViolatedCallbackInfo violation) =>
             {
+                // A Epic fornece uma mensagem localizada para mostrar ao jogador.
+                string message = violation.ViolationMessage;
+                ClientFailureMessage = string.IsNullOrWhiteSpace(message)
+                    ? "O Easy Anti-Cheat interrompeu a sessão. Reinicie pelo modo protegido."
+                    : message;
                 _clientInvalid = true;
                 _stopClientAfterTick = true;
             });
@@ -307,6 +323,9 @@ namespace CS2Prototype.Network.EacSdk
 
         private void ClientFailed(string operation, Result error)
         {
+            ClientFailureMessage = operation == "login Epic"
+                ? "Não foi possível autenticar sua conta Epic. Confira a conexão e tente entrar novamente."
+                : "O Easy Anti-Cheat não pôde validar a sessão. Reinicie pelo modo protegido.";
             _clientInvalid = true;
             _clientStarting = false;
             _stopClientAfterTick = true;
@@ -340,7 +359,9 @@ namespace CS2Prototype.Network.EacSdk
         {
             if (!ClientReady || !ValidMessage(data, MaxServerMessageLength)) return;
             var options = new Client.ReceiveMessageFromServerOptions { Data = new ArraySegment<byte>(data) };
-            _client.ReceiveMessageFromServer(ref options);
+            var result = _client.ReceiveMessageFromServer(ref options);
+            if (result != Result.Success)
+                ClientFailed("recepção da sessão EAC", result);
         }
 
         public bool StartServer()
@@ -462,7 +483,8 @@ namespace CS2Prototype.Network.EacSdk
             }
 
             var options = new Server.ReceiveMessageFromClientOptions { ClientHandle = peer.Handle, Data = new ArraySegment<byte>(data) };
-            _server.ReceiveMessageFromClient(ref options);
+            if (_server.ReceiveMessageFromClient(ref options) != Result.Success)
+                Revoke(peer);
         }
 
         public void UnregisterPeer(string connectionId)
@@ -513,6 +535,8 @@ namespace CS2Prototype.Network.EacSdk
             catch (Exception error)
             {
                 _faulted = true;
+                if (!_serverPlatform)
+                    ClientFailureMessage = "O serviço do Easy Anti-Cheat parou de responder. Reinicie o jogo.";
                 Debug.LogWarning("EOS/EAC: callback interrompido: " + error.GetType().Name);
                 var affected = new List<Peer>(_byConnection.Values);
                 StopServer();
