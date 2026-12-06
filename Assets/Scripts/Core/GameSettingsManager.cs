@@ -11,7 +11,9 @@ namespace CS2Prototype.Core
         public static int QualityLevel { get; private set; } = 3;
         public static bool ShadowsEnabled { get; private set; } = true;
         public static bool VSyncEnabled { get; private set; } = false;
-        public static int FpsCapIndex { get; private set; } = 2; // 0=60, 1=144, 2=240, 3=Unlimited
+        private const int DesktopFpsDefault = 3; // 240 FPS
+        private const int MobileFpsDefault = 1; // 60 FPS
+        public static int FpsCapIndex { get; private set; } = DesktopFpsDefault;
         public static bool IsFullscreen { get; private set; } = true;
 
         // Crosshair
@@ -55,20 +57,21 @@ namespace CS2Prototype.Core
                 QualityLevel = Mathf.Clamp(PlayerPrefs.GetInt("CS2_Set_Quality", 3), 0, QualityNames.Length - 1);
                 ShadowsEnabled = PlayerPrefs.GetInt("CS2_Set_Shadows", 1) == 1;
                 VSyncEnabled = PlayerPrefs.GetInt("CS2_Set_VSync", 0) == 1;
-                FpsCapIndex = Mathf.Clamp(PlayerPrefs.GetInt("CS2_Set_FpsCap", 3), 0, FpsCaps.Length - 1);
+                int fpsDefault = Application.isMobilePlatform ? MobileFpsDefault : DesktopFpsDefault;
+                FpsCapIndex = ValidateIndex(PlayerPrefs.GetInt("CS2_Set_FpsCap", fpsDefault), FpsCaps.Length, fpsDefault);
                 IsFullscreen = PlayerPrefs.GetInt("CS2_Set_Fullscreen", 1) == 1;
 
-                CrosshairColorIndex = PlayerPrefs.GetInt("CS2_Set_CHColor", 0);
-                CrosshairSize = PlayerPrefs.GetFloat("CS2_Set_CHSize", 10f);
-                CrosshairThickness = PlayerPrefs.GetFloat("CS2_Set_CHThick", 2f);
-                CrosshairGap = PlayerPrefs.GetFloat("CS2_Set_CHGap", 6f);
+                CrosshairColorIndex = ValidateIndex(PlayerPrefs.GetInt("CS2_Set_CHColor", 0), Colors.Length);
+                CrosshairSize = ValidateRange(PlayerPrefs.GetFloat("CS2_Set_CHSize", 10f), 4f, 22f, 10f);
+                CrosshairThickness = ValidateRange(PlayerPrefs.GetFloat("CS2_Set_CHThick", 2f), 1f, 6f, 2f);
+                CrosshairGap = ValidateRange(PlayerPrefs.GetFloat("CS2_Set_CHGap", 6f), 0f, 18f, 6f);
                 CrosshairDynamic = PlayerPrefs.GetInt("CS2_Set_CHDyn", 1) == 1;
                 CrosshairDot = PlayerPrefs.GetInt("CS2_Set_CHDot", 0) == 1;
 
                 ShowFps = PlayerPrefs.GetInt("CS2_Set_ShowFps", 1) == 1;
                 LeftHandedViewmodel = PlayerPrefs.GetInt("CS2_Set_LeftHand", 0) == 1;
                 ShowSpeedometer = PlayerPrefs.GetInt("CS2_Set_ShowSpeed", 1) == 1;
-                TouchControlsMode = PlayerPrefs.GetInt("CS2_Set_TouchMode", 0);
+                TouchControlsMode = ValidateIndex(PlayerPrefs.GetInt("CS2_Set_TouchMode", 0), TouchModeNames.Length);
             }
 
             ApplyGraphics();
@@ -122,26 +125,26 @@ namespace CS2Prototype.Core
         {
             CrosshairColorIndex = (CrosshairColorIndex + 1) % Colors.Length;
             PlayerPrefs.SetInt("CS2_Set_CHColor", CrosshairColorIndex);
-            ApplyAndNotify();
+            SaveAndNotify();
         }
 
         public static void SetCrosshairSize(float size)
         {
-            CrosshairSize = Mathf.Clamp(size, 4f, 22f);
+            CrosshairSize = ValidateRange(size, 4f, 22f, 10f);
             PlayerPrefs.SetFloat("CS2_Set_CHSize", CrosshairSize);
             OnSettingsChanged?.Invoke();
         }
 
         public static void SetCrosshairThickness(float thick)
         {
-            CrosshairThickness = Mathf.Clamp(thick, 1f, 6f);
+            CrosshairThickness = ValidateRange(thick, 1f, 6f, 2f);
             PlayerPrefs.SetFloat("CS2_Set_CHThick", CrosshairThickness);
             OnSettingsChanged?.Invoke();
         }
 
         public static void SetCrosshairGap(float gap)
         {
-            CrosshairGap = Mathf.Clamp(gap, 0f, 18f);
+            CrosshairGap = ValidateRange(gap, 0f, 18f, 6f);
             PlayerPrefs.SetFloat("CS2_Set_CHGap", CrosshairGap);
             OnSettingsChanged?.Invoke();
         }
@@ -150,48 +153,59 @@ namespace CS2Prototype.Core
         {
             CrosshairDynamic = !CrosshairDynamic;
             PlayerPrefs.SetInt("CS2_Set_CHDyn", CrosshairDynamic ? 1 : 0);
-            ApplyAndNotify();
+            SaveAndNotify();
         }
 
         public static void ToggleCrosshairDot()
         {
             CrosshairDot = !CrosshairDot;
             PlayerPrefs.SetInt("CS2_Set_CHDot", CrosshairDot ? 1 : 0);
-            ApplyAndNotify();
+            SaveAndNotify();
         }
 
         public static void ToggleShowFps()
         {
             ShowFps = !ShowFps;
             PlayerPrefs.SetInt("CS2_Set_ShowFps", ShowFps ? 1 : 0);
-            ApplyAndNotify();
+            SaveAndNotify();
         }
 
         public static void ToggleLeftHanded()
         {
             LeftHandedViewmodel = !LeftHandedViewmodel;
             PlayerPrefs.SetInt("CS2_Set_LeftHand", LeftHandedViewmodel ? 1 : 0);
-            ApplyAndNotify();
+            SaveAndNotify();
         }
 
         public static void ToggleShowSpeedometer()
         {
             ShowSpeedometer = !ShowSpeedometer;
             PlayerPrefs.SetInt("CS2_Set_ShowSpeed", ShowSpeedometer ? 1 : 0);
-            ApplyAndNotify();
+            SaveAndNotify();
         }
 
         public static void CycleTouchControlsMode()
         {
-            TouchControlsMode = (TouchControlsMode + 1) % 3;
+            TouchControlsMode = (TouchControlsMode + 1) % TouchModeNames.Length;
             PlayerPrefs.SetInt("CS2_Set_TouchMode", TouchControlsMode);
-            ApplyAndNotify();
+            SaveAndNotify();
         }
+
+        private static int ValidateIndex(int index, int count, int fallback = 0)
+            => index >= 0 && index < count ? index : fallback;
+
+        private static float ValidateRange(float value, float min, float max, float fallback)
+            => float.IsNaN(value) || float.IsInfinity(value) ? fallback : Mathf.Clamp(value, min, max);
 
         private static void ApplyAndNotify()
         {
-            PlayerPrefs.Save();
             ApplyGraphics();
+            SaveAndNotify();
+        }
+
+        private static void SaveAndNotify()
+        {
+            PlayerPrefs.Save();
             OnSettingsChanged?.Invoke();
         }
 
