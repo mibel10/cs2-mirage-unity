@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using CS2Prototype.Multiplayer;
 
 namespace CS2Prototype.Network.UGS.Core
 {
@@ -49,6 +50,7 @@ namespace CS2Prototype.Network.UGS.Core
 
         private static bool IsUgsNetworkingEnabled()
         {
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected) return false;
             if (UgsBootstrap.ActiveConfig != null && UgsBootstrap.ActiveConfig.UseUGSNetworking)
                 return true;
 

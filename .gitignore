@@ -39,3 +39,14 @@ xbox_build.log
 # OS
 .DS_Store
 Thumbs.db
+
+# Local EOS deployment files and TLS private keys. Keep outside the checkout when possible.
+/Assets/StreamingAssets/mirage-eos-client.json
+/Assets/StreamingAssets/mirage-eos-client.json.meta
+/Assets/StreamingAssets/mirage-protected-endpoint.json
+/Assets/StreamingAssets/mirage-protected-endpoint.json.meta
+/.eac-local/
+*.pfx
+*.p12
+*.key
+**/__pycache__/

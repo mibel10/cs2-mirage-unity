@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using CS2Prototype.Core;
+using CS2Prototype.Multiplayer;
 
 namespace CS2Prototype.Network.UGS.Matchmaking
 {
@@ -108,6 +109,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         /// </summary>
         public void NotifyMatchFound(MatchFoundData data)
         {
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected) return;
             if (data == null)
             {
                 data = new MatchFoundData

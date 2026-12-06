@@ -648,6 +648,20 @@ namespace CS2Prototype.UI
             if (settingsTabPanel != null) settingsTabPanel.SetActive(idx == 2);
             if (controlsTabPanel != null) controlsTabPanel.SetActive(idx == 3);
             if (onlineTabPanel != null) onlineTabPanel.SetActive(idx == 4);
+            if (idx == 4 && MirageMatchPoolSelection.Current == MirageMatchPool.Protected)
+            {
+                HideUgsLobbyPanels();
+                if (hostOnlineBtn != null) hostOnlineBtn.interactable = false;
+                if (onlineCopyCodeBtn != null) onlineCopyCodeBtn.interactable = false;
+                if (onlinePasteCodeBtn != null) onlinePasteCodeBtn.interactable = false;
+                if (onlineJoinCodeInput != null) onlineJoinCodeInput.interactable = false;
+                if (joinOnlineBtn != null)
+                    SetBtnText(joinOnlineBtn, OnlineMultiplayerManager.Instance?.IsConnecting == true ? "CANCELAR BUSCA" : "BUSCAR PARTIDA EAC");
+                if (onlineStatusText != null)
+                    onlineStatusText.text = OnlineMultiplayerManager.TryGetProtectedEndpoint(out _, out _)
+                        ? "Fila protegida: somente jogadores validados pelo Easy Anti-Cheat."
+                        : "Fila protegida indisponível: falta configurar o servidor oficial.";
+            }
 
             SetTabHighlight(tabPlayBtn, idx == 0);
             SetTabHighlight(tabSkinsBtn, idx == 1);
@@ -687,16 +701,34 @@ namespace CS2Prototype.UI
             net.StartHostAsync(pName, _selectedOnlineTeam, mapId);
         }
 
+        public void SearchProtectedMatch()
+        {
+            if (MirageMatchPoolSelection.Current != MirageMatchPool.Protected) return;
+            ShowTab(4);
+            OnJoinOnlineClicked();
+        }
+
         private void OnJoinOnlineClicked()
         {
             PlayClick();
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
             if (net == null) return;
 
+            bool isProtected = MirageMatchPoolSelection.Current == MirageMatchPool.Protected;
+            if (net.IsConnecting)
+            {
+                if (isProtected)
+                {
+                    net.Disconnect();
+                    HandleOnlineStatusChanged("Busca EAC cancelada.");
+                }
+                return;
+            }
             string code = onlineJoinCodeInput != null ? onlineJoinCodeInput.text : "";
             string pName = onlineNameInput != null && !string.IsNullOrWhiteSpace(onlineNameInput.text) ? onlineNameInput.text : "Jogador";
             if (onlineStatusText != null) onlineStatusText.text = "Conectando à sala...";
             net.JoinByCodeAsync(code, pName, _selectedOnlineTeam);
+            if (isProtected) RefreshProtectedButton();
         }
 
         private void OnCopyRoomCodeClicked()
@@ -734,13 +766,21 @@ namespace CS2Prototype.UI
             }
         }
 
+        private void RefreshProtectedButton()
+        {
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected && joinOnlineBtn != null)
+                SetBtnText(joinOnlineBtn, OnlineMultiplayerManager.Instance?.IsConnecting == true ? "CANCELAR BUSCA" : "BUSCAR PARTIDA EAC");
+        }
+
         private void HandleOnlineStatusChanged(string msg)
         {
             if (onlineStatusText != null) onlineStatusText.text = msg;
+            RefreshProtectedButton();
         }
 
         private void HandleOnlineHostReady(string inviteCode)
         {
+            if (OnlineMultiplayerManager.Instance?.IsDedicatedServer == true) return;
             if (onlineRoomCodeDisplay != null) onlineRoomCodeDisplay.text = inviteCode;
             if (onlineStatusText != null) onlineStatusText.text = "Sala criada e código copiado! Entrando no mapa...";
             EnterOnlineMatchGameplay();
@@ -867,7 +907,7 @@ namespace CS2Prototype.UI
 
         public void ShowUgsLobbyRoot(bool show)
         {
-            if (ugsLobbyPanelRoot != null) ugsLobbyPanelRoot.SetActive(show);
+            if (ugsLobbyPanelRoot != null) ugsLobbyPanelRoot.SetActive(show && MirageMatchPoolSelection.Current == MirageMatchPool.Open);
         }
 
         public void ShowUgsCreateRoomPanel()

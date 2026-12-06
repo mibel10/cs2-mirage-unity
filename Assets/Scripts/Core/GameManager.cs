@@ -58,14 +58,14 @@ namespace CS2Prototype.Core
             set => _ugsNetworkService = value;
         }
 
-        public bool ShouldUseUgsNetworking => useUgsNetworking && _ugsNetworkService != null;
+        public bool ShouldUseUgsNetworking => MirageMatchPoolSelection.Current == MirageMatchPool.Open && useUgsNetworking && _ugsNetworkService != null;
 
         public INetworkGameService GetActiveNetworkService()
         {
             if (ShouldUseUgsNetworking)
                 return _ugsNetworkService;
 
-            if (useUgsNetworking && !useLegacyNetworkingFallback)
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Open && useUgsNetworking && !useLegacyNetworkingFallback)
                 return _ugsNetworkService; // may be null; caller must handle unavailable UGS with no fallback
 
             return OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
