@@ -22,7 +22,7 @@ namespace CS2Prototype.Multiplayer
     /// Host creates a room -> gets a CS2-... invite code -> friend pastes code and joins with zero port forwarding or VPN.
     /// Supports reliable UDP messages for CS2 Bomb Defusal rounds, C4 plant/defuse/explosion, hits, kills, and 25 Hz player state.
     /// </summary>
-    public class OnlineMultiplayerManager : MonoBehaviour, INetworkGameService
+    public partial class OnlineMultiplayerManager : MonoBehaviour, INetworkGameService
     {
         public static OnlineMultiplayerManager Instance { get; private set; }
 
@@ -82,8 +82,8 @@ namespace CS2Prototype.Multiplayer
         public Func<bool> UgsAvailabilityHook { get; set; }
 
         public bool IsUgsBackendAvailable => UgsService != null && (UgsAvailabilityHook?.Invoke() ?? true);
-        public bool ShouldUseUgsBackend => preferUgsBackend && IsUgsBackendAvailable;
-        public bool CanFallbackToLegacy => !preferUgsBackend || ugsFallbackToLegacy;
+        public bool ShouldUseUgsBackend => MirageMatchPoolSelection.Current == MirageMatchPool.Open && preferUgsBackend && IsUgsBackendAvailable;
+        public bool CanFallbackToLegacy => MirageMatchPoolSelection.Current == MirageMatchPool.Protected || !preferUgsBackend || ugsFallbackToLegacy;
         public INetworkGameService ActiveNetworkService => ShouldUseUgsBackend ? UgsService : this;
 
         public bool TrySelectUgsBackend(out INetworkGameService service)
@@ -185,6 +185,7 @@ namespace CS2Prototype.Multiplayer
         {
             public IPEndPoint sender;
             public string payload;
+            public int generation;
         }
 
         private void Awake()
@@ -218,7 +219,8 @@ namespace CS2Prototype.Multiplayer
                     }
                     OnHostReady += code =>
                     {
-                        Debug.Log($"[DEDICATED SERVER] Room ready on map '{map}'. Invite Code: {code}");
+                        Debug.Log(string.IsNullOrEmpty(code) ? $"[DEDICATED SERVER] Protected match ready on map '{map}'." :
+                            $"[DEDICATED SERVER] Room ready on map '{map}'. Invite Code: {code}");
                         Core.GameManager gm = FindFirstObjectByType<Core.GameManager>();
                         if (gm != null)
                         {
@@ -330,6 +332,13 @@ namespace CS2Prototype.Multiplayer
         {
             Disconnect();
             RefreshSceneRefs();
+            _sessionPool = MirageMatchPoolSelection.Current;
+            if (_sessionPool == MirageMatchPool.Protected && !IsDedicatedServer)
+            {
+                ConnectionError("A fila protegida aceita somente servidor dedicado. Use o botão Buscar partida EAC.");
+                return;
+            }
+            if (_sessionPool == MirageMatchPool.Protected && !StartProtectedSession(server: true)) return;
 
             LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Host" : Sanitize(playerName.Trim());
             LocalTeam = team == "T" ? "T" : "CT";
@@ -342,15 +351,22 @@ namespace CS2Prototype.Multiplayer
             _running = true;
             int gen = _sessionGeneration;
 
-            SetStatus("Criando sala online (conectando ao relay)...");
+            if (_sessionPool == MirageMatchPool.Protected)
+            {
+                StartTlsHost(gen);
+                return;
+            }
 
+            SetStatus("Criando sala online (conectando ao relay)...");
             Thread t = new Thread(() => HostSetupWorker(gen)) { IsBackground = true };
             t.Start();
         }
 
         public void JoinByCodeAsync(string inviteCode, string playerName, string team)
         {
-            if (!TryParseInviteCode(inviteCode, out string targetOid, out string targetRoomCode))
+            bool isProtected = MirageMatchPoolSelection.Current == MirageMatchPool.Protected;
+            string targetOid = "", targetRoomCode = "EAC";
+            if (!isProtected && !TryParseInviteCode(inviteCode, out targetOid, out targetRoomCode))
             {
                 string err = "Código inválido! Cole o código CS2-... enviado pelo anfitrião.";
                 StatusMessage = err;
@@ -361,6 +377,13 @@ namespace CS2Prototype.Multiplayer
 
             Disconnect();
             RefreshSceneRefs();
+            _sessionPool = isProtected ? MirageMatchPool.Protected : MirageMatchPool.Open;
+            if (isProtected && !TryGetProtectedEndpoint(out _, out _))
+            {
+                ConnectionError("Fila protegida indisponível: o endereço do servidor EAC não foi configurado.");
+                return;
+            }
+            if (isProtected && !StartProtectedSession(server: false)) return;
 
             LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Player" : Sanitize(playerName.Trim());
             LocalTeam = team == "T" ? "T" : "CT";
@@ -368,15 +391,20 @@ namespace CS2Prototype.Multiplayer
             LocalOnlineKills = 0;
             LocalOnlineDeaths = 0;
             RoomCode = targetRoomCode;
-            InviteCode = inviteCode.Trim();
+            InviteCode = isProtected ? "" : inviteCode.Trim();
             _lastJoinedInviteCode = InviteCode;
             IsConnecting = true;
             Telemetry.Reset();
             _running = true;
             int gen = _sessionGeneration;
 
-            SetStatus("Conectando à sala online...");
+            if (isProtected)
+            {
+                SetStatus("Iniciando Easy Anti-Cheat e autenticação Epic...");
+                return;
+            }
 
+            SetStatus("Conectando à sala online...");
             Thread t = new Thread(() => ClientSetupWorker(gen, targetOid, targetRoomCode)) { IsBackground = true };
             t.Start();
         }
@@ -385,6 +413,8 @@ namespace CS2Prototype.Multiplayer
         {
             _sessionGeneration++;
             _running = false;
+            CloseProtectedTransport();
+            ReleaseProtectedSession();
             IsHost = false;
             IsClient = false;
             IsJoined = false;
@@ -867,7 +897,7 @@ namespace CS2Prototype.Multiplayer
                     Telemetry.RecordBytesReceived(data.Length);
 
                     TouchPeerHeartbeat(remote);
-                    _incomingPackets.Enqueue(new IncomingPacket { sender = remote, payload = msg });
+                    _incomingPackets.Enqueue(new IncomingPacket { sender = remote, payload = msg, generation = gen });
                 }
                 catch (SocketException)
                 {
@@ -903,6 +933,11 @@ namespace CS2Prototype.Multiplayer
         private void SendRawUdp(IPEndPoint target, string text)
         {
             if (target == null) return;
+            if (_sessionPool == MirageMatchPool.Protected)
+            {
+                SendProtectedTransport(target, text);
+                return;
+            }
             if (Telemetry.ShouldSimulateDrop()) return;
             lock (_netLock)
             {
@@ -920,6 +955,11 @@ namespace CS2Prototype.Multiplayer
         private void SendReliableToEndpoint(IPEndPoint target, string payload)
         {
             if (target == null) return;
+            if (_sessionPool == MirageMatchPool.Protected)
+            {
+                SendProtectedTransport(target, payload);
+                return;
+            }
             int seq;
             string wrapped;
             lock (_netLock)
@@ -995,10 +1035,14 @@ namespace CS2Prototype.Multiplayer
             }
 
             if (!_running) return;
+            TickProtection();
+            if (!_running) return;
 
             while (_incomingPackets.TryDequeue(out IncomingPacket pkt))
             {
+                if (pkt.generation != _sessionGeneration) continue;
                 ProcessPacket(pkt.sender, pkt.payload);
+                if (!_running) return;
             }
 
             // Network maintenance (handshakes + reliable retries + timeouts)
@@ -1136,6 +1180,11 @@ namespace CS2Prototype.Multiplayer
                             {
                                 _endpointToPeerId.Remove(info.endPoint.ToString());
                                 _hostPeers.Remove(pid);
+                                if (_sessionPool == MirageMatchPool.Protected)
+                                {
+                                    ForgetProtectedPeer(info.endPoint);
+                                    CloseProtectedPeerTransport(info.endPoint);
+                                }
                             }
                         }
                     }
@@ -1356,11 +1405,64 @@ namespace CS2Prototype.Multiplayer
 
         // ---- Packet Processing (Main Thread) ----
 
+        private bool AdmitPeer(IPEndPoint sender, string pName, string pTeam, string welcomeSuffix = "")
+        {
+            int assignedId;
+            List<PeerInfo> existingPeers = new List<PeerInfo>();
+            lock (_netLock)
+            {
+                if (_hostPeers.Count + 1 >= MaxPlayers)
+                {
+                    SendReliableToEndpoint(sender, "REJECT|A sala está cheia (máx. 10 jogadores).");
+                    return false;
+                }
+
+                string epKey = sender.ToString();
+                if (_endpointToPeerId.TryGetValue(epKey, out int existingId))
+                {
+                    assignedId = existingId;
+                }
+                else
+                {
+                    assignedId = _nextPeerId++;
+                    PeerInfo info = new PeerInfo
+                    {
+                        peerId = assignedId,
+                        name = pName,
+                        team = pTeam,
+                        endPoint = sender,
+                        lastHeardMs = NowMs()
+                    };
+                    foreach (var kv in _hostPeers) existingPeers.Add(kv.Value);
+                    _hostPeers[assignedId] = info;
+                    _endpointToPeerId[epKey] = assignedId;
+                }
+
+                // Stop sending $rwx to this endpoint
+                _hostHandshakes.RemoveAll(h => h.endPoint.Equals(sender));
+            }
+
+            // Welcome new peer and send existing roster + active mapId
+            SendReliableToEndpoint(sender, $"WELCOME|{assignedId}|{Sanitize(LocalPlayerName)}|{LocalTeam}|{Sanitize(CurrentMapId)}{welcomeSuffix}");
+            for (int i = 0; i < existingPeers.Count; i++)
+            {
+                PeerInfo ex = existingPeers[i];
+                SendReliableToEndpoint(sender, $"JOIN|{ex.peerId}|{Sanitize(ex.name)}|{ex.team}");
+            }
+
+            string joinMsg = $"JOIN|{assignedId}|{pName}|{pTeam}";
+            BroadcastReliableFromHost(joinMsg, assignedId);
+            HandleJoinLocal(assignedId, pName, pTeam);
+            return true;
+        }
+
         private void ProcessPacket(IPEndPoint sender, string packet)
         {
             string[] p = packet.Split('|');
             if (p.Length < 2) return;
             string cmd = p[0];
+            if (ProcessProtectedHeartbeat(sender, p, cmd)) return;
+            if (HandleProtectionPacket(sender, p, cmd)) return;
 
             switch (cmd)
             {
@@ -1377,52 +1479,7 @@ namespace CS2Prototype.Multiplayer
                             return;
                         }
 
-                        int assignedId;
-                        List<PeerInfo> existingPeers = new List<PeerInfo>();
-                        lock (_netLock)
-                        {
-                            if (_hostPeers.Count + 1 >= MaxPlayers)
-                            {
-                                SendReliableToEndpoint(sender, "REJECT|A sala está cheia (máx. 10 jogadores).");
-                                return;
-                            }
-
-                            string epKey = sender.ToString();
-                            if (_endpointToPeerId.TryGetValue(epKey, out int existingId))
-                            {
-                                assignedId = existingId;
-                            }
-                            else
-                            {
-                                assignedId = _nextPeerId++;
-                                PeerInfo info = new PeerInfo
-                                {
-                                    peerId = assignedId,
-                                    name = pName,
-                                    team = pTeam,
-                                    endPoint = sender,
-                                    lastHeardMs = NowMs()
-                                };
-                                foreach (var kv in _hostPeers) existingPeers.Add(kv.Value);
-                                _hostPeers[assignedId] = info;
-                                _endpointToPeerId[epKey] = assignedId;
-                            }
-
-                            // Stop sending $rwx to this endpoint
-                            _hostHandshakes.RemoveAll(h => h.endPoint.Equals(sender));
-                        }
-
-                        // Welcome new peer and send existing roster + active mapId
-                        SendReliableToEndpoint(sender, $"WELCOME|{assignedId}|{Sanitize(LocalPlayerName)}|{LocalTeam}|{Sanitize(CurrentMapId)}");
-                        for (int i = 0; i < existingPeers.Count; i++)
-                        {
-                            PeerInfo ex = existingPeers[i];
-                            SendReliableToEndpoint(sender, $"JOIN|{ex.peerId}|{Sanitize(ex.name)}|{ex.team}");
-                        }
-
-                        string joinMsg = $"JOIN|{assignedId}|{pName}|{pTeam}";
-                        BroadcastReliableFromHost(joinMsg, assignedId);
-                        HandleJoinLocal(assignedId, pName, pTeam);
+                        AdmitPeer(sender, pName, pTeam);
                     }
                     break;
 

@@ -128,3 +128,22 @@ Execute `build_xbox_appx.bat` ou:
 ```powershell
 .\build_xbox_appx.ps1
 ```
+
+## Mirage Launcher e modos online
+
+O [launcher do Mirage](Launcher/README.md) é nativo em Rust para Windows x64.
+Ele abre o jogo em uma das duas opções:
+
+- **Crossplay aberto:** multiplayer normal, sem exigir EAC. O modo de treino
+  permanece disponível e não inicia EAC.
+- **Somente protegidos:** entra por **Online → Buscar partida EAC**. O build
+  Windows precisa ser aberto pelo bootstrapper oficial do produto. O servidor
+  dedicado autentica o jogador por TLS e só libera a entrada após a validação
+  da Epic; falha de configuração ou validação nunca muda para crossplay aberto.
+  Veja como [configurar o endereço e o TLS do dedicado](docs/MATCH-POOLS.md).
+
+O modo protegido aponta para **um dedicado configurado pelo operador**. Ele
+não provisiona novos servidores nem usa uma fila pública do Unity Matchmaker.
+Android e Xbox continuam no modo aberto. Para ativar a opção protegida em um
+ambiente real, siga o [guia do SDK e do deployment Epic](docs/EAC-SDK.md) e
+[empacote o build Windows](Tools/Eac/README.md).

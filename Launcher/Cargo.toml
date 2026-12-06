@@ -1,0 +1,10 @@
+[package]
+name = "mirage-launcher"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+publish = false
+
+[profile.release]
+lto = true
+strip = true

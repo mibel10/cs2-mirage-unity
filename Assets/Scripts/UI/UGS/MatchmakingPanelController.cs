@@ -1,3 +1,4 @@
+using CS2Prototype.Multiplayer;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -229,6 +230,11 @@ namespace CS2Prototype.UI.UGS
 
         public void StartSearch()
         {
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected)
+            {
+                FindFirstObjectByType<CS2Prototype.UI.MainMenuController>()?.SearchProtectedMatch();
+                return;
+            }
             EnsureDefaultQueueOptions();
             ClampQueueSelection();
 
