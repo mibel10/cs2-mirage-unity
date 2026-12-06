@@ -81,7 +81,9 @@ def build(project, unity, cargo, dist, config, module, output, *, runner=run_che
         work = Path(tmp)
         game = work / "Windows"
         game.mkdir()
-        target_dir = work / "rust-target"
+        # Keep compiled Rust dependencies between runs. Unity and private
+        # packaging inputs still stay in a fresh temporary directory.
+        target_dir = builds / ".mirage-rust-cache"
         env = os.environ.copy()
         env["MIRAGE_EAC_BUILD_EXE"] = str(game / "CS2Tactical.exe")
         env["CARGO_TARGET_DIR"] = str(target_dir)
@@ -116,6 +118,8 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, help="JSON privado local com a configuração do GameClient")
     parser.add_argument("--module", type=Path, default=ROOT / ".eac-local/game.eac")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--check", action="store_true", help="Valida o ambiente e as entradas sem compilar")
+    parser.add_argument("--open-output", action="store_true", help="Abre a pasta local após o sucesso")
     args = parser.parse_args(argv)
     if sys.platform != "win32":
         parser.exit(2, "Execute em Windows com Unity Hub, Rust e Visual Studio Build Tools (C++).\n")
@@ -123,18 +127,31 @@ def main(argv=None):
     if config is None:
         local = ROOT / ".eac-local/mirage-eos-client.json"
         config = local if local.is_file() else ROOT / "Assets/StreamingAssets/mirage-eos-client.json"
-    output = args.output or ROOT / "Builds" / f"Mirage-{datetime.now():%Y%m%d-%H%M%S}-eac-test"
+    output = args.output or ROOT / "Builds" / f"Mirage-{datetime.now():%Y%m%d-%H%M%S-%f}-eac-test"
     try:
         cargo = shutil.which("cargo")
         if cargo is None:
             raise ValueError("Cargo não encontrado. Instale Rust e reabra o terminal.")
-        log = build(ROOT, unity_exe(ROOT, args.unity), cargo, args.dist, config, args.module, output)
+        unity = unity_exe(ROOT, args.unity)
+        if args.check:
+            settings_match(args.dist, config)
+            module = require_file(args.module.absolute().parent, args.module.name)
+            if module.stat().st_size > 16 * 1024:
+                raise ValueError("O arquivo .eac do módulo excede o limite de teste.")
+            print("Unity, Cargo e entradas locais localizados; IDs conferem. Não foi executada nenhuma build.")
+            return
+        log = build(ROOT, unity, cargo, args.dist, config, args.module, output)
     except (OSError, ValueError) as ex:
         parser.exit(1, f"Não foi possível preparar a build: {ex}\n")
     print(f"Build de teste: {output.absolute()}")
     print(f"Log da Unity: {log}")
     print("No Windows de teste, execute Install-MirageEac.ps1 como administrador e abra mirage-launcher.exe.")
     print("Não publique esta pasta: ela contém o override local do módulo, não uma release autenticada.")
+    if args.open_output:
+        try:
+            os.startfile(output.absolute())
+        except OSError as ex:
+            print(f"Não consegui abrir a pasta automaticamente: {ex}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,30 @@
+name: Build Mirage Launcher Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Launcher/**'
+      - '.github/workflows/launcher-windows.yml'
+permissions:
+  contents: read
+jobs:
+  launcher:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: Launcher
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: Launcher
+      - run: rustup update stable
+      - run: cargo +stable test --locked
+      - run: cargo +stable build --locked --release --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mirage-Launcher-Windows-x64
+          path: Launcher/target/x86_64-pc-windows-msvc/release/mirage-launcher.exe
+          if-no-files-found: error
+          retention-days: 7

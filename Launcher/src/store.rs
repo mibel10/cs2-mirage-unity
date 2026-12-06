@@ -1,0 +1,720 @@
+//! Download only project-owned release assets, verify first, then activate atomically.
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use reqwest::{blocking::Client, redirect::Policy, Url};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+pub const RELEASES: &str = "https://github.com/mibel10/CsJoJoDownloads/releases";
+const API: &str = "https://api.github.com/repos/mibel10/CsJoJoDownloads/releases";
+const ARCHIVE: &str = "Mirage-Windows-x64.zip";
+const MAX_PACKAGE: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_EXPANDED: u64 = 16 * 1024 * 1024 * 1024;
+const MAX_FILE_COUNT: usize = 50_000;
+const INVENTORY: &str = "mirage-launcher-inventory.json";
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    published_at: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    assets: Vec<Asset>,
+}
+#[derive(Deserialize)]
+struct Asset {
+    id: u64,
+    name: String,
+    browser_download_url: String,
+    state: String,
+    size: u64,
+    digest: Option<String>,
+}
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub tag: String,
+    pub id: u64,
+    pub size: u64,
+    pub published: String,
+    pub notes: String,
+    url: Url,
+    sha: String,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct Installed {
+    pub id: u64,
+    pub tag: String,
+    pub published: String,
+    dir: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Entry {
+    path: PathBuf,
+    size: u64,
+    sha: String,
+}
+
+fn redirects() -> Policy {
+    Policy::custom(|attempt| {
+        if attempt.previous().len() < 6
+            && attempt.url().scheme() == "https"
+            && matches!(
+                attempt.url().host_str(),
+                Some(
+                    "github.com"
+                        | "release-assets.githubusercontent.com"
+                        | "objects.githubusercontent.com"
+                )
+            )
+            && attempt.url().username().is_empty()
+            && attempt.url().password().is_none()
+            && attempt.url().port().is_none()
+        {
+            attempt.follow()
+        } else {
+            attempt.error("redirecionamento fora do GitHub")
+        }
+    })
+}
+
+fn client() -> Result<Client> {
+    Ok(Client::builder()
+        .user_agent("mirage-launcher")
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(redirects())
+        .build()?)
+}
+
+pub fn check(beta: bool) -> Result<Option<Candidate>> {
+    let client = client()?;
+    let mut releases = Vec::new();
+    for page in 1..=5 {
+        let response = client
+            .get(format!("{API}?per_page=30&page={page}"))
+            .timeout(Duration::from_secs(15))
+            .send()?
+            .error_for_status()?;
+        let batch: Vec<Release> = serde_json::from_reader(response.take(2_000_000))?;
+        let last = batch.len() < 30;
+        releases.extend(batch);
+        if last {
+            break;
+        }
+    }
+    select(releases, beta)
+}
+
+fn select(mut releases: Vec<Release>, beta: bool) -> Result<Option<Candidate>> {
+    releases.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+    for r in releases {
+        if r.draft || (r.prerelease && !beta) {
+            continue;
+        }
+        let Some(published) = r.published_at else {
+            continue;
+        };
+        let mut assets = r
+            .assets
+            .into_iter()
+            .filter(|a| a.name == ARCHIVE && a.state == "uploaded");
+        let Some(a) = assets.next() else {
+            continue;
+        };
+        ensure!(
+            assets.next().is_none(),
+            "mais de um ZIP Windows com o nome oficial"
+        );
+        ensure!(
+            (1..=MAX_PACKAGE).contains(&a.size),
+            "tamanho do ZIP fora do limite"
+        );
+        let sha = a
+            .digest
+            .as_deref()
+            .and_then(|v| v.strip_prefix("sha256:"))
+            .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            .context("release sem SHA-256 oficial do GitHub")?
+            .to_ascii_lowercase();
+        let origin = Url::parse(RELEASES)?;
+        let mut expected = origin;
+        expected
+            .path_segments_mut()
+            .map_err(|_| anyhow!("url base inválida"))?
+            .push("download")
+            .push(&r.tag_name)
+            .push(ARCHIVE);
+        let url = Url::parse(&a.browser_download_url)?;
+        ensure!(url == expected, "URL não pertence ao pacote oficial");
+        return Ok(Some(Candidate {
+            tag: r.tag_name,
+            id: a.id,
+            size: a.size,
+            published,
+            url,
+            sha,
+            notes: r.body.unwrap_or_default().chars().take(2_500).collect(),
+        }));
+    }
+    Ok(None)
+}
+
+fn component_ok(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    !name.is_empty()
+        && name.len() <= 255
+        && !name.ends_with([' ', '.'])
+        && !name
+            .chars()
+            .any(|c| c.is_control() || "\\:/<>|?*\"".contains(c))
+        && !matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+        && !["COM", "LPT"].into_iter().any(|x| {
+            stem.strip_prefix(x).is_some_and(|n| {
+                matches!(
+                    n,
+                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        })
+}
+
+fn safe(path: &Path) -> bool {
+    (1..=30).contains(&path.components().count())
+        && path
+            .components()
+            .all(|x| matches!(x, Component::Normal(s) if s.to_str().is_some_and(component_ok)))
+}
+
+fn json<T: for<'de> Deserialize<'de>>(path: &Path, limit: u64) -> Result<T> {
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(
+        plain(&meta) && meta.is_file() && meta.len() <= limit,
+        "arquivo de controle inválido"
+    );
+    Ok(serde_json::from_reader(File::open(path)?.take(limit))?)
+}
+
+pub fn save_json(root: &Path, path: &str, payload: &impl Serialize) -> Result<()> {
+    fs::create_dir_all(root)?;
+    let mut temp = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(&mut temp, payload)?;
+    temp.flush()?;
+    temp.as_file().sync_all()?;
+    temp.persist(root.join(path))?;
+    Ok(())
+}
+
+pub fn selected(root: &Path) -> Result<Option<Installed>> {
+    let marker = root.join("active.json");
+    match fs::symlink_metadata(&marker) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+        Ok(_) => (),
+    }
+    let v: Installed = json(&marker, 16384)?;
+    ensure!(
+        v.dir.starts_with(&format!("{}-", v.id)) && component_ok(&v.dir),
+        "instalação inválida"
+    );
+    Ok(Some(v))
+}
+
+pub fn game_path(root: &Path, v: &Installed) -> PathBuf {
+    root.join("versions").join(&v.dir)
+}
+
+fn plain(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    !meta.file_type().is_symlink()
+}
+
+fn resolve_file(root: &Path, path: &Path) -> Result<PathBuf> {
+    ensure!(safe(path), "caminho inválido no inventário");
+    let mut full = root.to_owned();
+    let mut parts = path.components().peekable();
+    while let Some(part) = parts.next() {
+        full.push(part.as_os_str());
+        let m = fs::symlink_metadata(&full).context("arquivo da instalação ausente")?;
+        ensure!(
+            plain(&m)
+                && if parts.peek().is_some() {
+                    m.is_dir()
+                } else {
+                    m.is_file()
+                },
+            "arquivo redirecionado ou inválido"
+        );
+    }
+    Ok(full)
+}
+
+pub fn verify(root: &Path, v: &Installed, cancel: &AtomicBool) -> Result<()> {
+    let dir = game_path(root, v);
+    for path in [root.to_owned(), root.join("versions"), dir.clone()] {
+        let meta = fs::symlink_metadata(path)?;
+        ensure!(
+            plain(&meta) && meta.is_dir(),
+            "pasta da instalação redirecionada"
+        );
+    }
+    let entries: Vec<Entry> = json(&dir.join(INVENTORY), 24_000_000)?;
+    ensure!(
+        (1..=MAX_FILE_COUNT).contains(&entries.len()),
+        "inventário inválido"
+    );
+    let mut buf = vec![0; 128 * 1024];
+    for entry in entries {
+        let file = resolve_file(&dir, &entry.path)?;
+        ensure!(
+            digest(
+                &mut File::open(file)?,
+                &mut io::sink(),
+                entry.size,
+                cancel,
+                &mut buf,
+                |_| {}
+            )? == entry.sha,
+            "arquivo alterado: {}",
+            entry.path.display()
+        );
+    }
+    Ok(())
+}
+
+fn digest(
+    input: &mut impl Read,
+    output: &mut impl Write,
+    size: u64,
+    cancel: &AtomicBool,
+    buf: &mut [u8],
+    mut progress: impl FnMut(u64),
+) -> Result<String> {
+    let mut h = Sha256::new();
+    let mut got = 0u64;
+    loop {
+        ensure!(!cancel.load(Ordering::Relaxed), "operação cancelada");
+        let n = input.read(buf)?;
+        if n == 0 {
+            break;
+        }
+        got += n as u64;
+        ensure!(got <= size, "arquivo maior que o declarado");
+        output.write_all(&buf[..n])?;
+        h.update(&buf[..n]);
+        progress(got);
+    }
+    ensure!(got == size, "arquivo incompleto");
+    Ok(hex::encode(h.finalize()))
+}
+
+fn unpack(
+    archive: File,
+    dir: &Path,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(f32, String),
+) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(archive)?;
+    ensure!(
+        (1..=MAX_FILE_COUNT).contains(&zip.len()),
+        "quantidade de arquivos fora do limite"
+    );
+    let total_items = zip.len();
+    let mut required = 0u64;
+    let mut prefix = None;
+    for i in 0..zip.len() {
+        let item = zip.by_index(i)?;
+        required = required
+            .checked_add(item.size())
+            .context("ZIP grande demais")?;
+        let path = item.enclosed_name().context("caminho fora do pacote")?;
+        if path.file_name().is_some_and(|n| n == "CS2Tactical.exe") && !item.is_dir() {
+            ensure!(prefix.is_none(), "mais de um candidato a executável");
+            prefix = Some(path.parent().unwrap_or(Path::new("")).to_owned());
+        }
+    }
+    let prefix = prefix.context("ZIP sem CS2Tactical.exe")?;
+    ensure!(
+        required <= MAX_EXPANDED && fs2::available_space(dir)? >= required,
+        "espaço insuficiente para extrair o ZIP"
+    );
+    let mut inventory = Vec::new();
+    let mut paths = HashSet::new();
+    let mut buf = vec![0; 128 * 1024];
+    for i in 0..zip.len() {
+        ensure!(!cancel.load(Ordering::Relaxed), "operação cancelada");
+        let mut item = zip.by_index(i)?;
+        ensure!(
+            !item.name().contains('\\') && !item.name().split('/').any(|p| matches!(p, "." | "..")),
+            "caminho inválido no ZIP"
+        );
+        let enclosed = item
+            .enclosed_name()
+            .filter(|p| safe(p))
+            .context("caminho inválido no ZIP")?;
+        let Ok(rel) = enclosed.strip_prefix(&prefix) else {
+            bail!("arquivo fora da pasta do jogo no ZIP");
+        };
+        if rel.as_os_str().is_empty() && item.is_dir() {
+            continue;
+        }
+        ensure!(
+            safe(rel) && !rel.as_os_str().eq_ignore_ascii_case(INVENTORY),
+            "caminho reservado ou inválido"
+        );
+        ensure!(
+            !rel.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("eac")),
+            "módulo privado .eac não pode ser distribuído"
+        );
+        ensure!(
+            paths.insert(rel.to_string_lossy().to_lowercase()),
+            "caminho duplicado no ZIP"
+        );
+        ensure!(
+            matches!(
+                item.unix_mode().unwrap_or(0) & 0o170000,
+                0 | 0o040000 | 0o100000
+            ),
+            "link ou arquivo especial no ZIP"
+        );
+        let path = dir.join(rel);
+        if item.is_dir() {
+            fs::create_dir_all(&path)?;
+            continue;
+        }
+        fs::create_dir_all(path.parent().context("pasta inválida")?)?;
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)?;
+        let size = item.size();
+        let sha = digest(&mut item, &mut file, size, cancel, &mut buf, |_| {})?;
+        file.sync_all()?;
+        inventory.push(Entry {
+            path: rel.to_owned(),
+            size,
+            sha,
+        });
+        if i % 100 == 0 {
+            progress(
+                0.78 + 0.20 * i as f32 / total_items as f32,
+                "Preparando os arquivos…".into(),
+            );
+        }
+    }
+    for file in [
+        "CS2Tactical.exe",
+        "UnityPlayer.dll",
+        "CS2Tactical_Data/globalgamemanagers",
+    ] {
+        ensure!(
+            fs::metadata(dir.join(file)).is_ok_and(|m| m.is_file() && m.len() > 0),
+            "ZIP sem {file}"
+        );
+    }
+    let mut list = File::create_new(dir.join(INVENTORY))?;
+    serde_json::to_writer(&mut list, &inventory)?;
+    list.flush()?;
+    ensure!(
+        list.metadata()?.len() <= 24_000_000,
+        "inventário grande demais"
+    );
+    list.sync_all()?;
+    Ok(())
+}
+
+async fn wait_for_io<F: std::future::Future>(task: F, cancel: &AtomicBool) -> Result<F::Output> {
+    let mut task = std::pin::pin!(task);
+    let started = Instant::now();
+    loop {
+        ensure!(!cancel.load(Ordering::Relaxed), "operação cancelada");
+        ensure!(
+            started.elapsed() < Duration::from_secs(25),
+            "conexão sem resposta"
+        );
+        if let Ok(out) = tokio::time::timeout(Duration::from_millis(150), task.as_mut()).await {
+            return Ok(out);
+        }
+    }
+}
+
+fn download(
+    release: &Candidate,
+    output: &mut File,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(f32, String),
+) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let client = reqwest::Client::builder()
+            .user_agent("mirage-launcher")
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(redirects())
+            .build()?;
+        let request = client.get(release.url.clone()).send();
+        let mut response = wait_for_io(request, cancel).await??.error_for_status()?;
+        let mut h = Sha256::new();
+        let mut received = 0u64;
+        let started = Instant::now();
+        let mut last = started;
+        while let Some(chunk) = wait_for_io(response.chunk(), cancel).await?? {
+            received += chunk.len() as u64;
+            ensure!(received <= release.size, "ZIP maior que o declarado");
+            h.update(&chunk);
+            output.write_all(&chunk)?;
+            if last.elapsed() >= Duration::from_millis(150) {
+                let speed = received as f64 / 1e6 / started.elapsed().as_secs_f64().max(0.01);
+                progress(
+                    0.77 * received as f32 / release.size as f32,
+                    format!(
+                        "{:.0} / {:.0} MB · {speed:.1} MB/s",
+                        received as f64 / 1e6,
+                        release.size as f64 / 1e6
+                    ),
+                );
+                last = Instant::now();
+            }
+        }
+        ensure!(
+            received == release.size && hex::encode(h.finalize()) == release.sha,
+            "SHA-256 não corresponde ou download incompleto. A instalação atual foi preservada."
+        );
+        Ok(())
+    })
+}
+
+pub fn install(
+    root: &Path,
+    release: &Candidate,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(f32, String),
+) -> Result<Installed> {
+    ensure!(root.is_absolute(), "use um caminho absoluto para instalar");
+    let versions = root.join("versions");
+    fs::create_dir_all(&versions)?;
+    for p in [root, versions.as_path()] {
+        ensure!(
+            fs::symlink_metadata(p).is_ok_and(|m| plain(&m) && m.is_dir()),
+            "pasta de instalação redirecionada"
+        );
+    }
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join("install.lock"))?;
+    fs2::FileExt::try_lock_exclusive(&lock).context("outra instalação está em andamento")?;
+    ensure!(
+        fs2::available_space(root)? > release.size,
+        "espaço insuficiente para baixar o ZIP"
+    );
+    let stage = tempfile::Builder::new()
+        .prefix(".download-")
+        .tempdir_in(root)?;
+    let zip = stage.path().join("download.zip");
+    let stage_payload = tempfile::Builder::new()
+        .prefix(&format!("{}-", release.id))
+        .tempdir_in(&versions)?;
+    let mut file = File::create_new(&zip)?;
+    download(release, &mut file, cancel, &mut progress)?;
+    drop(file);
+    progress(0.78, "Download verificado. Extraindo…".into());
+    unpack(
+        File::open(&zip)?,
+        stage_payload.path(),
+        cancel,
+        &mut progress,
+    )?;
+    ensure!(!cancel.load(Ordering::Relaxed), "operação cancelada");
+    let installed = Installed {
+        id: release.id,
+        tag: release.tag.clone(),
+        published: release.published.clone(),
+        dir: stage_payload
+            .path()
+            .file_name()
+            .context("pasta inválida")?
+            .to_string_lossy()
+            .into_owned(),
+    };
+    let payload = stage_payload.keep();
+    if let Err(e) = save_json(root, "active.json", &installed) {
+        let _ = fs::remove_dir_all(payload);
+        return Err(e);
+    }
+    Ok(installed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use zip::write::SimpleFileOptions;
+
+    fn fixture_release(tag: &str, beta: bool, draft: bool, date: &str) -> Release {
+        Release {
+            tag_name: tag.into(),
+            draft,
+            prerelease: beta,
+            published_at: Some(date.into()),
+            body: Some("Mudanças".into()),
+            assets: vec![Asset {
+                id: 13,
+                name: ARCHIVE.into(),
+                state: "uploaded".into(),
+                size: 20,
+                browser_download_url: format!("{RELEASES}/download/{tag}/{ARCHIVE}"),
+                digest: Some(format!("sha256:{}", "ab".repeat(32))),
+            }],
+        }
+    }
+    #[test]
+    fn catalog_obeys_beta_choice_and_never_installs_drafts() {
+        for (allow, expected) in [(false, "v1"), (true, "v2-beta")] {
+            let releases = vec![
+                fixture_release("v1", false, false, "01"),
+                fixture_release("v2-beta", true, false, "02"),
+                fixture_release("v3-draft", false, true, "03"),
+            ];
+            assert_eq!(select(releases, allow).unwrap().unwrap().tag, expected);
+        }
+        assert!(select(vec![], false).unwrap().is_none());
+    }
+
+    #[test]
+    fn catalog_requires_exact_origin_and_digest() {
+        let mut a = fixture_release("v1", false, false, "01");
+        a.assets[0].browser_download_url = "https://github.com/elsewhere/download.exe".into();
+        assert!(select(vec![a], false).is_err());
+        let mut a = fixture_release("v1", false, false, "01");
+        a.assets[0].digest = None;
+        assert!(select(vec![a], false).is_err());
+    }
+
+    fn bundle(extra: Option<&str>, prefix: &str) -> Vec<u8> {
+        let mut out = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        for name in [
+            "CS2Tactical.exe",
+            "UnityPlayer.dll",
+            "CS2Tactical_Data/globalgamemanagers",
+        ]
+        .into_iter()
+        .chain(extra)
+        {
+            out.start_file(format!("{prefix}{name}"), SimpleFileOptions::default())
+                .unwrap();
+            out.write_all(b"fixture payload").unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    fn served(bytes: Vec<u8>, id: u64) -> (Candidate, std::thread::JoinHandle<()>) {
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
+        let candidate = Candidate {
+            tag: format!("v{id}"),
+            id,
+            published: "today".into(),
+            size: bytes.len() as u64,
+            notes: String::new(),
+            url: Url::parse(&format!("http://{addr}/fixture.zip")).unwrap(),
+            sha: hex::encode(Sha256::digest(&bytes)),
+        };
+        let handle = std::thread::spawn(move || {
+            use std::io::BufRead;
+            let (mut stream, _) = socket.accept().unwrap();
+            let mut headers = io::BufReader::new(&mut stream);
+            loop {
+                let mut line = String::new();
+                if headers.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let body = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            );
+            if stream.write_all(body.as_bytes()).is_ok() {
+                let _ = stream.write_all(&bytes);
+            }
+        });
+        (candidate, handle)
+    }
+
+    #[test]
+    fn verified_download_rolls_forward_without_losing_the_previous_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let (a, thread) = served(bundle(None, "bundle/"), 133);
+        let v = install(dir.path(), &a, &stop, |_, _| {}).unwrap();
+        thread.join().unwrap();
+        assert_eq!(selected(dir.path()).unwrap().unwrap().id, 133);
+        verify(dir.path(), &v, &stop).unwrap();
+        let mut b = served(bundle(None, ""), 138);
+        b.0.sha = "0".repeat(64);
+        assert!(install(dir.path(), &b.0, &stop, |_, _| {})
+            .unwrap_err()
+            .to_string()
+            .contains("SHA-256"));
+        b.1.join().unwrap();
+        assert_eq!(selected(dir.path()).unwrap().unwrap().id, 133);
+        let (c, thread) = served(bundle(None, ""), 144);
+        let next = install(dir.path(), &c, &stop, |_, _| {}).unwrap();
+        thread.join().unwrap();
+        assert_eq!(selected(dir.path()).unwrap().unwrap().id, 144);
+        assert!(game_path(dir.path(), &v).is_dir());
+        fs::write(
+            game_path(dir.path(), &next).join("UnityPlayer.dll"),
+            b"mutated payload",
+        )
+        .unwrap();
+        assert!(verify(dir.path(), &next, &stop).is_err());
+    }
+
+    #[test]
+    fn public_zip_rejects_private_eac_and_unsafe_names() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "CS2Tactical.exe.eac",
+            "data/../escape",
+            "data/aux.dat",
+            "unityplayer.DLL",
+        ] {
+            let (v, thread) = served(bundle(Some(name), ""), 2);
+            assert!(
+                install(dir.path(), &v, &AtomicBool::new(false), |_, _| {}).is_err(),
+                "{name}"
+            );
+            thread.join().unwrap();
+            assert!(selected(dir.path()).unwrap().is_none());
+        }
+    }
+}

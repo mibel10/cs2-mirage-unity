@@ -53,7 +53,7 @@ Visual Studio Build Tools C++, bindings EOS e plugin Windows x64 instalados:
 1. Coloque o dist Windows oficial e configurado em `.eac-local/dist/`.
 2. Coloque o JSON do GameClient em `.eac-local/mirage-eos-client.json` e o
    arquivo de módulo do portal em `.eac-local/game.eac`. A pasta é ignorada pelo Git.
-3. Rode `python Tools/Eac/build_protected_windows.py`. Se preferir não mover
+3. Abra `Build-Mirage-EAC.cmd` na raiz, ou rode `python Tools/Eac/build_protected_windows.py`. O .cmd abre a pasta gerada automaticamente. Use `Build-Mirage-EAC.cmd --check` para conferir os arquivos antes de compilar. Se preferir não mover
    os arquivos, passe `--dist`, `--config` e `--module` com caminhos locais.
 
 O script verifica os IDs, compila jogo e launcher e monta uma nova pasta de

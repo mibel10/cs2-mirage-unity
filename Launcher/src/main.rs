@@ -1,16 +1,16 @@
-#![cfg_attr(windows, windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(any(windows, test))]
+#[cfg(feature = "desktop")]
+mod desktop;
+#[cfg(any(test, all(feature = "desktop", windows)))]
 mod launch;
-#[cfg(windows)]
-mod windows;
+#[cfg(any(feature = "desktop", test))]
+mod store;
 
-#[cfg(windows)]
-fn main() {
-    windows::run();
+#[cfg(feature = "desktop")]
+fn main() -> anyhow::Result<()> {
+    desktop::run()
 }
 
-#[cfg(not(windows))]
-fn main() {
-    eprintln!("Esta versão do launcher Mirage é para Windows x64.");
-}
+#[cfg(not(feature = "desktop"))]
+fn main() {}

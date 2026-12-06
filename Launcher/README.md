@@ -1,41 +1,61 @@
 # Mirage Launcher
 
-Launcher nativo em Rust para o **Windows x64**, sem dependências externas.
-Não instala drivers, não baixa executáveis e não autentica jogadores.
-As opções abrem o menu do jogo; a entrada numa partida continua sendo uma ação
-separada do jogador dentro do jogo.
+Central nativa em Rust + Slint para **Windows x64**, com arte original em SVG.
+As abas **Jogar**, **Downloads** e **Configurações** separam as filas de jogo,
+a instalação e as preferências.
 
-## Compilar e empacotar
+## Instalar e atualizar
 
-No Windows, com o Rust estável x64 e o compilador do Visual Studio Build Tools
-(Desktop development with C++), rode na pasta `Launcher`:
+Abra `mirage-launcher.exe`, consulte os downloads e clique em **Instalar**. O
+launcher consulta [CsJoJoDownloads](https://github.com/mibel10/CsJoJoDownloads/releases)
+sem token. Betas publicadas são opt-in. A pasta de instalação pode ser escolhida
+em **Configurações**; mudar a preferência não move os arquivos da pasta antiga.
+Downloads mostram progresso e velocidade e podem ser cancelados. A atualização
+é manual e instala um ZIP completo, sem retomada de download parcial.
+
+No GitHub Releases, publique um asset **`Mirage-Windows-x64.zip`**, com
+`CS2Tactical.exe`, `UnityPlayer.dll` e `CS2Tactical_Data/` (incluindo
+`globalgamemanagers`), mais as DLLs da mesma build. Pode haver uma pasta externa
+no ZIP, mas todos os arquivos devem ficar sob a pasta do jogo. Cada pacote
+precisa do SHA-256 fornecido pelo GitHub. Releases em rascunho e pacotes sem
+digest não são baixados. Não use um pacote `-eac-test` nem inclua qualquer
+override privado `.eac`.
+
+O launcher valida tamanho, digest e caminhos e só ativa o ZIP depois de uma
+extração completa. A instalação anterior não é apagada nem modificada se o
+download falhar. **Verificar arquivos** confere o inventário SHA-256 da
+instalação. **Pasta do jogo** abre a pasta exata da versão ativa. Uma build
+empacotada no mesmo diretório que o launcher continua abrindo sem download
+se não existir uma versão gerenciada nessa pasta configurada. Um pacote local
+`-eac-test` sempre abre a própria build, mesmo com outra versão instalada.
+
+## Easy Anti-Cheat
+
+- **Jogar aberto** inicia `CS2Tactical.exe --match-pool=open`.
+- **Jogar protegido (EAC)** só abre o bootstrapper oficial
+  `start_protected_game.exe --match-pool=protected`. Se estiver faltando,
+  não abre o jogo direto como alternativa. O botão indica que os arquivos
+  necessários existem, não que uma sessão protegida já foi autenticada.
+- É necessário instalar o serviço oficial no Windows. No pacote de teste
+  do projeto, execute `Install-MirageEac.ps1` em PowerShell como
+  administrador uma vez. O launcher não eleva privilégios nem instala
+  serviços. Para uma release pública, siga a configuração, integridade e
+  checklist oficiais da Epic para o deployment de distribuição.
+
+No Windows, rode [`Build-Mirage-EAC.cmd`](../Build-Mirage-EAC.cmd) na raiz para
+compilar e montar o pacote **local de teste**. Veja [pré-requisitos e caminhos](../Tools/Eac/README.md#um-comando-no-windows-para-a-build-de-teste-com-relay)
+e [validação em dois PCs com Relay](../docs/EAC-RELAY.md).
+
+## Compilar apenas o launcher
+
+Com Rust estável e Visual Studio Build Tools (Desktop development with C++):
 
 ```powershell
-cargo test --locked
-cargo build --release --locked --target x86_64-pc-windows-msvc
+cargo test --locked --manifest-path Launcher/Cargo.toml
+cargo build --release --locked --target x86_64-pc-windows-msvc --manifest-path Launcher/Cargo.toml
 ```
 
-Copie `target/x86_64-pc-windows-msvc/release/mirage-launcher.exe` para a pasta
-do jogo, ao lado de `CS2Tactical.exe` e `CS2Tactical_Data/`. Não misture
-arquivos de versões diferentes ou use arquivos de EAC de outro jogo.
-
-- **Crossplay aberto** abre `CS2Tactical.exe --match-pool=open`, sem pedir EAC.
-- **Jogar protegido (EAC)** abre o `start_protected_game.exe` oficial com
-  `--match-pool=protected`. O bootstrapper encaminha o argumento ao jogo.
-  Ausência do bootstrapper ou de `EasyAntiCheat/Settings.json` dá erro sem tentar
-  abrir o jogo direto. Esses arquivos são necessários, mas não provam que o
-  EAC foi ativado. Na sala Relay 1v1, ambos os processos precisam obter a confirmação de autenticação do SDK EAC.
-- O treino com bots fica no menu do jogo, sem depender do EAC.
-
-Para distribuir a opção protegida, prepare os arquivos do produto oficial da
-Epic (bootstrapper, serviço e configuração) junto da build e configure o
-instalador oficial do jogo conforme a documentação. Depois de montar o pacote protegido, execute `Install-MirageEac.ps1` em PowerShell como administrador. O launcher nunca pede
-senhas EOS, não tenta elevar privilégios e não substitui esse instalador.
-Veja [Using the Anti-Cheat Interfaces](https://dev.epicgames.com/docs/epic-online-services/trust-and-safety/anti-cheat-interfaces/using-anti-cheat).
-
-## Validação
-
-Os testes de cargo cobrem a seleção do executável, a pasta de trabalho com
-espaços, o encaminhamento do argumento, os arquivos ausentes e a ausência de
-fallback. A interface Windows e a entrada em partidas protegidas exigem, à
-parte, teste no Windows com um pacote real do jogo e deployment EOS válido.
+O executável fica em `Launcher/target/x86_64-pc-windows-msvc/release/`.
+No Linux, a interface e a instalação podem ser verificadas para desenvolvimento;
+o launcher do Mirage só inicia o jogo no Windows. Compilar ou baixar um pacote
+não valida a proteção em uma partida.
