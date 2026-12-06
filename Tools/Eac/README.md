@@ -44,3 +44,21 @@ comando protegido e use `--output Builds/Mirage-eac-test`. A opção copia
 os bytes do arquivo oficial para `CS2Tactical.exe.eac`, sem interpretar
 nem publicar o conteúdo. O empacotador recusa arquivos `.eac` nas pastas
 de entrada de qualquer distribuição. Não publique a saída de teste.
+
+### Um comando no Windows para a build de teste com Relay
+
+Na raiz do projeto, já com Unity Hub (a versão de ProjectVersion.txt), Rust,
+Visual Studio Build Tools C++, bindings EOS e plugin Windows x64 instalados:
+
+1. Coloque o dist Windows oficial e configurado em `.eac-local/dist/`.
+2. Coloque o JSON do GameClient em `.eac-local/mirage-eos-client.json` e o
+   arquivo de módulo do portal em `.eac-local/game.eac`. A pasta é ignorada pelo Git.
+3. Rode `python Tools/Eac/build_protected_windows.py`. Se preferir não mover
+   os arquivos, passe `--dist`, `--config` e `--module` com caminhos locais.
+
+O script verifica os IDs, compila jogo e launcher e monta uma nova pasta de
+teste em Builds. Mantém o log da Unity, não altera símbolos em ProjectSettings
+e não instala serviços no seu PC. Instale o pacote só no ambiente de teste
+com `Install-MirageEac.ps1` em PowerShell admin. Use [o checklist Relay](../../docs/EAC-RELAY.md)
+para validar com dois PCs. O script não envia credenciais, não publica a saída,
+não gera catálogo de distribuição assinado e não substitui o teste EAC real.

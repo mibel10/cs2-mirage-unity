@@ -50,3 +50,6 @@ Thumbs.db
 *.p12
 *.key
 **/__pycache__/
+
+# Protected test packages are not distributable.
+*-eac-test/
