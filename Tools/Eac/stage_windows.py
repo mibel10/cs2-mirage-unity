@@ -2,6 +2,7 @@
 """Assemble a new Windows distribution without installing or running EOS software."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +10,8 @@ import sys
 import tempfile
 
 
+MAX_SETTINGS_BYTES = 16 * 1024
+MAX_SETTINGS_DEPTH = 32
 PUBLIC_PLAYER_CONFIG = Path("CS2Tactical_Data/StreamingAssets/mirage-eos-client.json")
 WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$"}) | frozenset(
     prefix + digit for prefix in ("com", "lpt") for digit in "123456789¹²³"
@@ -62,11 +65,37 @@ def read_settings(path, *, fold=False):
             result[folded if fold else key] = value
         return result
 
-    if path.stat().st_size > 16384:
+    def reject_number(_value):
+        raise ValueError("A configuração EOS contém um número não finito.")
+
+    def finite_float(value):
+        parsed = float(value)
+        return parsed if math.isfinite(parsed) else reject_number(value)
+
+    # Bound the read itself, not just a prior stat of a file which may change.
+    with path.open("rb") as source:
+        raw = source.read(MAX_SETTINGS_BYTES + 1)
+    if len(raw) > MAX_SETTINGS_BYTES:
         raise ValueError("Configuração EOS excede o limite.")
-    cfg = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=read_pairs)
+    try:
+        cfg = json.loads(
+            raw.decode("utf-8-sig"),
+            object_pairs_hook=read_pairs,
+            parse_constant=reject_number,
+            parse_float=finite_float,
+        )
+    except (UnicodeError, RecursionError, json.JSONDecodeError):
+        raise ValueError("Configuração EOS não é um JSON UTF-8 válido.") from None
     if not isinstance(cfg, dict):
         raise ValueError("A configuração EOS precisa ser um objeto.")
+    pending = [(cfg, 1)]
+    while pending:
+        value, depth = pending.pop()
+        if isinstance(value, (dict, list)):
+            if depth > MAX_SETTINGS_DEPTH:
+                raise ValueError("A configuração EOS contém objetos aninhados demais.")
+            children = value.values() if isinstance(value, dict) else value
+            pending.extend((child, depth + 1) for child in children)
     return cfg
 
 

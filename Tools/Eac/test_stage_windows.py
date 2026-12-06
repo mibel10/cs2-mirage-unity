@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from stage_windows import stage
+from stage_windows import MAX_SETTINGS_BYTES, stage
 
 
 class PackageTest(unittest.TestCase):
@@ -54,6 +54,33 @@ class PackageTest(unittest.TestCase):
         (self.game / "EasyAntiCheat").mkdir()
         with self.assertRaises(ValueError):
             stage(self.game, self.launcher, self.output)
+
+    def test_official_settings_reject_non_finite_values_in_extra_fields(self):
+        start = self.settings.read_text()[:-1]
+        for constant in ("NaN", "Infinity", "-Infinity", "1e999"):
+            with self.subTest(constant=constant):
+                self.settings.write_text(start + ',"extra":' + constant + '}')
+                with self.assertRaisesRegex(ValueError, "não finito"):
+                    stage(self.game, self.launcher, self.output, self.dist)
+                self.assertFalse(self.output.exists())
+
+    def test_player_settings_enforces_byte_limit_and_safe_parse_errors(self):
+        for label, raw, message in (
+            ("size", b" " * (MAX_SETTINGS_BYTES + 1), "excede o limite"),
+            ("encoding", b"\xff", "JSON UTF-8 válido"),
+            ("nesting", b'{"extra":' + b"[" * 40 + b"]" * 40 + b"}", "aninhados demais"),
+        ):
+            with self.subTest(label=label):
+                self.player.write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, message):
+                    stage(self.game, self.launcher, self.output)
+                self.assertFalse(self.output.exists())
+
+    def test_player_settings_accepts_utf8_bom_at_the_exact_byte_limit(self):
+        raw = b"\xef\xbb\xbf" + self.player.read_bytes()
+        self.player.write_bytes(raw.ljust(MAX_SETTINGS_BYTES, b" "))
+        stage(self.game, self.launcher, self.output, self.dist)
+        self.assertTrue(self.output.is_dir())
 
     def test_requires_sdk_in_game(self):
         next(self.game.rglob("EOSSDK-Win64-Shipping.dll")).unlink()
