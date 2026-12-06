@@ -41,10 +41,12 @@ class PackageTest(unittest.TestCase):
         stage(self.game, self.launcher, self.output)
         self.assertTrue((self.output / "mirage-launcher.exe").is_file())
         self.assertFalse((self.output / "start_protected_game.exe").exists())
+        self.assertFalse((self.output / "Install-MirageEac.ps1").exists())
 
     def test_protected_assets_go_beside_game(self):
         stage(self.game, self.launcher, self.output, self.dist)
         self.assertTrue((self.output / "start_protected_game.exe").is_file())
+        self.assertTrue((self.output / "Install-MirageEac.ps1").is_file())
         self.assertEqual((self.output / "EasyAntiCheat/Settings.json").read_bytes(), self.settings.read_bytes())
 
     def test_invalid_config_does_not_produce_partial_output(self):
@@ -169,6 +171,23 @@ class PackageTest(unittest.TestCase):
         (self.game / self.player.name).write_bytes(self.player.read_bytes())
         with self.assertRaisesRegex(ValueError, "fora do local esperado"):
             stage(self.game, self.launcher, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_explicit_test_module_keeps_exact_bytes_and_name(self):
+        module = self.root / "game.exe.eac(1).json"
+        module.write_bytes(b"fixture downloaded from the vendor\r\n")
+        test_output = self.root / "mirage-eac-test"
+        stage(self.game, self.launcher, test_output, self.dist, module)
+        self.assertEqual((test_output / "CS2Tactical.exe.eac").read_bytes(), module.read_bytes())
+
+    def test_module_override_never_leaks_into_normal_package(self):
+        module = self.root / "downloaded.eac"
+        module.write_bytes(b"fixture")
+        with self.assertRaisesRegex(ValueError, "-eac-test"):
+            stage(self.game, self.launcher, self.output, self.dist, module)
+        (self.game / "CS2Tactical.exe.eac").write_bytes(b"forgotten test file")
+        with self.assertRaisesRegex(ValueError, "fora das entradas"):
+            stage(self.game, self.launcher, self.output, self.dist)
         self.assertFalse(self.output.exists())
 
     def test_reject_windows_reparse_point_before_descending(self):

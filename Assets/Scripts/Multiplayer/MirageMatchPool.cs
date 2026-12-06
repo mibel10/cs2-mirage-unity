@@ -5,7 +5,7 @@ namespace CS2Prototype.Multiplayer
 {
     public enum MirageMatchPool { Open, Protected }
 
-    /// <summary>A mode preference, not proof of protection. Only the server-side SDK can admit a peer.</summary>
+    /// <summary>A mode preference, not proof of protection. Admission requires the SDK.</summary>
     public static class MirageMatchPoolSelection
     {
         public static MirageMatchPool Current { get; } = Parse(Environment.GetCommandLineArgs());
@@ -18,6 +18,13 @@ namespace CS2Prototype.Multiplayer
             return MirageMatchPool.Open;
         }
 
+    }
+
+    internal static class MirageRelayAdmission
+    {
+        internal static bool CanEnter(bool connectionPresent, bool clientReady, bool nativePeerVerified,
+            bool remoteReady, bool mapReady, bool failed)
+            => connectionPresent && clientReady && nativePeerVerified && remoteReady && mapReady && !failed;
     }
 
     public interface IMirageEacProvider

@@ -32,7 +32,7 @@ namespace CS2Prototype.Multiplayer
         private const string RoomCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
         private const int MaxPlayers = 10;
 
-        public bool IsOnlineActive => IsHost || (IsClient && IsJoined);
+        public bool IsOnlineActive => (IsHost && (_matchRelay == null || IsJoined)) || (IsClient && IsJoined);
         public bool IsHost { get; private set; }
         public bool IsClient { get; private set; }
         public bool IsJoined { get; private set; }
@@ -330,14 +330,14 @@ namespace CS2Prototype.Multiplayer
 
         public void StartHostAsync(string playerName, string team, string mapId = "mirage")
         {
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected && !IsDedicatedServer)
+            {
+                StartProtectedRelayMatch(true, "", playerName, team, mapId);
+                return;
+            }
             Disconnect();
             RefreshSceneRefs();
             _sessionPool = MirageMatchPoolSelection.Current;
-            if (_sessionPool == MirageMatchPool.Protected && !IsDedicatedServer)
-            {
-                ConnectionError("A fila protegida aceita somente servidor dedicado. Use o botão Buscar partida EAC.");
-                return;
-            }
             if (_sessionPool == MirageMatchPool.Protected && !StartProtectedSession(server: true)) return;
 
             LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Host" : Sanitize(playerName.Trim());
@@ -365,8 +365,13 @@ namespace CS2Prototype.Multiplayer
         public void JoinByCodeAsync(string inviteCode, string playerName, string team)
         {
             bool isProtected = MirageMatchPoolSelection.Current == MirageMatchPool.Protected;
-            string targetOid = "", targetRoomCode = "EAC";
-            if (!isProtected && !TryParseInviteCode(inviteCode, out targetOid, out targetRoomCode))
+            if (isProtected)
+            {
+                StartProtectedRelayMatch(false, inviteCode, playerName, team, "");
+                return;
+            }
+            string targetOid, targetRoomCode;
+            if (!TryParseInviteCode(inviteCode, out targetOid, out targetRoomCode))
             {
                 string err = "Código inválido! Cole o código CS2-... enviado pelo anfitrião.";
                 StatusMessage = err;
@@ -377,13 +382,7 @@ namespace CS2Prototype.Multiplayer
 
             Disconnect();
             RefreshSceneRefs();
-            _sessionPool = isProtected ? MirageMatchPool.Protected : MirageMatchPool.Open;
-            if (isProtected && !TryGetProtectedEndpoint(out _, out _))
-            {
-                ConnectionError("Fila protegida indisponível: o endereço do servidor EAC não foi configurado.");
-                return;
-            }
-            if (isProtected && !StartProtectedSession(server: false)) return;
+            _sessionPool = MirageMatchPool.Open;
 
             LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Player" : Sanitize(playerName.Trim());
             LocalTeam = team == "T" ? "T" : "CT";
@@ -391,18 +390,12 @@ namespace CS2Prototype.Multiplayer
             LocalOnlineKills = 0;
             LocalOnlineDeaths = 0;
             RoomCode = targetRoomCode;
-            InviteCode = isProtected ? "" : inviteCode.Trim();
+            InviteCode = inviteCode.Trim();
             _lastJoinedInviteCode = InviteCode;
             IsConnecting = true;
             Telemetry.Reset();
             _running = true;
             int gen = _sessionGeneration;
-
-            if (isProtected)
-            {
-                SetStatus("Iniciando Easy Anti-Cheat e autenticação Epic...");
-                return;
-            }
 
             SetStatus("Conectando à sala online...");
             Thread t = new Thread(() => ClientSetupWorker(gen, targetOid, targetRoomCode)) { IsBackground = true };
@@ -413,6 +406,7 @@ namespace CS2Prototype.Multiplayer
         {
             _sessionGeneration++;
             _running = false;
+            CloseRelayMatch();
             CloseProtectedTransport();
             ReleaseProtectedSession();
             IsHost = false;
@@ -933,6 +927,11 @@ namespace CS2Prototype.Multiplayer
         private void SendRawUdp(IPEndPoint target, string text)
         {
             if (target == null) return;
+            if (_matchRelay != null)
+            {
+                if (target.Equals(RelayRemoteEndpoint)) _matchRelay.SendProtectedGamePacket(text);
+                return;
+            }
             if (_sessionPool == MirageMatchPool.Protected)
             {
                 SendProtectedTransport(target, text);
@@ -955,6 +954,11 @@ namespace CS2Prototype.Multiplayer
         private void SendReliableToEndpoint(IPEndPoint target, string payload)
         {
             if (target == null) return;
+            if (_matchRelay != null)
+            {
+                if (target.Equals(RelayRemoteEndpoint)) _matchRelay.SendProtectedGamePacket(payload);
+                return;
+            }
             if (_sessionPool == MirageMatchPool.Protected)
             {
                 SendProtectedTransport(target, payload);
@@ -1035,7 +1039,7 @@ namespace CS2Prototype.Multiplayer
             }
 
             if (!_running) return;
-            TickProtection();
+            if (_matchRelay == null) TickProtection();
             if (!_running) return;
 
             while (_incomingPackets.TryDequeue(out IncomingPacket pkt))
@@ -1461,8 +1465,12 @@ namespace CS2Prototype.Multiplayer
             string[] p = packet.Split('|');
             if (p.Length < 2) return;
             string cmd = p[0];
-            if (ProcessProtectedHeartbeat(sender, p, cmd)) return;
-            if (HandleProtectionPacket(sender, p, cmd)) return;
+            if (_matchRelay == null)
+            {
+                if (ProcessProtectedHeartbeat(sender, p, cmd)) return;
+                if (HandleProtectionPacket(sender, p, cmd)) return;
+            }
+            else if (!AllowRelayMatchPacket(sender, p, cmd)) return;
 
             switch (cmd)
             {

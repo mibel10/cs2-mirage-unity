@@ -20,16 +20,16 @@ do jogo, ao lado de `CS2Tactical.exe` e `CS2Tactical_Data/`. Não misture
 arquivos de versões diferentes ou use arquivos de EAC de outro jogo.
 
 - **Crossplay aberto** abre `CS2Tactical.exe --match-pool=open`, sem pedir EAC.
-- **Somente protegidos (EAC)** abre o `start_protected_game.exe` oficial com
+- **Jogar protegido (EAC)** abre o `start_protected_game.exe` oficial com
   `--match-pool=protected`. O bootstrapper encaminha o argumento ao jogo.
   Ausência do bootstrapper ou de `EasyAntiCheat/Settings.json` dá erro sem tentar
   abrir o jogo direto. Esses arquivos são necessários, mas não provam que o
-  EAC foi ativado. Quem autoriza a entrada protegida é o servidor.
+  EAC foi ativado. Na sala Relay 1v1, ambos os processos precisam obter a confirmação de autenticação do SDK EAC.
 - O treino com bots fica no menu do jogo, sem depender do EAC.
 
 Para distribuir a opção protegida, prepare os arquivos do produto oficial da
 Epic (bootstrapper, serviço e configuração) junto da build e configure o
-instalador oficial do jogo conforme a documentação. O launcher nunca pede
+instalador oficial do jogo conforme a documentação. Depois de montar o pacote protegido, execute `Install-MirageEac.ps1` em PowerShell como administrador. O launcher nunca pede
 senhas EOS, não tenta elevar privilégios e não substitui esse instalador.
 Veja [Using the Anti-Cheat Interfaces](https://dev.epicgames.com/docs/epic-online-services/trust-and-safety/anti-cheat-interfaces/using-anti-cheat).
 

@@ -16,7 +16,7 @@ namespace CS2Prototype.Network.EacSdk
 {
     // Presence of this component is not attestation. Only the dedicated server's
     // RemoteAuthComplete notification can mark a registered connection protected.
-    internal sealed class MirageEosProvider : MonoBehaviour, IMirageEacProvider
+    internal sealed partial class MirageEosProvider : MonoBehaviour, IMirageEacProvider
     {
         private const int MaxProofLength = 4096;
         private static readonly int MaxClientMessageLength = Math.Min(
@@ -187,9 +187,15 @@ namespace CS2Prototype.Network.EacSdk
                 : null;
         }
 
-        public bool StartClient()
+        public bool StartClient() => StartClient(false);
+
+        internal bool StartPeerClient() => StartClient(true);
+
+        private bool StartClient(bool peerMode)
         {
-            if (ClientReady || _clientStarting) return true;
+            if (ClientReady || _clientStarting) return _peerMode == peerMode;
+            if (_stopClientAfterTick) StopClient();
+            _peerMode = peerMode;
             ClientFailureMessage = null;
             if (Application.platform != RuntimePlatform.WindowsPlayer || IsDedicated())
             {
@@ -286,12 +292,23 @@ namespace CS2Prototype.Network.EacSdk
             }
 
             _productUser = user;
-            var send = new Client.AddNotifyMessageToServerOptions();
-            _sendServerId = _client.AddNotifyMessageToServer(ref send, null, (ref Client.OnMessageToServerCallbackInfo message) =>
+            if (_peerMode)
+            {
+                if (!BindPeerNotifications())
+                {
+                    ClientFailed("callbacks do EAC Peer-to-Peer", Result.UnexpectedError);
+                    return;
+                }
+            }
+            else
+            {
+                var send = new Client.AddNotifyMessageToServerOptions();
+                _sendServerId = _client.AddNotifyMessageToServer(ref send, null, (ref Client.OnMessageToServerCallbackInfo message) =>
             {
                 if (_clientActive && !_clientInvalid && TryCopyMessage(message.MessageData, MaxClientMessageLength, out var payload))
                     ClientMessageToServer?.Invoke(payload);
-            });
+                });
+            }
             var invalid = new Client.AddNotifyClientIntegrityViolatedOptions();
             _integrityId = _client.AddNotifyClientIntegrityViolated(ref invalid, null, (ref Client.OnClientIntegrityViolatedCallbackInfo violation) =>
             {
@@ -320,13 +337,13 @@ namespace CS2Prototype.Network.EacSdk
                     string.Equals(_productUser.ToString(), change.LocalUserId?.ToString(), StringComparison.Ordinal))
                     ClientFailed("conexão da conta EOS", Result.InvalidUser);
             });
-            if (_sendServerId == 0 || _integrityId == 0 || _expiryId == 0 || _connectStatusId == 0)
+            if ((!_peerMode && _sendServerId == 0) || _integrityId == 0 || _expiryId == 0 || _connectStatusId == 0)
             {
                 ClientFailed("callbacks do cliente EAC", Result.UnexpectedError);
                 return;
             }
 
-            var options = new Client.BeginSessionOptions { LocalUserId = user, Mode = Client.AntiCheatClientMode.ClientServer };
+            var options = new Client.BeginSessionOptions { LocalUserId = user, Mode = _peerMode ? Client.AntiCheatClientMode.PeerToPeer : Client.AntiCheatClientMode.ClientServer };
             var result = _client.BeginSession(ref options);
             if (result != Result.Success)
             {
@@ -359,6 +376,7 @@ namespace CS2Prototype.Network.EacSdk
             _clientActive = false;
             if (_client != null)
             {
+                ClearClientPeers(active);
                 if (active)
                 {
                     var options = new Client.EndSessionOptions();
@@ -378,7 +396,7 @@ namespace CS2Prototype.Network.EacSdk
 
         public void ReceiveFromServer(byte[] data)
         {
-            if (!ClientReady || !ValidMessage(data, MaxServerMessageLength)) return;
+            if (!ClientReady || _peerMode || !ValidMessage(data, MaxServerMessageLength)) return;
             var options = new Client.ReceiveMessageFromServerOptions { Data = new ArraySegment<byte>(data) };
             var result = _client.ReceiveMessageFromServer(ref options);
             if (result != Result.Success)

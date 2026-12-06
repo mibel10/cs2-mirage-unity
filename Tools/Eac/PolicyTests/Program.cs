@@ -27,6 +27,12 @@ delivery.Push(2 + MirageEacOrderedMessages.MaxOutOfOrder, new byte[] { 99 }, sin
 Check(received.Count == 2, "rejeita entrada acima dos limites");
 delivery.Push(2, new byte[] { 12 }, sink);
 Check(received.SequenceEqual(new byte[] { 10, 11, 12 }), "entrada inválida não bloqueia mensagem posterior");
+Check(MirageRelayAdmission.CanEnter(true, true, true, true, true, false), "Relay aceita depois de ambas confirmações");
+Check(!MirageRelayAdmission.CanEnter(true, true, false, true, true, false), "READY remoto não substitui confirmação nativa");
+Check(!MirageRelayAdmission.CanEnter(true, false, true, true, true, false), "perda de proteção local impede admissão");
+Check(!MirageRelayAdmission.CanEnter(true, true, true, false, true, false), "espera o outro jogador");
+Check(!MirageRelayAdmission.CanEnter(true, true, true, true, false, false), "convidado espera o mapa oficial da sala");
+Check(!MirageRelayAdmission.CanEnter(true, true, true, true, true, true), "uma falha impede a admissão");
 Console.WriteLine($"{checks} testes de política passaram (sem SDK ou Unity).");
 
 if (args.Length == 1)

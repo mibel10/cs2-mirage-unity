@@ -13,6 +13,7 @@ import tempfile
 
 MAX_SETTINGS_BYTES = 16 * 1024
 MAX_SETTINGS_DEPTH = 32
+TEST_MODULE_NAME = "CS2Tactical.exe.eac"
 PUBLIC_PLAYER_CONFIG = Path("CS2Tactical_Data/StreamingAssets/mirage-eos-client.json")
 WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$"}) | frozenset(
     prefix + digit for prefix in ("com", "lpt") for digit in "123456789¹²³"
@@ -52,6 +53,8 @@ def require_plain_tree(root):
                     or path.suffix.casefold() in PRIVATE_FILE_SUFFIXES
                     or leaf in {"mirage-eos-server.json", "credentials.json", "id_rsa", "id_ed25519"}):
                 raise ValueError("O pacote contém um possível arquivo privado. Use entradas limpas.")
+            if leaf.endswith(".eac"):
+                raise ValueError("Configuração de módulo de teste deve ficar fora das entradas da distribuição.")
             if leaf == PUBLIC_PLAYER_CONFIG.name and relative != PUBLIC_PLAYER_CONFIG:
                 raise ValueError("A configuração EOS pública está fora do local esperado.")
             if windows_name in names:
@@ -142,7 +145,18 @@ def validate_player_settings(game):
     return data
 
 
-def stage(game, launcher, output, official_dist=None):
+def stage(game, launcher, output, official_dist=None, test_module_config=None):
+    module_data = None
+    if test_module_config is not None:
+        if official_dist is None:
+            raise ValueError("Configuração de teste exige o pacote oficial do EAC.")
+        module = require_file(test_module_config.parent, test_module_config.name)
+        with module.open("rb") as source:
+            module_data = source.read(MAX_SETTINGS_BYTES + 1)
+        if not module_data or len(module_data) > MAX_SETTINGS_BYTES:
+            raise ValueError("Configuração de módulo de teste vazia ou grande demais.")
+        if not output.name.casefold().endswith("-eac-test"):
+            raise ValueError("Use uma pasta de saída terminada em -eac-test.")
     require_plain_tree(game)
     require_file(game, "CS2Tactical.exe")
     if not (game / "CS2Tactical_Data").is_dir():
@@ -173,7 +187,7 @@ def stage(game, launcher, output, official_dist=None):
             raise ValueError("Produto, sandbox e deployment do launcher e do jogo precisam coincidir.")
         if not any(p.is_file() and p.stat().st_size for p in game.rglob("EOSSDK-Win64-Shipping.dll")):
             raise ValueError("O build da Unity não inclui EOSSDK-Win64-Shipping.dll.")
-    protected_names = {"start_protected_game.exe", "easyanticheat", "mirage-launcher.exe"}
+    protected_names = {"start_protected_game.exe", "easyanticheat", "mirage-launcher.exe", "install-mirageeac.ps1"}
     for p in game.iterdir():
         if p.name.casefold() in protected_names:
             raise ValueError(f"Use o build da Unity limpo; entrada já contém {p.name}.")
@@ -185,6 +199,11 @@ def stage(game, launcher, output, official_dist=None):
         if official_dist is not None:
             shutil.copy2(official_dist / "start_protected_game.exe", build / "start_protected_game.exe")
             shutil.copytree(official_dist / "EasyAntiCheat", build / "EasyAntiCheat")
+            # Explicit first-run step; the launcher does not elevate or install services itself.
+            shutil.copyfile(Path(__file__).with_name("Install-MirageEac.ps1"),
+                            build / "Install-MirageEac.ps1")
+        if module_data is not None:
+            (build / TEST_MODULE_NAME).write_bytes(module_data)
         if output.exists() or output.is_symlink():
             raise ValueError("A pasta de saída já existe.")
         os.rename(build, output)
@@ -196,9 +215,11 @@ def main():
     parser.add_argument("--launcher", required=True, type=Path, help="Launcher Windows compilado")
     parser.add_argument("--output", required=True, type=Path, help="Pasta nova de saída")
     parser.add_argument("--official-dist", type=Path, help="Opcional: dist oficial do EOS para Windows, configurado")
+    parser.add_argument("--test-module-config", type=Path,
+                        help="Configuração oficial do módulo, somente para saída -eac-test")
     args = parser.parse_args()
     try:
-        stage(args.game, args.launcher, args.output, args.official_dist)
+        stage(args.game, args.launcher, args.output, args.official_dist, args.test_module_config)
     except (OSError, ValueError) as ex:
         sys.exit(f"Pacote não preparado: {ex}")
     print(f"Pacote montado em {args.output}. Isto não valida uma sessão protegida.")
