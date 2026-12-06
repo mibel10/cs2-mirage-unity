@@ -16,3 +16,5 @@
 - Empacotamento Windows rejeita configurações EOS ambíguas nos dois JSON e arquivos incompatíveis ou colidentes no Windows. As proteções e credenciais reais não foram alteradas.
 
 - Verificação desta rodada: 12 testes do empacotador aprovados, incluindo duplicação de campos de jogador e colisão de caminhos.
+
+- Bots: visão e verificação de impactos reaproveitam um buffer por bot em vez de alocar e ordenar todos os resultados. Com o buffer cheio, consultam todos os hits para não ignorar a cobertura. Busca do jogador sem alvo espaçada, referências nulas de patrulha toleradas. Compilação isolada dos bots e dependências reais com referências Unity em Windows/Linux. Validar patrulha e oclusão (inclusive buffer cheio) no Play Mode; FPS não medido.

@@ -49,6 +49,8 @@ namespace CS2Prototype.AI
         private string _botName;
         private Vector3 _lastCheckPos;
         private float _stuckTimer;
+        private float _nextTargetLookup;
+        private readonly RaycastHit[] _raycastHits = new RaycastHit[24];
 
         public void Initialize(string botName, Transform[] waypoints, Transform playerTarget)
         {
@@ -56,10 +58,8 @@ namespace CS2Prototype.AI
             gameObject.name = botName;
             _waypoints = waypoints;
             _playerTarget = playerTarget;
-            if (_playerTarget != null)
-            {
-                _playerHealth = _playerTarget.GetComponent<HealthSystem>();
-            }
+            _playerHealth = _playerTarget != null ? _playerTarget.GetComponent<HealthSystem>() : null;
+            _nextTargetLookup = Time.time;
 
             if (_waypoints != null && _waypoints.Length > 0)
             {
@@ -95,8 +95,9 @@ namespace CS2Prototype.AI
         {
             if (_isDead) return;
 
-            if (_playerTarget == null)
+            if (_playerTarget == null && Time.time >= _nextTargetLookup)
             {
+                _nextTargetLookup = Time.time + Random.Range(0.2f, 0.4f);
                 GameObject playerObj = GameObject.FindWithTag("Player");
                 if (playerObj != null)
                 {
@@ -151,16 +152,39 @@ namespace CS2Prototype.AI
             float angle = Vector3.Angle(transform.forward, toPlayer.normalized);
             if (angle > sightFov * 0.5f && dist > 5f) return false;
 
-            RaycastHit[] hits = Physics.RaycastAll(eyePos, toPlayer.normalized, dist, sightMask, QueryTriggerInteraction.Ignore);
-            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
-            for (int i = 0; i < hits.Length; i++)
+            return TryNearestOtherHit(eyePos, toPlayer.normalized, dist, out RaycastHit hit) &&
+                IsPlayer(hit.collider.transform);
+        }
+
+        private bool IsPlayer(Transform candidate) =>
+            candidate == _playerTarget || candidate.IsChildOf(_playerTarget);
+
+        private bool TryNearestOtherHit(Vector3 origin, Vector3 direction, float maxDistance, out RaycastHit nearest)
+        {
+            var hits = _raycastHits;
+            int count = Physics.RaycastNonAlloc(origin, direction, hits, maxDistance, sightMask, QueryTriggerInteraction.Ignore);
+            // A full buffer can omit the closest collider. Keep exact occlusion in that rare case.
+            if (count == hits.Length)
             {
-                Collider c = hits[i].collider;
-                if (c == null || c.transform.root == transform) continue;
-                return c.transform == _playerTarget || c.transform.IsChildOf(_playerTarget);
+                hits = Physics.RaycastAll(origin, direction, maxDistance, sightMask, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
             }
 
-            return false;
+            nearest = default;
+            float bestDistance = float.PositiveInfinity;
+            bool found = false;
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = hits[i];
+                var collider = hit.collider;
+                if (collider == null || hit.distance >= bestDistance) continue;
+                Transform candidate = collider.transform;
+                if (candidate == transform || candidate.IsChildOf(transform)) continue;
+                nearest = hit;
+                bestDistance = hit.distance;
+                found = true;
+            }
+            return found;
         }
 
         private void Patrol()
@@ -184,6 +208,12 @@ namespace CS2Prototype.AI
             }
 
             Transform wp = _waypoints[_currentWaypointIndex];
+            if (wp == null)
+            {
+                _currentWaypointIndex = (_currentWaypointIndex + 1) % _waypoints.Length;
+                ApplyGravityAndMove(Vector3.zero);
+                return;
+            }
             Vector3 toWp = wp.position - transform.position;
             toWp.y = 0f;
 
@@ -191,7 +221,7 @@ namespace CS2Prototype.AI
             {
                 _currentWaypointIndex = (_currentWaypointIndex + Random.Range(1, _waypoints.Length)) % _waypoints.Length;
                 wp = _waypoints[_currentWaypointIndex];
-                toWp = wp.position - transform.position;
+                toWp = wp != null ? wp.position - transform.position : Vector3.zero;
                 toWp.y = 0f;
             }
 
@@ -242,28 +272,17 @@ namespace CS2Prototype.AI
 
             _audio?.PlaySoundAtPoint(SoundType.BotShot, eyePos, 0.55f);
 
-            RaycastHit[] hits = Physics.RaycastAll(eyePos, spreadDir, sightRange, sightMask, QueryTriggerInteraction.Ignore);
-            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
-            for (int i = 0; i < hits.Length; i++)
-            {
-                Collider c = hits[i].collider;
-                if (c == null || c.transform.root == transform) continue;
+            if (!TryNearestOtherHit(eyePos, spreadDir, sightRange, out RaycastHit hit))
+                return;
 
-                if (c.transform == _playerTarget || c.transform.IsChildOf(_playerTarget))
-                {
-                    if (_playerHealth != null)
-                    {
-                        bool hs = Random.value < 0.12f;
-                        _playerHealth.TakeDamage(hs ? botDamage * 2f : botDamage, _botName, _botName.StartsWith("CT_") ? "M4A4" : "AK-47", hs, 0.72f);
-                    }
-                    BulletImpact.Spawn(hits[i].point, hits[i].normal, true);
-                }
-                else
-                {
-                    BulletImpact.Spawn(hits[i].point, hits[i].normal, false);
-                }
-                break;
+            bool hitPlayer = IsPlayer(hit.collider.transform);
+            if (hitPlayer && _playerHealth != null)
+            {
+                bool hs = Random.value < 0.12f;
+                _playerHealth.TakeDamage(hs ? botDamage * 2f : botDamage, _botName,
+                    _botName?.StartsWith("CT_") == true ? "M4A4" : "AK-47", hs, 0.72f);
             }
+            BulletImpact.Spawn(hit.point, hit.normal, hitPlayer);
         }
 
         private Vector3 ApplyObstacleAvoidance(Vector3 desiredDir)
