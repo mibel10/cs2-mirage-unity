@@ -303,6 +303,15 @@ impl State {
             let Some(folder) = (if protected { self.protected_folder() } else { self.game_folder() }) else {
                 return;
             };
+            if let Err(err) = store::unity_player_ready(&folder) {
+                self.status = format!("Instalação incompleta: {err:#}");
+                return;
+            }
+            match launch::already_running(&folder) {
+                Ok(true) => { self.status = "O Mirage já está aberto nesta pasta.".into(); return; }
+                Ok(false) => {}
+                Err(err) => { self.status = format!("Não consegui verificar se o Mirage já está aberto: {err}"); return; }
+            }
             let pool = if protected {
                 MatchPool::Protected
             } else {

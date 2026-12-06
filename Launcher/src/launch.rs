@@ -55,6 +55,61 @@ pub fn prepare(root: &Path, pool: MatchPool) -> Result<Command, String> {
     Ok(command)
 }
 
+/// Detect an existing Mirage process even after the launcher, or its EAC
+/// bootstrapper, has exited. The process image path is compared to this game root.
+#[cfg(windows)]
+pub fn already_running(root: &Path) -> io::Result<bool> {
+    use std::{ffi::{c_void, OsString}, mem::size_of, os::windows::ffi::OsStringExt};
+    type Handle = *mut c_void;
+    #[repr(C)]
+    struct ProcessEntry {
+        size: u32, usage: u32, pid: u32, heap: usize, module: u32,
+        threads: u32, parent: u32, priority: i32, flags: u32, executable: [u16; 260],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+        fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+        fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, id: u32) -> Handle;
+        fn QueryFullProcessImageNameW(process: Handle, flags: u32, name: *mut u16, size: *mut u32) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+    struct Owned(Handle);
+    impl Drop for Owned { fn drop(&mut self) { unsafe { CloseHandle(self.0); } } }
+    const TH32CS_SNAPPROCESS: u32 = 2;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const ERROR_NO_MORE_FILES: i32 = 18;
+    let root = root.canonicalize()?;
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if raw as isize == -1 { return Err(io::Error::last_os_error()); }
+    let snapshot = Owned(raw);
+    let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
+    entry.size = size_of::<ProcessEntry>() as u32;
+    let mut found = unsafe { Process32FirstW(snapshot.0, &mut entry) };
+    while found != 0 {
+        let leaf_len = entry.executable.iter().position(|&n| n == 0).unwrap_or(entry.executable.len());
+        let leaf = String::from_utf16_lossy(&entry.executable[..leaf_len]);
+        if leaf.eq_ignore_ascii_case(GAME) || leaf.eq_ignore_ascii_case(BOOTSTRAPPER) {
+            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.pid) };
+            if !handle.is_null() {
+                let process = Owned(handle);
+                let mut image = vec![0u16; 32_768];
+                let mut len = image.len() as u32;
+                if unsafe { QueryFullProcessImageNameW(process.0, 0, image.as_mut_ptr(), &mut len) } != 0 {
+                    let path = PathBuf::from(OsString::from_wide(&image[..len as usize]));
+                    if path.parent().and_then(|p| p.canonicalize().ok()).as_ref() == Some(&root) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        found = unsafe { Process32NextW(snapshot.0, &mut entry) };
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(ERROR_NO_MORE_FILES) { Ok(false) } else { Err(error) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
