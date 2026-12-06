@@ -296,21 +296,21 @@ fn window(root: PathBuf) -> io::Result<()> {
             "BUTTON",
             "Crossplay aberto",
             Some(OPEN),
-            [20, 50, 220, 38],
+            [252, 50, 220, 38],
             instance,
         )?;
         let protected_button = create_control(
             hwnd,
             "BUTTON",
-            "Somente protegidos (EAC)",
+            "Jogar protegido (EAC)",
             Some(PROTECTED),
-            [252, 50, 220, 38],
+            [20, 50, 220, 38],
             instance,
         )?;
         create_control(
             hwnd,
             "STATIC",
-            "Aberto: joga com todas as plataformas.\r\nProtegido: o servidor precisa validar o EAC de cada jogador.\r\nO treino offline continua disponível no menu do jogo.",
+            "Aberto: joga com todas as plataformas.\r\nProtegido: partida 1v1 com validação EAC pelo Unity Relay.\r\nO treino offline continua disponível no menu do jogo.",
             None,
             [20, 104, 460, 62],
             instance,
@@ -337,7 +337,7 @@ fn window(root: PathBuf) -> io::Result<()> {
         });
         unsafe {
             ShowWindow(hwnd, 5);
-            SetFocus(open_button);
+            SetFocus(protected_button);
         }
         let mut message = Message {
             window: null_mut(),

@@ -187,7 +187,7 @@ def stage(game, launcher, output, official_dist=None, test_module_config=None):
             raise ValueError("Produto, sandbox e deployment do launcher e do jogo precisam coincidir.")
         if not any(p.is_file() and p.stat().st_size for p in game.rglob("EOSSDK-Win64-Shipping.dll")):
             raise ValueError("O build da Unity não inclui EOSSDK-Win64-Shipping.dll.")
-    protected_names = {"start_protected_game.exe", "easyanticheat", "mirage-launcher.exe"}
+    protected_names = {"start_protected_game.exe", "easyanticheat", "mirage-launcher.exe", "install-mirageeac.ps1"}
     for p in game.iterdir():
         if p.name.casefold() in protected_names:
             raise ValueError(f"Use o build da Unity limpo; entrada já contém {p.name}.")
@@ -199,6 +199,9 @@ def stage(game, launcher, output, official_dist=None, test_module_config=None):
         if official_dist is not None:
             shutil.copy2(official_dist / "start_protected_game.exe", build / "start_protected_game.exe")
             shutil.copytree(official_dist / "EasyAntiCheat", build / "EasyAntiCheat")
+            # Explicit first-run step; the launcher does not elevate or install services itself.
+            shutil.copyfile(Path(__file__).with_name("Install-MirageEac.ps1"),
+                            build / "Install-MirageEac.ps1")
         if module_data is not None:
             (build / TEST_MODULE_NAME).write_bytes(module_data)
         if output.exists() or output.is_symlink():

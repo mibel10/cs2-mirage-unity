@@ -41,10 +41,12 @@ class PackageTest(unittest.TestCase):
         stage(self.game, self.launcher, self.output)
         self.assertTrue((self.output / "mirage-launcher.exe").is_file())
         self.assertFalse((self.output / "start_protected_game.exe").exists())
+        self.assertFalse((self.output / "Install-MirageEac.ps1").exists())
 
     def test_protected_assets_go_beside_game(self):
         stage(self.game, self.launcher, self.output, self.dist)
         self.assertTrue((self.output / "start_protected_game.exe").is_file())
+        self.assertTrue((self.output / "Install-MirageEac.ps1").is_file())
         self.assertEqual((self.output / "EasyAntiCheat/Settings.json").read_bytes(), self.settings.read_bytes())
 
     def test_invalid_config_does_not_produce_partial_output(self):
