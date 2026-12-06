@@ -53,3 +53,7 @@ Thumbs.db
 
 # Protected test packages are not distributable.
 *-eac-test/
+
+# Developer-supplied EOS SDK, never committed.
+/Assets/Plugins/MirageLocalEOS/
+/Assets/Plugins/MirageLocalEOS.meta

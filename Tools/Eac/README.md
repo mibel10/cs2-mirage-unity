@@ -45,6 +45,16 @@ os bytes do arquivo oficial para `CS2Tactical.exe.eac`, sem interpretar
 nem publicar o conteúdo. O empacotador recusa arquivos `.eac` nas pastas
 de entrada de qualquer distribuição. Não publique a saída de teste.
 
+### Preparar um clone novo no Windows
+
+Com Unity **6000.3.29f1**, Python 3.9+, Rust e Visual Studio Build Tools (C++), rode na raiz do clone:
+
+```powershell
+py -3 .\Tools\Eac\prepare_local.py "C:\Downloads\EOS-SDK-CSharp-61032899-Release-v1.20.1.2.zip" "C:\Downloads\game.exe.eac"
+```
+
+Informe os cinco campos do GameClient de teste quando o script pedir, ou use `--config` com o caminho de um JSON local. O script monta `.eac-local/` e importa os bindings e a DLL em `Assets/Plugins/MirageLocalEOS/`; ambos ficam fora do Git. Não rode em um projeto que já importou outra cópia do EOS. Na Unity, confira que a DLL está marcada para Standalone Windows x86_64, vincule o Unity Authentication e Relay, feche o editor e use os comandos abaixo. Nunca use chave de servidor nem envie o módulo de teste ao Git.
+
 ### Um comando no Windows para a build de teste com Relay
 
 Na raiz do projeto, já com Unity Hub (a versão de ProjectVersion.txt), Rust,
