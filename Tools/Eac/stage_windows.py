@@ -12,9 +12,18 @@ import tempfile
 def require_plain_tree(root):
     if not root.is_dir() or root.is_symlink():
         raise ValueError(f"Esperava uma pasta sem links: {root}")
+    names = set()
     for path in root.rglob("*"):
         if path.is_symlink() or not (path.is_dir() or path.is_file()):
             raise ValueError(f"Arquivo especial ou link não permitido: {path}")
+        relative = path.relative_to(root)
+        for part in relative.parts:
+            if part != part.rstrip(" .") or any(c in part for c in ':<>|"\\?*'):
+                raise ValueError("O pacote contém um nome incompatível com Windows.")
+        windows_name = tuple(part.casefold() for part in relative.parts)
+        if windows_name in names:
+            raise ValueError("O pacote contém caminhos que se confundem no Windows.")
+        names.add(windows_name)
 
 
 def require_file(root, rel):
@@ -24,21 +33,28 @@ def require_file(root, rel):
     return p
 
 
-def validate_settings(path):
-    def keys(pairs):
+def read_settings(path, *, fold=False):
+    def read_pairs(pairs):
         result = {}
+        seen = set()
         for key, value in pairs:
-            key = key.casefold()
-            if key in result:
-                raise ValueError(f"Chave EOS ambígua: {key}")
-            result[key] = value
+            folded = key.casefold()
+            if folded in seen:
+                raise ValueError("A configuração EOS contém uma chave duplicada.")
+            seen.add(folded)
+            result[folded if fold else key] = value
         return result
 
     if path.stat().st_size > 16384:
-        raise ValueError("Settings.json excede o limite.")
-    cfg = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=keys)
+        raise ValueError("Configuração EOS excede o limite.")
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=read_pairs)
     if not isinstance(cfg, dict):
-        raise ValueError("Settings.json precisa ser um objeto.")
+        raise ValueError("A configuração EOS precisa ser um objeto.")
+    return cfg
+
+
+def validate_settings(path):
+    cfg = read_settings(path, fold=True)
     if cfg.get("executable") != "CS2Tactical.exe":
         raise ValueError("O campo executable do EAC deve apontar para CS2Tactical.exe.")
     for field in ("productid", "sandboxid", "deploymentid"):
@@ -52,9 +68,7 @@ def validate_settings(path):
 
 def validate_player_settings(game):
     config = require_file(game, "CS2Tactical_Data/StreamingAssets/mirage-eos-client.json")
-    if config.stat().st_size > 16384:
-        raise ValueError("Configuração EOS do jogador excede o limite.")
-    data = json.loads(config.read_text(encoding="utf-8-sig"))
+    data = read_settings(config)
     fields = {"productId", "sandboxId", "deploymentId", "clientId", "clientSecret"}
     if not isinstance(data, dict) or set(data) != fields or any(
         not isinstance(value, str) or not value.strip() for value in data.values()

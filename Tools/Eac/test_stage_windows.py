@@ -85,6 +85,24 @@ class PackageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             stage(self.game, self.launcher, self.output, self.dist)
 
+    def test_reject_duplicate_public_client_keys(self):
+        data = self.player.read_text()
+        self.player.write_text(data[:-1] + ',"clientId":"outro"}')
+        with self.assertRaisesRegex(ValueError, "duplicada"):
+            stage(self.game, self.launcher, self.output, self.dist)
+        self.assertFalse(self.output.exists())
+
+    def test_reject_case_colliding_windows_paths(self):
+        first = self.game / "SampleData.bin"
+        first.write_text("original")
+        second = self.game / "sampledata.bin"
+        if second.exists():
+            self.skipTest("volume já é case-insensitive")
+        second.write_text("not the same")
+        with self.assertRaisesRegex(ValueError, "se confundem"):
+            stage(self.game, self.launcher, self.output)
+        self.assertFalse(self.output.exists())
+
     def test_reject_symlink_from_dist(self):
         (self.dist / "EasyAntiCheat/extra").symlink_to(self.launcher)
         with self.assertRaises(ValueError):

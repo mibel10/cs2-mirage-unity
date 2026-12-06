@@ -12,3 +12,7 @@
 - Segunda rodada EAC: perda do login EOS Connect do PUID ativo agora encerra prontamente a sessão, com remoção do listener no teardown. TLS local: conexão bidirecional e rejeição de nome errado passaram.
 
 - Provedor EAC compilado isoladamente para Windows e Linux com os bindings upstream do EOS SDK e referências Unity.
+
+- Empacotamento Windows rejeita configurações EOS ambíguas nos dois JSON e arquivos incompatíveis ou colidentes no Windows. As proteções e credenciais reais não foram alteradas.
+
+- Verificação desta rodada: 12 testes do empacotador aprovados, incluindo duplicação de campos de jogador e colisão de caminhos.
