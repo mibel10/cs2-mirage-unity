@@ -1378,10 +1378,13 @@ namespace CS2Prototype.Core
             string siteName = targetA ? "A" : "B";
 
             bool spawned = false;
+            bool checkOccupancy = CurrentGameMode == GameMode.Deathmatch;
+            var usedSpawns = checkOccupancy ? new HashSet<Transform>() : null;
             for (int i = 0; i < count; i++)
             {
-                Transform sp = countOverride > 0 ? FindFreeBotSpawn(spawns) : spawns[i % spawns.Length];
+                Transform sp = checkOccupancy ? FindFreeBotSpawn(spawns, usedSpawns) : spawns[i % spawns.Length];
                 if (sp == null) continue;
+                usedSpawns?.Add(sp);
                 spawned = true;
                 GameObject botObj = Instantiate(botPrefab, sp.position, sp.rotation);
                 _activeBots.Add(botObj);
@@ -1432,13 +1435,13 @@ namespace CS2Prototype.Core
             return spawned;
         }
 
-        private Transform FindFreeBotSpawn(Transform[] spawns)
+        private Transform FindFreeBotSpawn(Transform[] spawns, HashSet<Transform> used)
         {
             int first = Random.Range(0, spawns.Length);
             for (int i = 0; i < spawns.Length; i++)
             {
                 Transform point = spawns[(first + i) % spawns.Length];
-                if (point == null) continue;
+                if (point == null || used.Contains(point)) continue;
                 Vector3 feet = point.position;
                 int hits = Physics.OverlapCapsuleNonAlloc(feet + Vector3.up * .48f,
                     feet + Vector3.up * 1.32f, .31f, _respawnObstacles,

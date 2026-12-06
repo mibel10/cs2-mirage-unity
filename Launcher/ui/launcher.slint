@@ -30,6 +30,9 @@ export component MirageWindow inherits Window {
     in property <bool> has-install;
     in property <bool> can-play;
     in property <bool> can-recover;
+    in property <bool> can-cleanup;
+    in property <string> cleanup-label: "Conferir versões antigas";
+    callback cleanup-versions();
     callback recover-game();
     in property <bool> can-protected;
     in property <float> progress-value;
@@ -117,6 +120,7 @@ export component MirageWindow inherits Window {
                         }
                         HorizontalLayout {
                             spacing: 11px;
+                            if root.can-cleanup: Button { text: root.cleanup-label; clicked => { root.cleanup-versions(); } }
                             if root.can-recover: Button { text: "Recuperar instalação"; clicked => { root.recover-game(); } }
                             Button { text: root.install-label; enabled: root.can-install; clicked => { root.install-game(); } }
                             Button { text: "Ver downloads"; clicked => { root.page = 1; } }

@@ -353,6 +353,102 @@ pub fn verify(root: &Path, v: &Installed, cancel: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Debug)]
+pub struct CleanupPlan {
+    active: String,
+    entries: Vec<(Installed, u64)>,
+}
+impl CleanupPlan {
+    pub fn count(&self) -> usize { self.entries.len() }
+    pub fn bytes(&self) -> u64 { self.entries.iter().fold(0u64, |n, (_, size)| n.saturating_add(*size)) }
+}
+
+// Check only installation files originally recorded by the launcher. A single
+// unknown file, redirected directory, or changed byte keeps that entire version.
+fn pristine_bytes(root: &Path, v: &Installed, cancel: &AtomicBool) -> Result<u64> {
+    verify(root, v, cancel)?;
+    let game = game_path(root, v);
+    let entries: Vec<Entry> = json(&game.join(INVENTORY), 24_000_000)?;
+    let mut paths = HashSet::new();
+    let mut total = 0u64;
+    for entry in entries {
+        ensure!(paths.insert(entry.path), "inventário de limpeza duplicado");
+        total = total.checked_add(entry.size).context("tamanho de limpeza fora do limite")?;
+    }
+    let mut pending = vec![game.clone()];
+    let mut seen = 0usize;
+    while let Some(folder) = pending.pop() {
+        for node in fs::read_dir(folder)? {
+            ensure!(!cancel.load(Ordering::Acquire), "operação cancelada");
+            let node = node?;
+            let path = node.path();
+            let relative = path.strip_prefix(&game)?;
+            let meta = fs::symlink_metadata(&path)?;
+            seen += 1;
+            ensure!(seen <= MAX_FILE_COUNT * 2 && relative.components().count() <= 64 && plain(&meta),
+                "pasta modificada ou complexa demais para limpar");
+            if meta.is_dir() { pending.push(path); }
+            else {
+                ensure!(meta.is_file() &&
+                    (relative == Path::new(INVENTORY) || paths.remove(relative)),
+                    "arquivo local não pertence à instalação original");
+            }
+        }
+    }
+    ensure!(paths.is_empty(), "arquivos originais ausentes");
+    Ok(total)
+}
+
+pub fn plan_cleanup(root: &Path, cancel: &AtomicBool) -> Result<CleanupPlan> {
+    let active = selected(root)?.context("nenhuma instalação ativa para proteger")?;
+    for path in [root.to_owned(), root.join("versions")] {
+        let meta = fs::symlink_metadata(path)?;
+        ensure!(meta.is_dir() && plain(&meta), "biblioteca redirecionada");
+    }
+    let recovery = json::<Installed>(&root.join("active-recovery.json"), 16384).ok().map(|v| v.dir);
+    let mut candidates = Vec::new();
+    for item in fs::read_dir(root.join("versions"))?.take(512) {
+        ensure!(!cancel.load(Ordering::Acquire), "operação cancelada");
+        let item = item?;
+        let Ok(dir) = item.file_name().into_string() else { continue; };
+        if !component_ok(&dir) || dir == active.dir || recovery.as_ref() == Some(&dir) { continue; }
+        let Some(id) = dir.split_once('-').and_then(|(id, _)| id.parse::<u64>().ok()) else { continue; };
+        if id == 0 { continue; }
+        let modified = fs::symlink_metadata(item.path().join(INVENTORY)).and_then(|m| m.modified()).ok();
+        let v = Installed { id, dir, tag: String::new(), published: String::new(), archive_sha: None };
+        if let Ok(size) = pristine_bytes(root, &v, cancel) {
+            candidates.push((modified, v, size));
+        }
+    }
+    candidates.sort_by(|a,b| b.0.cmp(&a.0).then(b.1.dir.cmp(&a.1.dir)));
+    // Preserve a verified previous build, as well as the active and redundant marker.
+    if let Some(index) = candidates.iter().position(|(_,v,_)| v.id != active.id) {
+        candidates.remove(index);
+    }
+    Ok(CleanupPlan { active: active.dir,
+        entries: candidates.into_iter().map(|(_,v,size)| (v,size)).collect() })
+}
+
+pub fn apply_cleanup(root: &Path, plan: &CleanupPlan, cancel: &AtomicBool,
+    in_use: impl Fn(&Path)->io::Result<bool>, commit: impl FnOnce()->bool) -> Result<usize> {
+    let _lock = install_lock(root)?;
+    let latest = plan_cleanup(root, cancel)?;
+    ensure!(latest.active == plan.active, "a versão ativa mudou; confira a limpeza novamente");
+    ensure!(commit(), "operação cancelada");
+    let mut removed = 0;
+    for (old, _) in &plan.entries {
+        let Some((v, _)) = latest.entries.iter().find(|(v,_)| v.dir == old.dir) else { continue; };
+        let path = game_path(root, v);
+        if in_use(&path)? { continue; }
+        // Never retry a partial deletion automatically, and never follow links.
+        // The plan checked the inventory, rechecked it under lock, and protects
+        // both the active and last distinct version.
+        fs::remove_dir_all(&path)?;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
 fn digest(
     input: &mut impl Read,
     output: &mut impl Write,
@@ -809,6 +905,29 @@ mod tests {
         worker.join().unwrap();
         assert_eq!(install(dir.path(), &release, &stop, |_,_|()).unwrap().dir, installed.dir);
         assert_eq!(fs::read_dir(dir.path().join("versions")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn cleanup_preserves_last_version_unmanaged_and_in_use() {
+        let root = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let mut installed = Vec::new();
+        for id in 11..17 {
+            let (release, worker) = served(bundle(None, ""), id);
+            installed.push(install(root.path(), &release, &stop, |_,_|{}).unwrap());
+            worker.join().unwrap();
+        }
+        let edited = game_path(root.path(), &installed[0]);
+        let running = game_path(root.path(), &installed[1]);
+        fs::write(edited.join("my-mod"), b"do not delete").unwrap();
+        let plan = plan_cleanup(root.path(), &stop).unwrap();
+        assert_eq!(plan.count(), 3);
+        assert!(plan.bytes() > 0);
+        assert_eq!(apply_cleanup(root.path(), &plan, &stop, |p| Ok(p == running), || true).unwrap(), 2);
+        assert!(edited.join("my-mod").is_file());
+        assert!(running.is_dir());
+        assert!(game_path(root.path(), &installed[4]).is_dir());
+        assert_eq!(selected(root.path()).unwrap().unwrap().id, 16);
     }
 
 }

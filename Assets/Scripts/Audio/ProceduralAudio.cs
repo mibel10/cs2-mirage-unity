@@ -50,44 +50,55 @@ namespace CS2Prototype.Audio
             _globalSource.playOnAwake = false;
             _globalSource.spatialBlend = 0f;
 
-            PrewarmClips();
+            StartCoroutine(PrewarmClips());
         }
 
-        private void OnDestroy()
+        private static readonly SoundType[] ClipTypes = (SoundType[])System.Enum.GetValues(typeof(SoundType));
+
+        private System.Collections.IEnumerator PrewarmClips()
         {
-            foreach (var clip in _clips.Values)
-                if (clip != null) Destroy(clip);
-            _clips.Clear();
+            foreach (SoundType sound in ClipTypes)
+            {
+                yield return null;
+                if (!_clips.ContainsKey(sound)) GetClip(sound);
+            }
         }
 
-        private void PrewarmClips()
+        private AudioClip GetClip(SoundType type)
         {
-            _clips[SoundType.GlockShot] = CreateGunshotClip("SFX_Glock", 0.16f, 220f, 65f, 0.55f, 0.45f);
-            _clips[SoundType.DeagleShot] = CreateGunshotClip("SFX_Deagle", 0.28f, 190f, 45f, 0.85f, 0.70f);
-            _clips[SoundType.Ak47Shot] = CreateGunshotClip("SFX_AK47", 0.20f, 175f, 50f, 0.75f, 0.60f);
-            _clips[SoundType.M4a4Shot] = CreateGunshotClip("SFX_M4A4", 0.16f, 210f, 70f, 0.62f, 0.52f);
-            _clips[SoundType.ScoutShot] = CreateGunshotClip("SFX_Scout", 0.34f, 185f, 42f, 0.88f, 0.72f);
-            _clips[SoundType.AwpShot] = CreateGunshotClip("SFX_AWP", 0.55f, 140f, 28f, 1.00f, 0.85f);
-            _clips[SoundType.KnifeSlash] = CreateToneClip("SFX_Knife", 0.11f, 520f, 180f, 0.35f, true);
-            _clips[SoundType.BotShot] = CreateGunshotClip("SFX_BotShot", 0.18f, 165f, 55f, 0.50f, 0.45f);
-            _clips[SoundType.HeadshotDink] = CreateDinkClip("SFX_HeadshotDink");
-            _clips[SoundType.BodyHit] = CreateToneClip("SFX_BodyHit", 0.08f, 110f, 60f, 0.4f, true);
-            _clips[SoundType.DryFire] = CreateToneClip("SFX_DryFire", 0.04f, 950f, 600f, 0.25f, true);
-            _clips[SoundType.Reload] = CreateToneClip("SFX_Reload", 0.14f, 420f, 640f, 0.22f, false);
-            _clips[SoundType.BuySuccess] = CreateToneClip("SFX_Buy", 0.12f, 587.33f, 880f, 0.25f, false);
-            _clips[SoundType.ScopeClick] = CreateToneClip("SFX_Scope", 0.035f, 1200f, 900f, 0.18f, false);
-            _clips[SoundType.Footstep] = CreateToneClip("SFX_Step", 0.055f, 140f, 65f, 0.18f, true);
-            _clips[SoundType.KillChime] = CreateToneClip("SFX_KillChime", 0.14f, 880f, 1320f, 0.22f, false);
-            _clips[SoundType.BombBeep] = CreateToneClip("SFX_BombBeep", 0.09f, 2950f, 2950f, 0.30f, false);
-            _clips[SoundType.BombExplode] = CreateGunshotClip("SFX_BombExplode", 1.15f, 95f, 22f, 1.0f, 0.95f);
-            _clips[SoundType.BombDefuseStart] = CreateToneClip("SFX_DefuseStart", 0.16f, 660f, 990f, 0.26f, false);
-            _clips[SoundType.WeaponDropPickup] = CreateToneClip("SFX_DropPickup", 0.08f, 340f, 460f, 0.22f, true);
+            if (_clips.TryGetValue(type, out AudioClip existing)) return existing;
+            AudioClip clip = type switch
+            {
+                SoundType.GlockShot => CreateGunshotClip("SFX_Glock", 0.16f, 220f, 65f, 0.55f, 0.45f),
+                SoundType.DeagleShot => CreateGunshotClip("SFX_Deagle", 0.28f, 190f, 45f, 0.85f, 0.70f),
+                SoundType.Ak47Shot => CreateGunshotClip("SFX_AK47", 0.20f, 175f, 50f, 0.75f, 0.60f),
+                SoundType.M4a4Shot => CreateGunshotClip("SFX_M4A4", 0.16f, 210f, 70f, 0.62f, 0.52f),
+                SoundType.ScoutShot => CreateGunshotClip("SFX_Scout", 0.34f, 185f, 42f, 0.88f, 0.72f),
+                SoundType.AwpShot => CreateGunshotClip("SFX_AWP", 0.55f, 140f, 28f, 1.00f, 0.85f),
+                SoundType.KnifeSlash => CreateToneClip("SFX_Knife", 0.11f, 520f, 180f, 0.35f, true),
+                SoundType.BotShot => CreateGunshotClip("SFX_BotShot", 0.18f, 165f, 55f, 0.50f, 0.45f),
+                SoundType.HeadshotDink => CreateDinkClip("SFX_HeadshotDink"),
+                SoundType.BodyHit => CreateToneClip("SFX_BodyHit", 0.08f, 110f, 60f, 0.4f, true),
+                SoundType.DryFire => CreateToneClip("SFX_DryFire", 0.04f, 950f, 600f, 0.25f, true),
+                SoundType.Reload => CreateToneClip("SFX_Reload", 0.14f, 420f, 640f, 0.22f, false),
+                SoundType.BuySuccess => CreateToneClip("SFX_Buy", 0.12f, 587.33f, 880f, 0.25f, false),
+                SoundType.ScopeClick => CreateToneClip("SFX_Scope", 0.035f, 1200f, 900f, 0.18f, false),
+                SoundType.Footstep => CreateToneClip("SFX_Step", 0.055f, 140f, 65f, 0.18f, true),
+                SoundType.KillChime => CreateToneClip("SFX_KillChime", 0.14f, 880f, 1320f, 0.22f, false),
+                SoundType.BombBeep => CreateToneClip("SFX_BombBeep", 0.09f, 2950f, 2950f, 0.30f, false),
+                SoundType.BombExplode => CreateGunshotClip("SFX_BombExplode", 1.15f, 95f, 22f, 1.0f, 0.95f),
+                SoundType.BombDefuseStart => CreateToneClip("SFX_DefuseStart", 0.16f, 660f, 990f, 0.26f, false),
+                SoundType.WeaponDropPickup => CreateToneClip("SFX_DropPickup", 0.08f, 340f, 460f, 0.22f, true),
+                _ => null
+            };
+            if (clip != null) _clips[type] = clip;
+            return clip;
         }
 
         public void PlaySound(SoundType type, float volume = 1f)
         {
             if (!isActiveAndEnabled || _globalSource == null) return;
-            if (_clips.TryGetValue(type, out AudioClip clip) && clip != null)
+            if (GetClip(type) is AudioClip clip && clip != null)
             {
                 _globalSource.PlayOneShot(clip, volume);
             }
@@ -95,9 +106,10 @@ namespace CS2Prototype.Audio
 
         public void PlaySoundAtPoint(SoundType type, Vector3 position, float volume = 0.7f)
         {
-            if (!isActiveAndEnabled || AudioListener.pause || !float.IsFinite(volume) || volume <= 0 ||
-                !_clips.TryGetValue(type, out AudioClip clip) || clip == null)
+            if (!isActiveAndEnabled || AudioListener.pause || !float.IsFinite(volume) || volume <= 0)
                 return;
+            AudioClip clip = GetClip(type);
+            if (clip == null) return;
 
             int priority = SpatialPriority(type);
             int available = -1, candidate = -1;

@@ -14,7 +14,7 @@ use std::{
         atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc, Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 slint::include_modules!();
@@ -31,6 +31,8 @@ enum Event {
     Installed(Result<Installed>),
     Verified(Result<()>),
     Recovered(Result<Installed>),
+    CleanupPreview(Result<store::CleanupPlan>),
+    CleanupApplied(Result<usize>),
     Progress(f32, String),
 }
 
@@ -43,6 +45,8 @@ struct State {
     installed: Option<Installed>,
     child: Option<Child>,
     operation: Option<Arc<Operation>>,
+    cleanup: Option<(Instant, store::CleanupPlan)>,
+    local_probe: std::cell::RefCell<Option<(Instant, PathBuf, LocalProbe)>>,
     checking: bool,
     closing: bool,
     status: String,
@@ -73,7 +77,35 @@ impl Operation {
     }
 }
 
+#[derive(Clone, Copy)]
+struct LocalProbe {
+    game: bool,
+    protected: bool,
+    recover: bool,
+    bundle_eac: bool,
+}
+
 impl State {
+    fn inspect_local(&self) -> LocalProbe {
+        let now = Instant::now();
+        if let Some((at, folder, status)) = self.local_probe.borrow().as_ref() {
+            if *folder == self.folder && now.duration_since(*at) < Duration::from_millis(700) {
+                return *status;
+            }
+        }
+        let status = LocalProbe {
+            game: self.game_folder().is_some_and(|p| p.join("CS2Tactical.exe").is_file()),
+            protected: self.protected_folder().is_some_and(|p| {
+                ["CS2Tactical.exe", "start_protected_game.exe", "EasyAntiCheat/Settings.json"]
+                    .iter().all(|name| p.join(name).is_file())
+            }),
+            recover: self.installed.is_none() && store::recovery_available(&self.folder),
+            bundle_eac: self.bundled_eac_test(),
+        };
+        *self.local_probe.borrow_mut() = Some((now, self.folder.clone(), status));
+        status
+    }
+
     fn busy(&self) -> bool {
         self.checking || self.operation.is_some() || self.child.is_some()
     }
@@ -89,38 +121,22 @@ impl State {
         if self.bundled_eac_test() { Some(self.bundle.clone()) } else { self.game_folder() }
     }
     fn paint(&self, ui: &MirageWindow) {
-        let game = self.game_folder();
-        ui.set_can_play(
-            cfg!(windows)
-                && self.operation.is_none()
-                && self.child.is_none()
-                && game
-                    .as_ref()
-                    .is_some_and(|p| p.join("CS2Tactical.exe").is_file()),
-        );
-        ui.set_can_protected(
-            cfg!(windows)
-                && self.operation.is_none()
-                && self.child.is_none()
-                && self.protected_folder().as_ref().is_some_and(|p| {
-                    [
-                        "CS2Tactical.exe",
-                        "start_protected_game.exe",
-                        "EasyAntiCheat/Settings.json",
-                    ]
-                    .iter()
-                    .all(|f| p.join(f).is_file())
-                }),
-        );
+        let local = self.inspect_local();
+        ui.set_can_play(cfg!(windows) && self.operation.is_none() && self.child.is_none() && local.game);
+        ui.set_can_protected(cfg!(windows) && self.operation.is_none() && self.child.is_none() && local.protected);
         ui.set_can_install(!self.busy() && self.available.is_some());
         ui.set_can_verify(!self.busy() && self.installed.is_some());
-        ui.set_can_recover(!self.busy() && self.installed.is_none() && store::recovery_available(&self.folder));
+        ui.set_can_recover(!self.busy() && local.recover);
+        ui.set_can_cleanup(cfg!(windows) && !self.busy() && self.installed.is_some());
+        ui.set_cleanup_label(if self.cleanup.as_ref().is_some_and(|(until, _)| Instant::now() < *until) {
+            "Confirmar limpeza"
+        } else { "Conferir versões antigas" }.into());
         ui.set_working(self.busy());
         ui.set_can_cancel(!self.closing && self.operation.as_ref().is_some_and(|op| op.can_cancel()));
         ui.set_beta_enabled(self.prefs.beta);
         ui.set_progress_value(self.progress);
         ui.set_status_text(self.status.as_str().into());
-        ui.set_has_install(game.is_some());
+        ui.set_has_install(local.game);
         ui.set_install_label(
             match (&self.available, &self.installed) {
                 (Some(a), Some(v)) if a.id == v.id => "Reinstalar",
@@ -130,7 +146,7 @@ impl State {
             }
             .into(),
         );
-        let installed = if self.bundled_eac_test() {
+        let installed = if local.bundle_eac {
             match &self.installed {
                 Some(v) => format!("Aberto: {} instalada · Protegido: pacote local de teste", v.tag),
                 None => "Pacote EAC local de teste".to_string(),
@@ -140,7 +156,7 @@ impl State {
                 .as_ref()
                 .map(|v| format!("Instalada: {}", v.tag))
                 .unwrap_or_else(|| {
-                    if game.is_some() {
+                    if local.game {
                         "Pacote local ao lado do launcher".into()
                     } else {
                         "Não instalado".into()
@@ -229,6 +245,32 @@ impl State {
             let _ = tx.send(Event::Recovered(store::recover_selection_with_commit(&folder, &cancel.stop, || cancel.commit())));
         });
     }
+    fn cleanup_versions(&mut self) {
+        if !cfg!(windows) || self.busy() || self.installed.is_none() { return; }
+        let plan = self.cleanup.take().filter(|(until, _)| Instant::now() < *until).map(|(_,p)| p);
+        let folder = self.folder.clone();
+        let tx = self.tx.clone();
+        let operation = Arc::new(Operation::default());
+        self.operation = Some(operation.clone());
+        self.status = if plan.is_some() { "Revalidando as versões antes de limpar…" } else {
+            "Buscando cópias antigas intactas…"
+        }.into();
+        std::thread::spawn(move || {
+            if let Some(plan) = plan {
+                let check = |path: &Path| -> std::io::Result<bool> {
+                    #[cfg(windows)] { launch::already_running(path) }
+                    #[cfg(not(windows))] { let _ = path; Ok(false) }
+                };
+                let result = store::apply_cleanup(&folder, &plan, &operation.stop, check, || {
+                    operation.commit()
+                });
+                let _ = tx.send(Event::CleanupApplied(result));
+            } else {
+                let _ = tx.send(Event::CleanupPreview(store::plan_cleanup(&folder, &operation.stop)));
+            }
+        });
+    }
+
     fn cancel(&mut self) {
         if let Some(flag) = &self.operation {
             if flag.cancel() {
@@ -239,6 +281,10 @@ impl State {
         }
     }
     fn event(&mut self, event: Event) {
+        if matches!(&event, Event::Installed(_) | Event::Recovered(_)) {
+            self.cleanup = None;
+            *self.local_probe.borrow_mut() = None;
+        }
         match event {
             Event::Catalog(result) => {
                 self.checking = false;
@@ -267,6 +313,26 @@ impl State {
                         self.status = format!("Instalação não concluída: {e:#}");
                     }
                 }
+            }
+            Event::CleanupPreview(result) => {
+                self.operation = None;
+                self.status = match result {
+                    Ok(plan) if plan.count() > 0 => {
+                        let msg = format!("{} cópias verificadas somam {:.1} MB. Confirme em 25 s. A ativa, a anterior e arquivos modificados ficam.",
+                            plan.count(), plan.bytes() as f64 / 1e6);
+                        self.cleanup = Some((Instant::now() + Duration::from_secs(25), plan));
+                        msg
+                    }
+                    Ok(_) => "Nenhuma versão antiga reconhecida e segura para remover.".into(),
+                    Err(err) => format!("Não consegui conferir versões antigas: {err:#}"),
+                };
+            }
+            Event::CleanupApplied(result) => {
+                self.operation = None;
+                self.status = match result {
+                    Ok(n) => format!("{n} versões antigas removidas. Instalação ativa preservada."),
+                    Err(err) => format!("Limpeza encerrada: {err:#}"),
+                };
             }
             Event::Recovered(result) => {
                 self.operation = None;
@@ -383,6 +449,8 @@ impl State {
         if self.prefs(prefs) {
             self.folder = folder;
             self.installed = installed;
+            self.cleanup = None;
+            *self.local_probe.borrow_mut() = None;
             self.status = "Pasta atualizada. A instalação anterior não foi movida.".into();
         }
         Ok(())
@@ -469,6 +537,8 @@ pub fn run() -> Result<()> {
         installed,
         child: None,
         operation: None,
+        cleanup: None,
+        local_probe: Default::default(),
         checking: false,
         closing: false,
         status: String::new(),
@@ -499,6 +569,7 @@ pub fn run() -> Result<()> {
     bind!(on_cancel_work, |m| {
         m.cancel();
     });
+    bind!(on_cleanup_versions, |m| { m.cleanup_versions(); });
     bind!(on_recover_game, |m| { m.recover(); });
     bind!(on_verify_game, |m| {
         m.verify();

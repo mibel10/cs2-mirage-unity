@@ -59,3 +59,12 @@ O executável fica em `Launcher/target/x86_64-pc-windows-msvc/release/`.
 No Linux, a interface e a instalação podem ser verificadas para desenvolvimento;
 o launcher do Mirage só inicia o jogo no Windows. Compilar ou baixar um pacote
 não valida a proteção em uma partida.
+
+### Liberar espaço no Windows
+
+**Conferir versões antigas** faz uma prévia. O launcher só oferece para remoção
+cópias íntegras que ele reconhece, sem arquivos extras ou modificações locais.
+A biblioteca ativa, a cópia anterior distinta mais recente e o marcador de
+recuperação são preservados. A remoção só acontece após **Confirmar limpeza**;
+uma versão em uso não é removida. O pacote local de teste EAC fora da biblioteca
+não faz parte da limpeza.

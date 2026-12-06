@@ -135,15 +135,20 @@ namespace CS2Prototype.Network.UGS.Sessions
             }
         }
 
+        private int _roomListGeneration;
+
         public async Task RefreshRoomListAsync(UgsSessionBrowserFilter filter = null)
         {
             if (lobbyRoomListPresenter == null)
                 return;
 
+            int generation = ++_roomListGeneration;
             UgsSessionBrowserResult result = await _browserService.QuerySessionsAsync(filter);
+            if (this == null || lobbyRoomListPresenter == null || generation != _roomListGeneration) return;
             if (result == null || !result.Success)
             {
                 Debug.LogWarning($"[UgsLobbyFlowCoordinator] Room list refresh failed: {result?.Error}");
+                lobbyRoomListPresenter.SetEmptyStateMessage("Não consegui consultar as salas. Tente atualizar.");
                 lobbyRoomListPresenter.SetRooms(Array.Empty<UgsSessionBrowserRoomDto>());
                 return;
             }
@@ -167,6 +172,9 @@ namespace CS2Prototype.Network.UGS.Sessions
                 });
             }
 
+            lobbyRoomListPresenter.SetEmptyStateMessage(result.Partial
+                ? "Busca parcial. Tente atualizar ou entre pelo código da sala."
+                : "Nenhuma sala encontrada.");
             lobbyRoomListPresenter.SetRooms(dtos);
         }
 

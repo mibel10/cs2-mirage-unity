@@ -50,7 +50,7 @@ namespace CS2Prototype.AI
         private Vector3 _lastCheckPos;
         private float _stuckTimer;
         private float _nextTargetLookup;
-        private readonly RaycastHit[] _raycastHits = new RaycastHit[24];
+        private RaycastHit[] _raycastHits = new RaycastHit[24];
 
         public void Initialize(string botName, Transform[] waypoints, Transform playerTarget)
         {
@@ -163,6 +163,13 @@ namespace CS2Prototype.AI
         {
             var hits = _raycastHits;
             int count = Physics.RaycastNonAlloc(origin, direction, hits, maxDistance, sightMask, QueryTriggerInteraction.Ignore);
+            // Grow once for a dense scene. Keep the exact fallback for truly
+            // saturated queries; silently dropping colliders changes occlusion.
+            while (count == hits.Length && hits.Length < 128)
+            {
+                _raycastHits = hits = new RaycastHit[Mathf.Min(128, hits.Length * 2)];
+                count = Physics.RaycastNonAlloc(origin, direction, hits, maxDistance, sightMask, QueryTriggerInteraction.Ignore);
+            }
             // A full buffer can omit the closest collider. Keep exact occlusion in that rare case.
             if (count == hits.Length)
             {

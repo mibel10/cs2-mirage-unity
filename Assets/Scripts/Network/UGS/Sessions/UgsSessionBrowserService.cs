@@ -63,6 +63,7 @@ namespace CS2Prototype.Network.UGS.Sessions
     public sealed class UgsSessionBrowserResult
     {
         public bool Success { get; set; }
+        public bool Partial { get; set; }
         public string Error { get; set; } = string.Empty;
         public IReadOnlyList<UgsSessionBrowserEntryDto> Sessions { get; set; } = Array.Empty<UgsSessionBrowserEntryDto>();
 
@@ -104,41 +105,46 @@ namespace CS2Prototype.Network.UGS.Sessions
                 filter ??= new UgsSessionBrowserFilter();
                 int maxResults = Mathf.Clamp(filter.MaxResults, 1, 100);
 
-                // Mode and map metadata are filtered locally for compatibility with
-                // existing lobbies. Ask for a wider sample before capping the result list.
                 bool filterLocally = !string.IsNullOrWhiteSpace(filter.Mode) || !string.IsNullOrWhiteSpace(filter.Map);
-                var options = BuildQueryOptions(filter, filterLocally ? 100 : maxResults);
-                QuerySessionsResults queryResults = await multiplayerService.QuerySessionsAsync(options).ConfigureAwait(false);
-
-                IList<ISessionInfo> sessions = queryResults?.Sessions;
-                if (sessions == null)
+                var mapped = new List<UgsSessionBrowserEntryDto>(maxResults);
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var tokens = new HashSet<string>(StringComparer.Ordinal);
+                string continuation = null;
+                int pages = filterLocally ? 4 : 1;
+                bool partial = false;
+                for (int page = 0; page < pages && mapped.Count < maxResults; page++)
                 {
-                    return new UgsSessionBrowserResult
+                    if (page > 0) await Task.Delay(1050).ConfigureAwait(false);
+                    var options = BuildQueryOptions(filter, filterLocally ? 100 : maxResults);
+                    options.ContinuationToken = continuation;
+                    QuerySessionsResults result;
+                    try
                     {
-                        Success = true,
-                        Sessions = Array.Empty<UgsSessionBrowserEntryDto>()
-                    };
-                }
-
-                var mapped = new List<UgsSessionBrowserEntryDto>(sessions.Count);
-                for (int i = 0; i < sessions.Count && mapped.Count < maxResults; i++)
-                {
-                    ISessionInfo session = sessions[i];
-                    if (session == null)
-                        continue;
-
-                    UgsSessionBrowserEntryDto dto = MapSession(session);
-                    if (MatchesFilter(dto, filter))
+                        result = await multiplayerService.QuerySessionsAsync(options).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (page > 0)
                     {
-                        mapped.Add(dto);
+                        Debug.LogWarning($"[UgsSessionBrowserService] Partial list: {ex.Message}");
+                        partial = true;
+                        break;
+                    }
+                    if (result?.Sessions == null) break;
+                    foreach (var session in result.Sessions)
+                    {
+                        if (mapped.Count >= maxResults) break;
+                        if (session == null || string.IsNullOrEmpty(session.Id) || !seen.Add(session.Id)) continue;
+                        var dto = MapSession(session);
+                        if (MatchesFilter(dto, filter)) mapped.Add(dto);
+                    }
+                    continuation = result.ContinuationToken;
+                    if (mapped.Count >= maxResults || string.IsNullOrEmpty(continuation)) break;
+                    if (!tokens.Add(continuation) || page + 1 >= pages)
+                    {
+                        partial = true;
+                        break;
                     }
                 }
-
-                return new UgsSessionBrowserResult
-                {
-                    Success = true,
-                    Sessions = mapped.ToArray()
-                };
+                return new UgsSessionBrowserResult { Success = true, Partial = partial, Sessions = mapped.ToArray() };
             }
             catch (Exception ex)
             {

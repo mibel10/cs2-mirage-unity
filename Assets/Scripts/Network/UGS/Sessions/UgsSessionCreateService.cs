@@ -140,14 +140,15 @@ namespace CS2Prototype.Network.UGS.Sessions
         {
             var properties = new Dictionary<string, SessionProperty>(StringComparer.Ordinal);
 
+            // These are non-sensitive browser fields, not join credentials or EAC state.
             if (!string.IsNullOrWhiteSpace(request.Mode))
             {
-                properties["mode"] = new SessionProperty(request.Mode.Trim(), VisibilityPropertyOptions.Member);
+                properties["mode"] = new SessionProperty(request.Mode.Trim(), VisibilityPropertyOptions.Public, PropertyIndex.String1);
             }
 
             if (!string.IsNullOrWhiteSpace(request.Map))
             {
-                properties["map"] = new SessionProperty(request.Map.Trim(), VisibilityPropertyOptions.Member);
+                properties["map"] = new SessionProperty(request.Map.Trim(), VisibilityPropertyOptions.Public, PropertyIndex.String2);
             }
 
             return properties;
