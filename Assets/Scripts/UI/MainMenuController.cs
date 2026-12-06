@@ -651,16 +651,14 @@ namespace CS2Prototype.UI
             if (idx == 4 && MirageMatchPoolSelection.Current == MirageMatchPool.Protected)
             {
                 HideUgsLobbyPanels();
-                if (hostOnlineBtn != null) hostOnlineBtn.interactable = false;
-                if (onlineCopyCodeBtn != null) onlineCopyCodeBtn.interactable = false;
-                if (onlinePasteCodeBtn != null) onlinePasteCodeBtn.interactable = false;
-                if (onlineJoinCodeInput != null) onlineJoinCodeInput.interactable = false;
+                if (hostOnlineBtn != null) hostOnlineBtn.interactable = true;
+                if (onlineCopyCodeBtn != null) onlineCopyCodeBtn.interactable = true;
+                if (onlinePasteCodeBtn != null) onlinePasteCodeBtn.interactable = true;
+                if (onlineJoinCodeInput != null) onlineJoinCodeInput.interactable = true;
                 if (joinOnlineBtn != null)
-                    SetBtnText(joinOnlineBtn, OnlineMultiplayerManager.Instance?.IsConnecting == true ? "CANCELAR BUSCA" : "BUSCAR PARTIDA EAC");
+                    SetBtnText(joinOnlineBtn, OnlineMultiplayerManager.Instance?.IsConnecting == true ? "CANCELAR CONEXÃO" : "ENTRAR EM SALA EAC");
                 if (onlineStatusText != null)
-                    onlineStatusText.text = OnlineMultiplayerManager.TryGetProtectedEndpoint(out _, out _)
-                        ? "Fila protegida: somente jogadores validados pelo Easy Anti-Cheat."
-                        : "Fila protegida indisponível: falta configurar o servidor oficial.";
+                    onlineStatusText.text = "Relay protegido (1v1): crie uma sala ou cole o código do outro jogador.";
             }
 
             SetTabHighlight(tabPlayBtn, idx == 0);
@@ -690,7 +688,8 @@ namespace CS2Prototype.UI
 
             if (net.IsHost && !string.IsNullOrEmpty(net.InviteCode))
             {
-                EnterOnlineMatchGameplay();
+                if (MirageMatchPoolSelection.Current != MirageMatchPool.Protected || net.IsJoined)
+                    EnterOnlineMatchGameplay();
                 return;
             }
 
@@ -705,7 +704,8 @@ namespace CS2Prototype.UI
         {
             if (MirageMatchPoolSelection.Current != MirageMatchPool.Protected) return;
             ShowTab(4);
-            OnJoinOnlineClicked();
+            if (!string.IsNullOrWhiteSpace(onlineJoinCodeInput?.text))
+                OnJoinOnlineClicked();
         }
 
         private void OnJoinOnlineClicked()
@@ -756,7 +756,8 @@ namespace CS2Prototype.UI
                 return;
             }
             if (onlineJoinCodeInput != null) onlineJoinCodeInput.text = clip.Trim();
-            if (OnlineMultiplayerManager.TryParseInviteCode(clip, out _, out _))
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected ||
+                OnlineMultiplayerManager.TryParseInviteCode(clip, out _, out _))
             {
                 if (onlineStatusText != null) onlineStatusText.text = "Código colado! Clique em ENTRAR NA SALA.";
             }
@@ -769,7 +770,7 @@ namespace CS2Prototype.UI
         private void RefreshProtectedButton()
         {
             if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected && joinOnlineBtn != null)
-                SetBtnText(joinOnlineBtn, OnlineMultiplayerManager.Instance?.IsConnecting == true ? "CANCELAR BUSCA" : "BUSCAR PARTIDA EAC");
+                SetBtnText(joinOnlineBtn, OnlineMultiplayerManager.Instance?.IsConnecting == true ? "CANCELAR CONEXÃO" : "ENTRAR EM SALA EAC");
         }
 
         private void HandleOnlineStatusChanged(string msg)
@@ -782,6 +783,12 @@ namespace CS2Prototype.UI
         {
             if (OnlineMultiplayerManager.Instance?.IsDedicatedServer == true) return;
             if (onlineRoomCodeDisplay != null) onlineRoomCodeDisplay.text = inviteCode;
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected)
+            {
+                GUIUtility.systemCopyBuffer = inviteCode;
+                if (onlineStatusText != null) onlineStatusText.text = "Código copiado. Aguardando o outro jogador ser validado.";
+                return;
+            }
             if (onlineStatusText != null) onlineStatusText.text = "Sala criada e código copiado! Entrando no mapa...";
             EnterOnlineMatchGameplay();
             HUDController hud = FindFirstObjectByType<HUDController>();

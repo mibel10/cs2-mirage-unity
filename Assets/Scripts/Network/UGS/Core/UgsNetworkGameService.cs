@@ -22,7 +22,7 @@ namespace CS2Prototype.Network.UGS.Core
     /// requiring NetworkObject prefab registration.
     /// </summary>
     [DisallowMultipleComponent]
-    public class UgsNetworkGameService : MonoBehaviour, INetworkGameService
+    public partial class UgsNetworkGameService : MonoBehaviour, INetworkGameService
     {
         private const string ChannelMessageName = "CS2_MSG";
         private const int DefaultMaxPlayers = 10;
@@ -45,7 +45,7 @@ namespace CS2Prototype.Network.UGS.Core
         private bool _messagingRegistered;
 
         public bool IsAvailable => networkManager != null && unityTransport != null;
-        public bool IsOnlineActive => IsHost || (IsClient && IsJoined);
+        public bool IsOnlineActive => (IsHost && (!_protectedRelay || IsJoined)) || (IsClient && IsJoined);
         public bool IsHost { get; private set; }
         public bool IsClient { get; private set; }
         public bool IsJoined { get; private set; }
@@ -133,36 +133,56 @@ namespace CS2Prototype.Network.UGS.Core
 
             Disconnect();
             IsConnecting = true;
+            int attempt = _relayAttempt;
+            _protectedRelay = MirageMatchPoolSelection.Current == MirageMatchPool.Protected;
+            if (_protectedRelay && !await BeginProtectedRelayAsync(attempt)) return false;
+            if (attempt != _relayAttempt) return false;
+
             LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Host" : playerName.Trim();
             LocalTeam = string.IsNullOrWhiteSpace(team) ? "CT" : team.Trim();
             CurrentMapId = string.IsNullOrWhiteSpace(mapId) ? "mirage" : mapId.Trim();
             SetStatus("Initializing UGS & allocating Relay...");
 
-            if (!await EnsureAuthenticatedAsync())
+            bool authenticated = await EnsureAuthenticatedAsync();
+            if (attempt != _relayAttempt) return false;
+            if (!authenticated)
             {
-                FailConnection("UGS Authentication failed.");
+                AbortRelaySetup("Não foi possível autenticar no Unity Relay.");
                 return false;
             }
 
-            UgsRelayHostResult relayResult = await _relayService.CreateHostAllocationAsync(DefaultMaxPlayers);
+            UgsRelayHostResult relayResult = await _relayService.CreateHostAllocationAsync(_protectedRelay ? 2 : DefaultMaxPlayers);
+            if (attempt != _relayAttempt) return false;
             if (relayResult == null || !relayResult.Success)
             {
-                FailConnection(relayResult?.Error ?? "Relay host allocation failed.");
+                AbortRelaySetup(relayResult?.Error ?? "Relay host allocation failed.");
                 return false;
             }
 
 #if UNITY_SERVICES_RELAY && UNITY_NETWORKING_TRANSPORT
+            if (_protectedRelay && !relayResult.HasServerData)
+            {
+                AbortRelaySetup("A sala EAC precisa do Unity Relay com DTLS.");
+                return false;
+            }
             if (relayResult.HasServerData)
             {
                 unityTransport.SetRelayServerData(relayResult.ServerData);
             }
 #endif
 
+#if !UNITY_SERVICES_RELAY || !UNITY_NETWORKING_TRANSPORT
+            if (_protectedRelay)
+            {
+                AbortRelaySetup("A build não inclui Relay/Unity Transport.");
+                return false;
+            }
+#endif
             SubscribeNetworkCallbacks();
             if (!networkManager.StartHost())
             {
                 UnsubscribeNetworkCallbacks();
-                FailConnection("NetworkManager.StartHost() failed.");
+                AbortRelaySetup("NetworkManager.StartHost() failed.");
                 return false;
             }
 
@@ -170,11 +190,11 @@ namespace CS2Prototype.Network.UGS.Core
             IsConnecting = false;
             IsHost = true;
             IsClient = false;
-            IsJoined = true;
+            IsJoined = !_protectedRelay;
             LocalPeerId = 1;
             RoomCode = relayResult.JoinCode;
             InviteCode = relayResult.JoinCode;
-            SetStatus($"UGS Relay Host Ready — Code: {InviteCode}");
+            SetStatus(_protectedRelay ? "Sala EAC criada. Aguardando jogador protegido." : $"UGS Relay Host Ready — Code: {InviteCode}");
             OnHostReady?.Invoke(InviteCode);
             return true;
         }
@@ -201,37 +221,57 @@ namespace CS2Prototype.Network.UGS.Core
 
             Disconnect();
             IsConnecting = true;
+            int attempt = _relayAttempt;
+            _protectedRelay = MirageMatchPoolSelection.Current == MirageMatchPool.Protected;
+            if (_protectedRelay && !await BeginProtectedRelayAsync(attempt)) return false;
+            if (attempt != _relayAttempt) return false;
+
             LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Player" : playerName.Trim();
             LocalTeam = string.IsNullOrWhiteSpace(team) ? "T" : team.Trim();
-            RoomCode = inviteCode.Trim();
+            RoomCode = _protectedRelay ? inviteCode.Trim().ToUpperInvariant() : inviteCode.Trim();
             InviteCode = RoomCode;
             SetStatus($"Joining UGS Relay ({InviteCode})...");
 
-            if (!await EnsureAuthenticatedAsync())
+            bool authenticated = await EnsureAuthenticatedAsync();
+            if (attempt != _relayAttempt) return false;
+            if (!authenticated)
             {
-                FailConnection("UGS Authentication failed.");
+                AbortRelaySetup("Não foi possível autenticar no Unity Relay.");
                 return false;
             }
 
             UgsRelayJoinResult joinResult = await _relayService.JoinByCodeAsync(InviteCode);
+            if (attempt != _relayAttempt) return false;
             if (joinResult == null || !joinResult.Success)
             {
-                FailConnection(joinResult?.Error ?? "Relay join failed.");
+                AbortRelaySetup(joinResult?.Error ?? "Relay join failed.");
                 return false;
             }
 
 #if UNITY_SERVICES_RELAY && UNITY_NETWORKING_TRANSPORT
+            if (_protectedRelay && !joinResult.HasServerData)
+            {
+                AbortRelaySetup("A sala EAC precisa do Unity Relay com DTLS.");
+                return false;
+            }
             if (joinResult.HasServerData)
             {
                 unityTransport.SetRelayServerData(joinResult.ServerData);
             }
 #endif
 
+#if !UNITY_SERVICES_RELAY || !UNITY_NETWORKING_TRANSPORT
+            if (_protectedRelay)
+            {
+                AbortRelaySetup("A build não inclui Relay/Unity Transport.");
+                return false;
+            }
+#endif
             SubscribeNetworkCallbacks();
             if (!networkManager.StartClient())
             {
                 UnsubscribeNetworkCallbacks();
-                FailConnection("NetworkManager.StartClient() failed.");
+                AbortRelaySetup("NetworkManager.StartClient() failed.");
                 return false;
             }
 
@@ -243,8 +283,10 @@ namespace CS2Prototype.Network.UGS.Core
 
         public void Disconnect()
         {
+            ++_relayAttempt;
             UnregisterMessaging();
             UnsubscribeNetworkCallbacks();
+            CloseProtectedRelay();
 
             if (networkManager != null && (networkManager.IsListening || networkManager.IsClient || networkManager.IsServer))
             {
@@ -366,6 +408,11 @@ namespace CS2Prototype.Network.UGS.Core
 
         private void HandleClientConnected(ulong clientId)
         {
+            if (_protectedRelay)
+            {
+                ConnectProtectedRemote(clientId);
+                return;
+            }
             if (IsHost)
             {
                 if (clientId == networkManager.LocalClientId)
@@ -389,6 +436,12 @@ namespace CS2Prototype.Network.UGS.Core
 
         private void HandleClientDisconnected(ulong clientId)
         {
+            if (_protectedRelay)
+            {
+                if (_eacRemote == clientId || (!IsHost && clientId == networkManager.LocalClientId))
+                    _eacFailure = "A conexão Relay protegida terminou.";
+                return;
+            }
             if (IsHost)
             {
                 if (_clientIdToPeerId.TryGetValue(clientId, out int peerId))
@@ -417,12 +470,23 @@ namespace CS2Prototype.Network.UGS.Core
                 return;
 
             reader.ReadValueSafe(out int length);
-            if (length <= 0 || length > 65536 || !reader.TryBeginRead(length))
+            if (length <= 0 || length > (_protectedRelay && !IsJoined ? 4300 : 65536) || !reader.TryBeginRead(length))
                 return;
 
             byte[] bytes = new byte[length];
             reader.ReadBytesSafe(ref bytes, length);
             string message = Encoding.UTF8.GetString(bytes);
+            if (_protectedRelay)
+            {
+                if (HandleProtectedFrame(senderClientId, message)) return;
+                if (senderClientId != _eacRemote || !message.StartsWith("MRGAME|", StringComparison.Ordinal)) return;
+                string packet = message.Substring(7);
+                if (IsJoined && _eacFailure == null) ProtectedGamePacket?.Invoke(packet);
+                else if (networkManager.IsServer && _eacVerified && _eacRemoteReady && _pendingProtectedHello == null
+                         && packet.Length <= 256 && packet.StartsWith("HELLO|", StringComparison.Ordinal))
+                    _pendingProtectedHello = packet;
+                return;
+            }
             DispatchMessage(senderClientId, message);
         }
 
@@ -440,7 +504,7 @@ namespace CS2Prototype.Network.UGS.Core
                     CurrentMapId = parts[2];
                     break;
 
-                case "HELLO" when IsHost && parts.Length >= 3:
+                case "HELLO" when (IsHost || _protectedRelay) && parts.Length >= 3:
                     if (_clientIdToPeerId.TryGetValue(senderClientId, out int helloPeer))
                         OnPeerJoined?.Invoke(helloPeer, parts[1], parts[2]);
                     break;
@@ -523,6 +587,11 @@ namespace CS2Prototype.Network.UGS.Core
             if (!IsHost || networkManager == null || networkManager.CustomMessagingManager == null)
                 return;
 
+            if (_protectedRelay)
+            {
+                if (IsJoined && _eacRemote.HasValue) SendToClient(_eacRemote.Value, payload);
+                return;
+            }
             byte[] bytes = Encoding.UTF8.GetBytes(payload);
             using (var writer = new FastBufferWriter(bytes.Length + sizeof(int), Allocator.Temp))
             {
@@ -534,6 +603,7 @@ namespace CS2Prototype.Network.UGS.Core
 
         private void SendToClient(ulong clientId, string payload)
         {
+            if (_protectedRelay && (clientId != _eacRemote || (!IsJoined && !payload.StartsWith(EacPrefix, StringComparison.Ordinal)))) return;
             if (networkManager == null || networkManager.CustomMessagingManager == null)
                 return;
 
