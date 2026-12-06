@@ -65,7 +65,7 @@ namespace CS2Prototype.Network.EacSdk
         private Configuration _configuration;
         private EpicAccountId _epicAccount;
         private ProductUserId _productUser;
-        private ulong _sendServerId, _sendClientId, _integrityId, _clientStatusId, _clientActionId, _expiryId;
+        private ulong _sendServerId, _sendClientId, _integrityId, _clientStatusId, _clientActionId, _expiryId, _connectStatusId;
         private int _attempt;
         private long _nextHandle;
         private bool _ownsInitialization, _serverPlatform, _clientStarting, _clientActive, _clientInvalid, _serverActive, _faulted;
@@ -304,7 +304,14 @@ namespace CS2Prototype.Network.EacSdk
                 if (ClientReady && string.Equals(_productUser.ToString(), expires.LocalUserId?.ToString(), StringComparison.Ordinal))
                     LoginConnect(_attempt, true);
             });
-            if (_sendServerId == 0 || _integrityId == 0 || _expiryId == 0)
+            var status = new Connect.AddNotifyLoginStatusChangedOptions();
+            _connectStatusId = _connect.AddNotifyLoginStatusChanged(ref status, null, (ref Connect.LoginStatusChangedCallbackInfo change) =>
+            {
+                if (ClientReady && change.CurrentStatus != LoginStatus.LoggedIn &&
+                    string.Equals(_productUser.ToString(), change.LocalUserId?.ToString(), StringComparison.Ordinal))
+                    ClientFailed("conexão da conta EOS", Result.InvalidUser);
+            });
+            if (_sendServerId == 0 || _integrityId == 0 || _expiryId == 0 || _connectStatusId == 0)
             {
                 ClientFailed("callbacks do cliente EAC", Result.UnexpectedError);
                 return;
@@ -350,8 +357,12 @@ namespace CS2Prototype.Network.EacSdk
                 if (_sendServerId != 0) _client.RemoveNotifyMessageToServer(_sendServerId);
                 if (_integrityId != 0) _client.RemoveNotifyClientIntegrityViolated(_integrityId);
             }
-            if (_connect != null && _expiryId != 0) _connect.RemoveNotifyAuthExpiration(_expiryId);
-            _sendServerId = _integrityId = _expiryId = 0;
+            if (_connect != null)
+            {
+                if (_expiryId != 0) _connect.RemoveNotifyAuthExpiration(_expiryId);
+                if (_connectStatusId != 0) _connect.RemoveNotifyLoginStatusChanged(_connectStatusId);
+            }
+            _sendServerId = _integrityId = _expiryId = _connectStatusId = 0;
             _productUser = null;
         }
 

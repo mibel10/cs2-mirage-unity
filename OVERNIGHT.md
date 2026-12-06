@@ -8,3 +8,7 @@
 - Próxima rodada: validar ciclo login/logout e preparar roteiro de testes de regressão com servidor dedicado.
 
 - Verificação local: 10 testes de empacotamento e suíte de política/TLS. A Unity e o serviço live não foram executados.
+
+- Segunda rodada EAC: perda do login EOS Connect do PUID ativo agora encerra prontamente a sessão, com remoção do listener no teardown. TLS local: conexão bidirecional e rejeição de nome errado passaram.
+
+- Provedor EAC compilado isoladamente para Windows e Linux com os bindings upstream do EOS SDK e referências Unity.
