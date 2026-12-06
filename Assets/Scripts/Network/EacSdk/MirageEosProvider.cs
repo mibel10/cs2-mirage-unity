@@ -70,6 +70,9 @@ namespace CS2Prototype.Network.EacSdk
         private long _nextHandle;
         private bool _ownsInitialization, _serverPlatform, _clientStarting, _clientActive, _clientInvalid, _serverActive, _faulted;
         private bool _stopClientAfterTick;
+        private bool _refreshInFlight;
+        private double _refreshDeadline;
+        private const double RefreshTimeoutSeconds = 35;
 
         public bool ClientReady => _clientActive && !_clientInvalid && !_faulted;
         public string ClientFailureMessage { get; private set; }
@@ -255,6 +258,8 @@ namespace CS2Prototype.Network.EacSdk
             _connect.Login(ref options, null, (ref Connect.LoginCallbackInfo data) =>
             {
                 if (attempt != _attempt) return;
+                if (refresh)
+                    _refreshInFlight = false;
                 if (data.ResultCode == Result.InvalidUser && !refresh && data.ContinuanceToken != null)
                 {
                     var create = new Connect.CreateUserOptions { ContinuanceToken = data.ContinuanceToken };
@@ -301,8 +306,12 @@ namespace CS2Prototype.Network.EacSdk
             var expiration = new Connect.AddNotifyAuthExpirationOptions();
             _expiryId = _connect.AddNotifyAuthExpiration(ref expiration, null, (ref Connect.AuthExpirationCallbackInfo expires) =>
             {
-                if (ClientReady && string.Equals(_productUser.ToString(), expires.LocalUserId?.ToString(), StringComparison.Ordinal))
-                    LoginConnect(_attempt, true);
+                if (!ClientReady || _refreshInFlight ||
+                    !string.Equals(_productUser.ToString(), expires.LocalUserId?.ToString(), StringComparison.Ordinal))
+                    return;
+                _refreshInFlight = true;
+                _refreshDeadline = Time.realtimeSinceStartupAsDouble + RefreshTimeoutSeconds;
+                LoginConnect(_attempt, true);
             });
             var status = new Connect.AddNotifyLoginStatusChangedOptions();
             _connectStatusId = _connect.AddNotifyLoginStatusChanged(ref status, null, (ref Connect.LoginStatusChangedCallbackInfo change) =>
@@ -345,6 +354,7 @@ namespace CS2Prototype.Network.EacSdk
             _clientStarting = false;
             _clientInvalid = true;
             _stopClientAfterTick = false;
+            _refreshInFlight = false;
             bool active = _clientActive;
             _clientActive = false;
             if (_client != null)
@@ -554,6 +564,8 @@ namespace CS2Prototype.Network.EacSdk
                 StopClient();
                 foreach (var peer in affected) PeerProtectionChanged?.Invoke(peer.ConnectionId, false);
             }
+            if (_refreshInFlight && Time.realtimeSinceStartupAsDouble >= _refreshDeadline)
+                ClientFailed("tempo limite da renovação EOS", Result.TimedOut);
             if (_stopClientAfterTick) StopClient();
         }
 
