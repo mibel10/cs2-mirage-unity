@@ -11,7 +11,7 @@ use std::{
     process::{Child, Command},
     rc::Rc,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc, Arc,
     },
     time::Duration,
@@ -30,6 +30,7 @@ enum Event {
     Catalog(Result<Option<Candidate>>),
     Installed(Result<Installed>),
     Verified(Result<()>),
+    Recovered(Result<Installed>),
     Progress(f32, String),
 }
 
@@ -41,12 +42,35 @@ struct State {
     available: Option<Candidate>,
     installed: Option<Installed>,
     child: Option<Child>,
-    operation: Option<Arc<AtomicBool>>,
+    operation: Option<Arc<Operation>>,
     checking: bool,
     closing: bool,
     status: String,
     progress: f32,
     tx: mpsc::Sender<Event>,
+}
+
+const OPEN: u8 = 0;
+const CANCELLED: u8 = 1;
+const COMMITTING: u8 = 2;
+
+#[derive(Default)]
+struct Operation {
+    phase: AtomicU8,
+    stop: AtomicBool,
+}
+impl Operation {
+    fn can_cancel(&self) -> bool { self.phase.load(Ordering::Acquire) == OPEN }
+    fn cancel(&self) -> bool {
+        if self.phase.compare_exchange(OPEN, CANCELLED, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            self.stop.store(true, Ordering::Release);
+            return true;
+        }
+        false
+    }
+    fn commit(&self) -> bool {
+        self.phase.compare_exchange(OPEN, COMMITTING, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
 }
 
 impl State {
@@ -58,18 +82,11 @@ impl State {
             && self.bundle.join("CS2Tactical.exe.eac").is_file()
     }
     fn game_folder(&self) -> Option<PathBuf> {
-        if self.bundled_eac_test() {
-            return Some(self.bundle.clone());
-        }
-        self.installed
-            .as_ref()
-            .map(|v| store::game_path(&self.folder, v))
-            .or_else(|| {
-                self.bundle
-                    .join("CS2Tactical.exe")
-                    .is_file()
-                    .then(|| self.bundle.clone())
-            })
+        self.installed.as_ref().map(|v| store::game_path(&self.folder, v))
+            .or_else(|| self.bundle.join("CS2Tactical.exe").is_file().then(|| self.bundle.clone()))
+    }
+    fn protected_folder(&self) -> Option<PathBuf> {
+        if self.bundled_eac_test() { Some(self.bundle.clone()) } else { self.game_folder() }
     }
     fn paint(&self, ui: &MirageWindow) {
         let game = self.game_folder();
@@ -85,7 +102,7 @@ impl State {
             cfg!(windows)
                 && self.operation.is_none()
                 && self.child.is_none()
-                && game.as_ref().is_some_and(|p| {
+                && self.protected_folder().as_ref().is_some_and(|p| {
                     [
                         "CS2Tactical.exe",
                         "start_protected_game.exe",
@@ -97,8 +114,9 @@ impl State {
         );
         ui.set_can_install(!self.busy() && self.available.is_some());
         ui.set_can_verify(!self.busy() && self.installed.is_some());
+        ui.set_can_recover(!self.busy() && self.installed.is_none() && store::recovery_available(&self.folder));
         ui.set_working(self.busy());
-        ui.set_can_cancel(self.operation.is_some() && !self.closing);
+        ui.set_can_cancel(!self.closing && self.operation.as_ref().is_some_and(|op| op.can_cancel()));
         ui.set_beta_enabled(self.prefs.beta);
         ui.set_progress_value(self.progress);
         ui.set_status_text(self.status.as_str().into());
@@ -113,7 +131,10 @@ impl State {
             .into(),
         );
         let installed = if self.bundled_eac_test() {
-            "Abrindo o pacote EAC local de teste".to_string()
+            match &self.installed {
+                Some(v) => format!("Aberto: {} instalada · Protegido: pacote local de teste", v.tag),
+                None => "Pacote EAC local de teste".to_string(),
+            }
         } else {
             self.installed
                 .as_ref()
@@ -163,13 +184,17 @@ impl State {
         };
         let folder = self.folder.clone();
         let tx = self.tx.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(Operation::default());
         self.operation = Some(cancel.clone());
         self.progress = 0.;
         self.status = format!("Baixando {}…", candidate.tag);
         std::thread::spawn(move || {
-            let result = store::install(&folder, &candidate, &cancel, |p, label| {
+            let result = store::install_with_commit(&folder, &candidate, &cancel.stop, |p, label| {
                 let _ = tx.send(Event::Progress(p, label));
+            }, || {
+                if !cancel.commit() { return false; }
+                let _ = tx.send(Event::Progress(0.99, "Consolidando instalação…".into()));
+                true
             });
             let _ = tx.send(Event::Installed(result));
         });
@@ -183,18 +208,34 @@ impl State {
         };
         let folder = self.folder.clone();
         let tx = self.tx.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(Operation::default());
         self.operation = Some(cancel.clone());
         self.progress = 0.;
         self.status = "Verificando SHA-256 dos arquivos instalados…".into();
         std::thread::spawn(move || {
-            let _ = tx.send(Event::Verified(store::verify(&folder, &installed, &cancel)));
+            let _ = tx.send(Event::Verified(store::verify(&folder, &installed, &cancel.stop)));
+        });
+    }
+    fn recover(&mut self) {
+        if self.busy() || self.installed.is_some() || !store::recovery_available(&self.folder) {
+            return;
+        }
+        let folder = self.folder.clone();
+        let tx = self.tx.clone();
+        let cancel = Arc::new(Operation::default());
+        self.operation = Some(cancel.clone());
+        self.status = "Conferindo a instalação antes de recuperar a seleção…".into();
+        std::thread::spawn(move || {
+            let _ = tx.send(Event::Recovered(store::recover_selection_with_commit(&folder, &cancel.stop, || cancel.commit())));
         });
     }
     fn cancel(&mut self) {
         if let Some(flag) = &self.operation {
-            flag.store(true, Ordering::Relaxed);
-            self.status = "Cancelando com segurança…".into();
+            if flag.cancel() {
+                self.status = "Cancelando com segurança…".into();
+            } else if flag.phase.load(Ordering::Acquire) == COMMITTING {
+                self.status = "Aguardando a conclusão da gravação…".into();
+            }
         }
     }
     fn event(&mut self, event: Event) {
@@ -227,6 +268,13 @@ impl State {
                     }
                 }
             }
+            Event::Recovered(result) => {
+                self.operation = None;
+                match result {
+                    Ok(install) => { self.installed = Some(install); self.status = "Seleção recuperada; arquivos verificados.".into(); }
+                    Err(e) => self.status = format!("Seleção não recuperada: {e:#}"),
+                }
+            }
             Event::Verified(result) => {
                 self.operation = None;
                 self.status = match result {
@@ -239,7 +287,7 @@ impl State {
                 if !self
                     .operation
                     .as_ref()
-                    .is_some_and(|flag| flag.load(Ordering::Relaxed))
+                    .is_some_and(|flag| flag.stop.load(Ordering::Acquire))
                 {
                     self.status = label;
                 }
@@ -252,7 +300,7 @@ impl State {
             if self.operation.is_some() || self.child.is_some() {
                 return;
             }
-            let Some(folder) = self.game_folder() else {
+            let Some(folder) = (if protected { self.protected_folder() } else { self.game_folder() }) else {
                 return;
             };
             let pool = if protected {
@@ -359,7 +407,10 @@ fn open_link(target: &std::ffi::OsStr, is_folder: bool) -> std::io::Result<()> {
         let _ = is_folder;
         Command::new("xdg-open")
     };
-    cmd.arg(target).spawn().map(|_| ())
+    let mut child = cmd.arg(target).spawn()?;
+    // Don't retain a completed child indefinitely on Linux.
+    std::thread::spawn(move || { let _ = child.wait(); });
+    Ok(())
 }
 
 pub fn run() -> Result<()> {
@@ -439,6 +490,7 @@ pub fn run() -> Result<()> {
     bind!(on_cancel_work, |m| {
         m.cancel();
     });
+    bind!(on_recover_game, |m| { m.recover(); });
     bind!(on_verify_game, |m| {
         m.verify();
     });

@@ -53,6 +53,13 @@ namespace CS2Prototype.Audio
             PrewarmClips();
         }
 
+        private void OnDestroy()
+        {
+            foreach (var clip in _clips.Values)
+                if (clip != null) Destroy(clip);
+            _clips.Clear();
+        }
+
         private void PrewarmClips()
         {
             _clips[SoundType.GlockShot] = CreateGunshotClip("SFX_Glock", 0.16f, 220f, 65f, 0.55f, 0.45f);

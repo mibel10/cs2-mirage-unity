@@ -29,6 +29,8 @@ export component MirageWindow inherits Window {
     in property <bool> can-verify;
     in property <bool> has-install;
     in property <bool> can-play;
+    in property <bool> can-recover;
+    callback recover-game();
     in property <bool> can-protected;
     in property <float> progress-value;
 
@@ -115,6 +117,7 @@ export component MirageWindow inherits Window {
                         }
                         HorizontalLayout {
                             spacing: 11px;
+                            if root.can-recover: Button { text: "Recuperar instalação"; clicked => { root.recover-game(); } }
                             Button { text: root.install-label; enabled: root.can-install; clicked => { root.install-game(); } }
                             Button { text: "Ver downloads"; clicked => { root.page = 1; } }
                             Rectangle { horizontal-stretch: 1; }

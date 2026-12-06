@@ -148,6 +148,9 @@ namespace CS2Prototype.Core
         private bool _roundActive;
         private readonly List<GameObject> _activeBots = new List<GameObject>();
         private int _aliveBots;
+        private int _botRoundEpoch;
+        private readonly MaterialPropertyBlock _headbandTint = new MaterialPropertyBlock();
+        private readonly Collider[] _respawnObstacles = new Collider[24];
         private int _killsThisRound;
         private float _lastPlayerHealth = 100f;
         private PlantedBomb _plantedBomb;
@@ -659,10 +662,17 @@ namespace CS2Prototype.Core
 
         private IEnumerator RespawnBotRoutine(GameObject oldBot)
         {
+            int epoch = _botRoundEpoch;
+            string name = oldBot != null ? oldBot.name : null;
             yield return new WaitForSeconds(2.0f);
-            if (!_roundActive || CurrentGameMode != GameMode.Deathmatch) yield break;
+            if (!_roundActive || CurrentGameMode != GameMode.Deathmatch || epoch != _botRoundEpoch) yield break;
+            _activeBots.Remove(oldBot);
             if (oldBot != null) Destroy(oldBot);
-            SpawnBots(1);
+            for (int attempt = 0; attempt < 8 && _roundActive && epoch == _botRoundEpoch; attempt++)
+            {
+                if (SpawnBots(1, name)) yield break;
+                yield return new WaitForSeconds(.25f);
+            }
         }
 
         private void HandleOnlinePeerJoined(int peerId, string playerName, string team)
@@ -920,6 +930,7 @@ namespace CS2Prototype.Core
 
         private void ClearRoundEntities()
         {
+            _botRoundEpoch++;
             foreach (GameObject bot in _activeBots)
             {
                 if (bot != null) Destroy(bot);
@@ -970,7 +981,12 @@ namespace CS2Prototype.Core
             if (CurrentGameMode == GameMode.Deathmatch)
             {
                 _roundTimer -= Time.deltaTime;
-                RefreshScoreboards(_roundTimer, false);
+                _scoreboardRefreshTimer -= Time.deltaTime;
+                if (_scoreboardRefreshTimer <= 0f || _roundTimer <= 0f)
+                {
+                    _scoreboardRefreshTimer = .1f;
+                    RefreshScoreboards(Mathf.Max(0f, _roundTimer), false);
+                }
                 if (_roundTimer <= 0f)
                 {
                     _roundActive = false;
@@ -1016,7 +1032,7 @@ namespace CS2Prototype.Core
             _scoreboardRefreshTimer -= Time.deltaTime;
             if (_scoreboardRefreshTimer <= 0f)
             {
-                _scoreboardRefreshTimer = 0.10f; // 10 Hz throttled scoreboard refresh (zero-alloc)
+                _scoreboardRefreshTimer = 0.10f; // 10 Hz refresh; hidden detailed rows are not formatted.
                 RefreshScoreboards(displayTime, bombPlanted);
             }
         }
@@ -1122,6 +1138,8 @@ namespace CS2Prototype.Core
 
         private void RefreshScoreboards(float displayTime, bool bombPlanted)
         {
+            bool details = _hud != null && _hud.tabScoreboardRoot != null &&
+                CrossPlatformInput.GetScoreboardHeld();
             if (IsOnlineMatch && OnlineMultiplayerManager.Instance != null)
             {
                 OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
@@ -1133,25 +1151,30 @@ namespace CS2Prototype.Core
 
                 bool localAlive = _playerHealth == null || !_playerHealth.IsDead;
                 bool localHasC4 = !_onlineIsWarmup && !bombPlanted && net.LocalTeam == "T" && net.LocalPeerId == _onlineBombCarrierPeerId && localAlive;
-                string localTag = !localAlive ? "<color=#FF5555>DEAD</color>" : (localHasC4 ? "<color=#E59819>ALIVE [C4]</color>" : "<color=#55EE77>ALIVE</color>");
-                string localLine = $"{net.LocalPlayerName} (You)   K: {net.LocalOnlineKills}   D: {net.LocalOnlineDeaths}   ${PlayerMoney}   [{localTag}]";
-                if (net.LocalTeam == "CT") { oCt.AppendLine(localLine); if (localAlive) oCtAlive++; }
-                else { oT.AppendLine(localLine); if (localAlive) oTAlive++; }
+                if (net.LocalTeam == "CT") { if (localAlive) oCtAlive++; }
+                else { if (localAlive) oTAlive++; }
+                if (details)
+                {
+                    string localTag = !localAlive ? "<color=#FF5555>DEAD</color>" : (localHasC4 ? "<color=#E59819>ALIVE [C4]</color>" : "<color=#55EE77>ALIVE</color>");
+                    var localRows = net.LocalTeam == "CT" ? oCt : oT;
+                    localRows.AppendLine($"{net.LocalPlayerName} (You)   K: {net.LocalOnlineKills}   D: {net.LocalOnlineDeaths}   ${PlayerMoney}   [{localTag}]");
+                }
 
                 foreach (var kv in net.RemotePlayers)
                 {
                     RemotePlayerAvatar av = kv.Value;
                     if (av == null) continue;
+                    if (av.isAlive) { if (av.team == "CT") oCtAlive++; else oTAlive++; }
+                    if (!details) continue;
                     bool avHasC4 = !_onlineIsWarmup && !bombPlanted && av.team == "T" && av.peerId == _onlineBombCarrierPeerId && av.isAlive;
                     string avTag = !av.isAlive ? "<color=#FF5555>DEAD</color>" : (avHasC4 ? "<color=#E59819>ALIVE [C4]</color>" : "<color=#55EE77>ALIVE</color>");
-                    string line = $"{av.playerName,-16} K: {av.kills}   D: {av.deaths}   [{avTag}]";
-                    if (av.team == "CT") { oCt.AppendLine(line); if (av.isAlive) oCtAlive++; }
-                    else { oT.AppendLine(line); if (av.isAlive) oTAlive++; }
+                    var remoteRows = av.team == "CT" ? oCt : oT;
+                    remoteRows.AppendLine($"{av.playerName,-16} K: {av.kills}   D: {av.deaths}   [{avTag}]");
                 }
 
                 string activeMapTitle = ActiveMap != null ? ActiveMap.displayName : "DE_MIRAGE";
                 _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, oCtAlive, oTAlive, bombPlanted);
-                _hud?.UpdateTabScoreboard(CtScore, TScore, oCt.ToString(), oT.ToString(), activeMapTitle);
+                if (details) _hud?.UpdateTabScoreboard(CtScore, TScore, oCt.ToString(), oT.ToString(), activeMapTitle);
                 return;
             }
 
@@ -1160,6 +1183,7 @@ namespace CS2Prototype.Core
             int ctAlive = playerIsCt ? playerAlive : _aliveBots;
             int tAlive = playerIsCt ? _aliveBots : playerAlive;
             _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, ctAlive, tAlive, bombPlanted);
+            if (!details) return;
 
             _sbCt.Clear();
             _sbT.Clear();
@@ -1338,13 +1362,13 @@ namespace CS2Prototype.Core
             if (_roundActive && _plantedBomb == null) _hud?.ShowRoundBanner("", Color.white);
         }
 
-        private void SpawnBots(int countOverride = -1)
+        private bool SpawnBots(int countOverride = -1, string respawnName = null)
         {
             Transform[] spawns = (_playerTeam == "T" && ctBotSpawnPoints != null && ctBotSpawnPoints.Length > 0)
                 ? ctBotSpawnPoints
                 : botSpawnPoints;
 
-            if (botPrefab == null || spawns == null || spawns.Length == 0) return;
+            if (botPrefab == null || spawns == null || spawns.Length == 0) return false;
 
             bool spawnTerroristBots = (_playerTeam == "CT");
             int count = countOverride > 0 ? countOverride : Mathf.Min(botsPerRound, spawns.Length);
@@ -1353,14 +1377,18 @@ namespace CS2Prototype.Core
             Transform chosenSite = targetA ? bombSiteA : bombSiteB;
             string siteName = targetA ? "A" : "B";
 
+            bool spawned = false;
             for (int i = 0; i < count; i++)
             {
-                Transform sp = spawns[countOverride > 0 ? Random.Range(0, spawns.Length) : i % spawns.Length];
+                Transform sp = countOverride > 0 ? FindFreeBotSpawn(spawns) : spawns[i % spawns.Length];
+                if (sp == null) continue;
+                spawned = true;
                 GameObject botObj = Instantiate(botPrefab, sp.position, sp.rotation);
                 _activeBots.Add(botObj);
                 _aliveBots++;
 
-                string botName = spawnTerroristBots ? $"T_Bot_{i + 1}" : $"CT_Bot_{i + 1}";
+                string botName = respawnName ?? (spawnTerroristBots ? $"T_Bot_{i + 1}" : $"CT_Bot_{i + 1}");
+                botObj.name = botName;
                 BotAI ai = botObj.GetComponent<BotAI>();
                 if (ai != null)
                 {
@@ -1384,7 +1412,13 @@ namespace CS2Prototype.Core
                     if (hb != null)
                     {
                         Renderer r = hb.GetComponent<Renderer>();
-                        if (r != null) r.material.color = new Color(0.20f, 0.62f, 1.0f);
+                        if (r != null)
+                        {
+                            r.GetPropertyBlock(_headbandTint);
+                            _headbandTint.SetColor("_Color", new Color(.20f, .62f, 1f));
+                            _headbandTint.SetColor("_BaseColor", new Color(.20f, .62f, 1f));
+                            r.SetPropertyBlock(_headbandTint);
+                        }
                     }
                 }
 
@@ -1395,6 +1429,23 @@ namespace CS2Prototype.Core
                     botHealth.OnDied += HandleBotDied;
                 }
             }
+            return spawned;
+        }
+
+        private Transform FindFreeBotSpawn(Transform[] spawns)
+        {
+            int first = Random.Range(0, spawns.Length);
+            for (int i = 0; i < spawns.Length; i++)
+            {
+                Transform point = spawns[(first + i) % spawns.Length];
+                if (point == null) continue;
+                Vector3 feet = point.position;
+                int hits = Physics.OverlapCapsuleNonAlloc(feet + Vector3.up * .48f,
+                    feet + Vector3.up * 1.32f, .31f, _respawnObstacles,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                if (hits == 0) return point;
+            }
+            return null;
         }
 
         private void HandleBombPlanted(Vector3 plantPos, string siteName)

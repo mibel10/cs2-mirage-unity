@@ -104,7 +104,10 @@ namespace CS2Prototype.Network.UGS.Sessions
                 filter ??= new UgsSessionBrowserFilter();
                 int maxResults = Mathf.Clamp(filter.MaxResults, 1, 100);
 
-                var options = BuildQueryOptions(filter, maxResults);
+                // Mode and map metadata are filtered locally for compatibility with
+                // existing lobbies. Ask for a wider sample before capping the result list.
+                bool filterLocally = !string.IsNullOrWhiteSpace(filter.Mode) || !string.IsNullOrWhiteSpace(filter.Map);
+                var options = BuildQueryOptions(filter, filterLocally ? 100 : maxResults);
                 QuerySessionsResults queryResults = await multiplayerService.QuerySessionsAsync(options).ConfigureAwait(false);
 
                 IList<ISessionInfo> sessions = queryResults?.Sessions;
@@ -118,7 +121,7 @@ namespace CS2Prototype.Network.UGS.Sessions
                 }
 
                 var mapped = new List<UgsSessionBrowserEntryDto>(sessions.Count);
-                for (int i = 0; i < sessions.Count; i++)
+                for (int i = 0; i < sessions.Count && mapped.Count < maxResults; i++)
                 {
                     ISessionInfo session = sessions[i];
                     if (session == null)

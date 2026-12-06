@@ -145,14 +145,14 @@ namespace CS2Prototype.AI
             Vector3 eyePos = transform.position + Vector3.up * 1.55f;
             Vector3 targetPos = _playerTarget.position + Vector3.up * 1.35f;
             Vector3 toPlayer = targetPos - eyePos;
-            float dist = toPlayer.magnitude;
-
-            if (dist > sightRange) return false;
-
-            float angle = Vector3.Angle(transform.forward, toPlayer.normalized);
-            if (angle > sightFov * 0.5f && dist > 5f) return false;
-
-            return TryNearestOtherHit(eyePos, toPlayer.normalized, dist, out RaycastHit hit) &&
+            float sqDistance = toPlayer.sqrMagnitude;
+            if (sqDistance > sightRange * sightRange || sqDistance <= 1e-8f) return false;
+            float dist = Mathf.Sqrt(sqDistance);
+            Vector3 direction = toPlayer / dist;
+            if (dist > 5f && Vector3.Dot(transform.forward, direction) <
+                Mathf.Cos(Mathf.Clamp(sightFov * .5f, 0f, 180f) * Mathf.Deg2Rad))
+                return false;
+            return TryNearestOtherHit(eyePos, direction, dist, out RaycastHit hit) &&
                 IsPlayer(hit.collider.transform);
         }
 

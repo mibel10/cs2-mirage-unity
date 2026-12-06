@@ -55,6 +55,8 @@ pub struct Installed {
     pub id: u64,
     pub tag: String,
     pub published: String,
+    #[serde(default)]
+    archive_sha: Option<String>,
     dir: String,
 }
 
@@ -117,6 +119,7 @@ pub fn check(beta: bool) -> Result<Option<Candidate>> {
 
 fn select(mut releases: Vec<Release>, beta: bool) -> Result<Option<Candidate>> {
     releases.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+    let mut rejected = None;
     for r in releases {
         if r.draft || (r.prerelease && !beta) {
             continue;
@@ -131,41 +134,39 @@ fn select(mut releases: Vec<Release>, beta: bool) -> Result<Option<Candidate>> {
         let Some(a) = assets.next() else {
             continue;
         };
-        ensure!(
-            assets.next().is_none(),
-            "mais de um ZIP Windows com o nome oficial"
-        );
-        ensure!(
-            (1..=MAX_PACKAGE).contains(&a.size),
-            "tamanho do ZIP fora do limite"
-        );
-        let sha = a
-            .digest
-            .as_deref()
-            .and_then(|v| v.strip_prefix("sha256:"))
-            .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-            .context("release sem SHA-256 oficial do GitHub")?
-            .to_ascii_lowercase();
-        let origin = Url::parse(RELEASES)?;
-        let mut expected = origin;
-        expected
-            .path_segments_mut()
-            .map_err(|_| anyhow!("url base inválida"))?
-            .push("download")
-            .push(&r.tag_name)
-            .push(ARCHIVE);
-        let url = Url::parse(&a.browser_download_url)?;
-        ensure!(url == expected, "URL não pertence ao pacote oficial");
+        if assets.next().is_some() || !(1..=MAX_PACKAGE).contains(&a.size) {
+            rejected = Some("nome duplicado ou tamanho inválido do ZIP");
+            continue;
+        }
+        let Some(sha) = a.digest.as_deref().and_then(|v| v.strip_prefix("sha256:"))
+            .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit())) else {
+            rejected = Some("release sem SHA-256 oficial do GitHub");
+            continue;
+        };
+        let mut expected = Url::parse(RELEASES)?;
+        expected.path_segments_mut().map_err(|_| anyhow!("url base inválida"))?
+            .push("download").push(&r.tag_name).push(ARCHIVE);
+        let Ok(url) = Url::parse(&a.browser_download_url) else {
+            rejected = Some("link oficial inválido");
+            continue;
+        };
+        if url != expected {
+            rejected = Some("URL não pertence ao pacote oficial");
+            continue;
+        }
         return Ok(Some(Candidate {
             tag: r.tag_name,
             id: a.id,
             size: a.size,
             published,
             url,
-            sha,
-            notes: r.body.unwrap_or_default().chars().take(2_500).collect(),
+            sha: sha.to_ascii_lowercase(),
+            notes: format!("{}{}", rejected.map_or(String::new(), |reason|
+                format!("A versão mais recente não pôde ser oferecida ({reason}). Esta é uma alternativa verificada.\n\n")),
+                r.body.unwrap_or_default().chars().take(2_100).collect::<String>()),
         }));
     }
+    if let Some(reason) = rejected { bail!("{reason}"); }
     Ok(None)
 }
 
@@ -272,6 +273,52 @@ fn resolve_file(root: &Path, path: &Path) -> Result<PathBuf> {
     Ok(full)
 }
 
+fn nonempty_plain(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| plain(&meta) && meta.is_file() && meta.len() != 0)
+}
+
+/// Inventory integrity alone does not show that the archive contains a Unity runtime.
+pub fn unity_player_ready(dir: &Path) -> Result<()> {
+    let data = dir.join("CS2Tactical_Data");
+    for file in ["CS2Tactical.exe", "UnityPlayer.dll", "CS2Tactical_Data/globalgamemanagers"] {
+        ensure!(nonempty_plain(&dir.join(file)), "pacote Unity sem {file}");
+    }
+    let mono = nonempty_plain(&data.join("Managed/Assembly-CSharp.dll"))
+        && nonempty_plain(&dir.join("MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll"));
+    let il2cpp = nonempty_plain(&dir.join("GameAssembly.dll"))
+        && nonempty_plain(&data.join("il2cpp_data/Metadata/global-metadata.dat"));
+    ensure!(mono || il2cpp, "pacote Unity incompleto: falta o backend Mono ou IL2CPP");
+    Ok(())
+}
+
+pub fn recovery_available(root: &Path) -> bool {
+    root.join("active-recovery.json").is_file()
+}
+
+#[cfg(test)]
+pub fn recover_selection(root: &Path, cancel: &AtomicBool) -> Result<Installed> {
+    recover_selection_with_commit(root, cancel, || !cancel.load(Ordering::Acquire))
+}
+
+pub fn recover_selection_with_commit(root: &Path, cancel: &AtomicBool, commit: impl FnOnce() -> bool) -> Result<Installed> {
+    let lock = install_lock(root)?;
+    let v: Installed = json(&root.join("active-recovery.json"), 16384)?;
+    ensure!(v.dir.starts_with(&format!("{}-", v.id)) && component_ok(&v.dir), "registro de recuperação inválido");
+    verify(root, &v, cancel)?;
+    ensure!(commit(), "operação cancelada");
+    save_json(root, "active.json", &v)?;
+    drop(lock);
+    Ok(v)
+}
+
+fn install_lock(root: &Path) -> Result<File> {
+    let lock = OpenOptions::new()
+        .create(true).truncate(false).read(true).write(true)
+        .open(root.join("install.lock"))?;
+    fs2::FileExt::try_lock_exclusive(&lock).context("outra instalação está em andamento")?;
+    Ok(lock)
+}
+
 pub fn verify(root: &Path, v: &Installed, cancel: &AtomicBool) -> Result<()> {
     let dir = game_path(root, v);
     for path in [root.to_owned(), root.join("versions"), dir.clone()] {
@@ -281,6 +328,7 @@ pub fn verify(root: &Path, v: &Installed, cancel: &AtomicBool) -> Result<()> {
             "pasta da instalação redirecionada"
         );
     }
+    unity_player_ready(&dir)?;
     let entries: Vec<Entry> = json(&dir.join(INVENTORY), 24_000_000)?;
     ensure!(
         (1..=MAX_FILE_COUNT).contains(&entries.len()),
@@ -427,16 +475,7 @@ fn unpack(
             );
         }
     }
-    for file in [
-        "CS2Tactical.exe",
-        "UnityPlayer.dll",
-        "CS2Tactical_Data/globalgamemanagers",
-    ] {
-        ensure!(
-            fs::metadata(dir.join(file)).is_ok_and(|m| m.is_file() && m.len() > 0),
-            "ZIP sem {file}"
-        );
-    }
+    unity_player_ready(dir)?;
     let mut list = File::create_new(dir.join(INVENTORY))?;
     serde_json::to_writer(&mut list, &inventory)?;
     list.flush()?;
@@ -510,11 +549,18 @@ fn download(
     })
 }
 
-pub fn install(
+#[cfg(test)]
+pub fn install(root: &Path, release: &Candidate, cancel: &AtomicBool,
+    progress: impl FnMut(f32, String)) -> Result<Installed> {
+    install_with_commit(root, release, cancel, progress, || !cancel.load(Ordering::Acquire))
+}
+
+pub fn install_with_commit(
     root: &Path,
     release: &Candidate,
     cancel: &AtomicBool,
     mut progress: impl FnMut(f32, String),
+    commit: impl FnOnce() -> bool,
 ) -> Result<Installed> {
     ensure!(root.is_absolute(), "use um caminho absoluto para instalar");
     let versions = root.join("versions");
@@ -525,13 +571,20 @@ pub fn install(
             "pasta de instalação redirecionada"
         );
     }
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(root.join("install.lock"))?;
-    fs2::FileExt::try_lock_exclusive(&lock).context("outra instalação está em andamento")?;
+    let _lock = install_lock(root)?;
+    if let Ok(Some(active)) = selected(root) {
+        if active.id == release.id && active.tag == release.tag && active.archive_sha.as_deref() == Some(release.sha.as_str()) {
+            // "Reinstalar" still repairs damaged files. An intact matching
+            // version need not be downloaded or copied again.
+            if verify(root, &active, cancel).is_ok() {
+                ensure!(commit(), "operação cancelada");
+                let _ = save_json(root, "active-recovery.json", &active);
+                progress(1.0, "Essa versão já estava instalada e íntegra.".into());
+                return Ok(active);
+            }
+            ensure!(!cancel.load(Ordering::Relaxed), "operação cancelada");
+        }
+    }
     ensure!(
         fs2::available_space(root)? > release.size,
         "espaço insuficiente para baixar o ZIP"
@@ -553,11 +606,12 @@ pub fn install(
         cancel,
         &mut progress,
     )?;
-    ensure!(!cancel.load(Ordering::Relaxed), "operação cancelada");
+    ensure!(commit(), "operação cancelada");
     let installed = Installed {
         id: release.id,
         tag: release.tag.clone(),
         published: release.published.clone(),
+        archive_sha: Some(release.sha.clone()),
         dir: stage_payload
             .path()
             .file_name()
@@ -570,6 +624,8 @@ pub fn install(
         let _ = fs::remove_dir_all(payload);
         return Err(e);
     }
+    // This copy can restore only the last recorded selection after verifying its content.
+    let _ = save_json(root, "active-recovery.json", &installed);
     Ok(installed)
 }
 
@@ -625,6 +681,8 @@ mod tests {
             "CS2Tactical.exe",
             "UnityPlayer.dll",
             "CS2Tactical_Data/globalgamemanagers",
+            "GameAssembly.dll",
+            "CS2Tactical_Data/il2cpp_data/Metadata/global-metadata.dat",
         ]
         .into_iter()
         .chain(extra)
@@ -717,4 +775,40 @@ mod tests {
             assert!(selected(dir.path()).unwrap().is_none());
         }
     }
+    #[test]
+    fn newest_incomplete_catalog_keeps_verified_alternative() {
+        let correct = fixture_release("v1", false, false, "01");
+        let mut incomplete = fixture_release("v2", false, false, "02");
+        incomplete.assets[0].digest = None;
+        let available = select(vec![correct, incomplete], false).unwrap().unwrap();
+        assert_eq!(available.tag, "v1");
+        assert!(available.notes.contains("versão mais recente"));
+    }
+
+    #[test]
+    fn repairs_selection_only_after_verifying_the_recorded_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let (release, worker) = served(bundle(None, ""), 42);
+        let installed = install(dir.path(), &release, &stop, |_,_|()).unwrap();
+        worker.join().unwrap();
+        fs::write(dir.path().join("active.json"), b"{").unwrap();
+        assert!(selected(dir.path()).is_err());
+        assert_eq!(recover_selection(dir.path(), &stop).unwrap().dir, installed.dir);
+        fs::remove_file(game_path(dir.path(), &installed).join("GameAssembly.dll")).unwrap();
+        assert!(recover_selection(dir.path(), &stop).is_err());
+        assert!(unity_player_ready(&game_path(dir.path(), &installed)).is_err());
+    }
+
+    #[test]
+    fn same_intact_asset_does_not_duplicate_payload() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let (release, worker) = served(bundle(None, ""), 42);
+        let installed = install(dir.path(), &release, &stop, |_,_|()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(install(dir.path(), &release, &stop, |_,_|()).unwrap().dir, installed.dir);
+        assert_eq!(fs::read_dir(dir.path().join("versions")).unwrap().count(), 1);
+    }
+
 }

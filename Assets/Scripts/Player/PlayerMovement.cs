@@ -227,7 +227,7 @@ namespace CS2Prototype.Player
                 return;
             }
 
-            IsCrouching = CrossPlatformInput.GetCrouchHeld();
+            IsCrouching = CrossPlatformInput.GetCrouchHeld() || !CanStand();
             IsWalking = CrossPlatformInput.GetWalkHeld() && !IsCrouching;
 
             if (CrossPlatformInput.GetJumpDown())
@@ -346,6 +346,29 @@ namespace CS2Prototype.Player
             if (_cc.isGrounded && _verticalVelocity < 0f) _verticalVelocity = -2f;
             _verticalVelocity += gravity * Time.deltaTime;
             _cc.Move((_horizontalVelocity + Vector3.up * _verticalVelocity) * Time.deltaTime);
+        }
+
+        private readonly Collider[] _standHits = new Collider[24];
+
+        private bool CanStand()
+        {
+            if (!IsCrouching || _cc == null) return true;
+            float scale = Mathf.Max(Mathf.Abs(transform.lossyScale.x), Mathf.Abs(transform.lossyScale.z));
+            float vertical = Mathf.Abs(transform.lossyScale.y);
+            float radius = Mathf.Max(.01f, (_cc.radius - _cc.skinWidth * .25f) * scale);
+            // Check the space swept by the head of the capsule, not the floor.
+            Vector3 feet = transform.TransformPoint(_cc.center - Vector3.up * (_cc.height * .5f));
+            Vector3 from = feet + transform.up * Mathf.Max(radius, _cc.height * vertical - radius);
+            Vector3 to = feet + transform.up * Mathf.Max(radius, standingHeight * vertical - radius);
+            int count = Physics.OverlapCapsuleNonAlloc(from, to, radius, _standHits,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            if (count == _standHits.Length) return false;
+            for (int i = 0; i < count; i++)
+            {
+                Collider hit = _standHits[i];
+                if (hit != null && hit != _cc && !hit.transform.IsChildOf(transform)) return false;
+            }
+            return true;
         }
 
         private void HandleCrouchVisuals()
