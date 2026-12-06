@@ -34,6 +34,9 @@ namespace CS2Prototype.Audio
     public class ProceduralAudio : MonoBehaviour
     {
         private const int SampleRate = 44100;
+        private const int SpatialCapacity = 16;
+        private readonly AudioSource[] _spatial = new AudioSource[SpatialCapacity];
+        private int _nextVoice;
         private readonly Dictionary<SoundType, AudioClip> _clips = new Dictionary<SoundType, AudioClip>();
         private AudioSource _globalSource;
 
@@ -76,7 +79,7 @@ namespace CS2Prototype.Audio
 
         public void PlaySound(SoundType type, float volume = 1f)
         {
-            if (_globalSource == null) return;
+            if (!isActiveAndEnabled || _globalSource == null) return;
             if (_clips.TryGetValue(type, out AudioClip clip) && clip != null)
             {
                 _globalSource.PlayOneShot(clip, volume);
@@ -85,10 +88,78 @@ namespace CS2Prototype.Audio
 
         public void PlaySoundAtPoint(SoundType type, Vector3 position, float volume = 0.7f)
         {
-            if (_clips.TryGetValue(type, out AudioClip clip) && clip != null)
+            if (!isActiveAndEnabled || AudioListener.pause || !float.IsFinite(volume) || volume <= 0 ||
+                !_clips.TryGetValue(type, out AudioClip clip) || clip == null)
+                return;
+
+            int priority = SpatialPriority(type);
+            int available = -1, candidate = -1;
+            int lowestPriority = -1;
+            for (int i = 0; i < SpatialCapacity; i++)
             {
-                AudioSource.PlayClipAtPoint(clip, position, volume);
+                int index = (_nextVoice + i) % SpatialCapacity;
+                AudioSource current = _spatial[index];
+                if (current == null || !current.isPlaying)
+                {
+                    available = index;
+                    break;
+                }
+                int currentPriority = current.priority;
+                if (currentPriority > lowestPriority)
+                {
+                    lowestPriority = currentPriority;
+                    candidate = index;
+                }
             }
+
+            if (available < 0 && (candidate < 0 || priority > lowestPriority))
+                return;
+
+            int slot = available >= 0 ? available : candidate;
+            AudioSource source = _spatial[slot];
+            if (source == null)
+            {
+                var speaker = new GameObject("Spatial effect " + slot);
+                speaker.transform.SetParent(transform, false);
+                source = speaker.AddComponent<AudioSource>();
+                source.playOnAwake = false;
+                source.spatialBlend = 1f;
+                source.dopplerLevel = 0f;
+                _spatial[slot] = source;
+            }
+
+            _nextVoice = (slot + 1) % SpatialCapacity;
+            source.Stop();
+            source.transform.position = position;
+            source.clip = clip;
+            source.volume = Mathf.Clamp01(volume);
+            source.priority = priority;
+            source.Play();
+        }
+
+        internal static int SpatialPriority(SoundType type) => type switch
+        {
+            SoundType.BombBeep or SoundType.BombExplode or SoundType.BombDefuseStart => 64,
+            SoundType.Footstep or SoundType.WeaponDropPickup => 176,
+            _ => 128
+        };
+
+        private void OnDisable()
+        {
+            foreach (var source in _spatial)
+                if (source != null)
+                    source.Stop();
+        }
+
+        private void OnDestroy()
+        {
+            foreach (var source in _spatial)
+                if (source != null)
+                    Destroy(source.gameObject);
+            foreach (var clip in _clips.Values)
+                if (clip != null)
+                    Destroy(clip);
+            _clips.Clear();
         }
 
         private AudioClip CreateGunshotClip(
