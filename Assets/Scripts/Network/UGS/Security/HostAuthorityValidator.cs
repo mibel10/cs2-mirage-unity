@@ -290,6 +290,7 @@ namespace CS2Prototype.Network.UGS.Security
         private readonly Dictionary<int, MovementState> _movementStates = new Dictionary<int, MovementState>();
         private readonly Dictionary<int, int> _violationCounts = new Dictionary<int, int>();
         private readonly List<IDisposable> _eventSubscriptions = new List<IDisposable>();
+        private readonly List<IDisposable> _eventBusSubscriptions = new List<IDisposable>();
 
         private UgsEventBus _eventBus;
         private bool _hostAuthorityResolved;
@@ -358,6 +359,12 @@ namespace CS2Prototype.Network.UGS.Security
 
         private void OnDestroy()
         {
+            for (int i = 0; i < _eventBusSubscriptions.Count; i++)
+            {
+                try { _eventBusSubscriptions[i]?.Dispose(); }
+                catch { /* ignore */ }
+            }
+            _eventBusSubscriptions.Clear();
             for (int i = 0; i < _eventSubscriptions.Count; i++)
             {
                 try { _eventSubscriptions[i]?.Dispose(); }
@@ -377,12 +384,12 @@ namespace CS2Prototype.Network.UGS.Security
             if (ReferenceEquals(_eventBus, eventBus))
                 return;
 
-            for (int i = 0; i < _eventSubscriptions.Count; i++)
+            for (int i = 0; i < _eventBusSubscriptions.Count; i++)
             {
-                try { _eventSubscriptions[i]?.Dispose(); }
+                try { _eventBusSubscriptions[i]?.Dispose(); }
                 catch { /* ignore */ }
             }
-            _eventSubscriptions.Clear();
+            _eventBusSubscriptions.Clear();
 
             _eventBus = eventBus;
             TryAttachEventBus();
@@ -414,6 +421,8 @@ namespace CS2Prototype.Network.UGS.Security
                 return Finalize(authFail);
 
             string itemId = request.ItemId ?? string.Empty;
+            if (request.PeerId < 0 || request.OwnedItemCount < 0 || !IsFinite(request.ServerTime))
+                return Finalize(Reject(ValidationCategory.Purchase, request.PeerId, itemId, "Invalid purchase identity, count or timestamp."));
             if (string.IsNullOrWhiteSpace(itemId))
                 return Finalize(Reject(ValidationCategory.Purchase, request.PeerId, itemId, "Purchase item id is missing."));
 
@@ -455,6 +464,9 @@ namespace CS2Prototype.Network.UGS.Security
                 return Finalize(authFail);
 
             string weapon = request.WeaponName ?? string.Empty;
+            if (!IsFinite(request.Damage) || !IsFinite(request.Distance) || !IsFinite(request.ServerTime)
+                || !IsFinite(request.MaxWeaponDamage) || !IsFinite(request.MaxDistance) || !IsFinite(request.WeaponFireRate))
+                return Finalize(Reject(ValidationCategory.Hit, request.AttackerPeerId, weapon, "Hit sample contains non-finite values."));
             if (request.AttackerPeerId < 0)
                 return Finalize(Reject(ValidationCategory.Hit, request.AttackerPeerId, weapon, "Invalid attacker peer id."));
 
@@ -508,6 +520,8 @@ namespace CS2Prototype.Network.UGS.Security
                 return Finalize(authFail);
 
             string actionType = request.ActionType ?? string.Empty;
+            if (request.PeerId < 0 || !IsFinite(request.ServerTime) || !IsFinite(request.ActionCooldownSeconds))
+                return Finalize(Reject(ValidationCategory.RoundAction, request.PeerId, actionType, "Invalid round action identity or time."));
             if (string.IsNullOrWhiteSpace(actionType))
                 return Finalize(Reject(ValidationCategory.RoundAction, request.PeerId, actionType, "Round action type is missing."));
 
@@ -546,10 +560,12 @@ namespace CS2Prototype.Network.UGS.Security
             if (request.PeerId < 0)
                 return Finalize(Reject(ValidationCategory.Movement, request.PeerId, "movement", "Invalid peer id for movement sample."));
 
-            if (request.DeltaTime <= 0f)
+            if (!IsFinite(request.DeltaTime) || request.DeltaTime <= 0f)
                 return Finalize(Suspicious(ValidationCategory.Movement, request.PeerId, "movement", "Movement deltaTime must be positive."));
 
-            if (!IsFinite(request.PreviousPosition) || !IsFinite(request.CurrentPosition) || !IsFinite(request.ReportedVelocity))
+            if (!IsFinite(request.PreviousPosition) || !IsFinite(request.CurrentPosition) || !IsFinite(request.ReportedVelocity)
+                || !IsFinite(request.ServerTime) || !IsFinite(request.MaxHorizontalSpeed)
+                || !IsFinite(request.MaxVerticalSpeed) || !IsFinite(request.MaxTeleportDistance))
                 return Finalize(Reject(ValidationCategory.Movement, request.PeerId, "movement", "Movement sample contains non-finite values."));
 
             Vector3 delta = request.CurrentPosition - request.PreviousPosition;
@@ -732,7 +748,7 @@ namespace CS2Prototype.Network.UGS.Security
 
                 object token = subscribe.Invoke(bus, new object[] { del });
                 if (token is IDisposable disposable)
-                    _eventSubscriptions.Add(disposable);
+                    _eventBusSubscriptions.Add(disposable);
 
                 if (verboseLogging)
                     Debug.Log($"{LogPrefix} Subscribed reflected request handler for {typeName}.");
@@ -1057,7 +1073,7 @@ namespace CS2Prototype.Network.UGS.Security
                     windows[peerId] = window;
                 }
 
-                if (minInterval > 0f && window.LastTime > 0f && now - window.LastTime < minInterval)
+                if (minInterval > 0f && window.HasLastTime && now - window.LastTime < minInterval)
                     return RateCheck.Deny($"Rate limit: interval {now - window.LastTime:F3}s < min {minInterval:F3}s.");
 
                 if (windowSeconds > 0f && maxInWindow > 0)
@@ -1069,10 +1085,11 @@ namespace CS2Prototype.Network.UGS.Security
                 }
                 else
                 {
-                    window.Record(now);
+                    window.Clear();
                 }
 
                 window.LastTime = now;
+                window.HasLastTime = true;
                 return RateCheck.Allow();
             }
         }
@@ -1085,7 +1102,7 @@ namespace CS2Prototype.Network.UGS.Security
             lock (_lock)
             {
                 _violationCounts.TryGetValue(peerId, out int count);
-                _violationCounts[peerId] = count + 1;
+                _violationCounts[peerId] = count < int.MaxValue ? count + 1 : count;
             }
         }
 
@@ -1093,16 +1110,12 @@ namespace CS2Prototype.Network.UGS.Security
         {
             lock (_lock)
             {
-                _violationCounts.TryGetValue(peerId, out int count);
-                count++;
-                _violationCounts[peerId] = count;
-
                 if (!_movementStates.TryGetValue(peerId, out MovementState state))
                 {
                     state = new MovementState();
                     _movementStates[peerId] = state;
                 }
-                state.ConsecutiveViolations++;
+                if (state.ConsecutiveViolations < int.MaxValue) state.ConsecutiveViolations++;
                 return state.ConsecutiveViolations;
             }
         }
@@ -1137,6 +1150,8 @@ namespace CS2Prototype.Network.UGS.Security
             return !(float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z) ||
                      float.IsInfinity(v.x) || float.IsInfinity(v.y) || float.IsInfinity(v.z));
         }
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         private static bool TryReadBoolMember(object obj, string name, out bool value)
         {
@@ -1360,6 +1375,7 @@ namespace CS2Prototype.Network.UGS.Security
         {
             private readonly List<float> _timestamps = new List<float>(16);
             public float LastTime;
+            public bool HasLastTime;
 
             public int Count => _timestamps.Count;
 
@@ -1367,6 +1383,8 @@ namespace CS2Prototype.Network.UGS.Security
             {
                 _timestamps.Add(time);
             }
+
+            public void Clear() => _timestamps.Clear();
 
             public void Prune(float now, float windowSeconds)
             {
