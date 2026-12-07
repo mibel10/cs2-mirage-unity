@@ -551,6 +551,10 @@ namespace CS2Prototype.Core
 
         private void ApplyOnlineRoundStart(int roundNum, int ctScore, int tScore, float freezeSecs, float roundSecs, int carrierId, bool isWarmup)
         {
+            StopLocalObjective();
+            _hostObjectiveHolds.Clear(); _hostDefuserPeer = _serverCompletedDefuser = 0;
+            _localDefusePrediction = _playerPlantProgress = 0;
+            _wasPublishingDefuse = false;
             if (OnlineMultiplayerManager.Instance?.IsHost == true &&
                 ActiveMap != null && ActiveMap.TryGetComponent<MirageArenaMechanism>(out var arena))
                 arena.Restart();
@@ -843,7 +847,8 @@ namespace CS2Prototype.Core
         private void HandleOnlineBombDefuseRequested(int defuserPeerId, string defuserName)
         {
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
-            if (!IsOnlineMatch || net == null || !net.IsHost || _onlineRoundEnded || _plantedBomb == null) return;
+            if (!IsOnlineMatch || net == null || !net.IsHost || _onlineRoundEnded || _plantedBomb == null ||
+                !_plantedBomb.IsFinished || defuserPeerId != _serverCompletedDefuser || defuserPeerId <= 0) return;
             if (defuserPeerId == net.LocalPeerId) AddMoney(300);
             HostEndOnlineRound(true, $"BOMBA DESARMADA POR {defuserName.ToUpper()} — CTs VENCEM!");
         }
@@ -857,6 +862,8 @@ namespace CS2Prototype.Core
 
         private void SpawnOnlinePlantedBomb(Vector3 plantPos, string siteName, float remainingTime)
         {
+            _serverCompletedDefuser = _hostDefuserPeer = 0;
+            _localDefusePrediction = 0;
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
             bool isHost = net != null && net.IsHost;
             ClearLooseRadarC4();
@@ -1101,7 +1108,7 @@ namespace CS2Prototype.Core
 
         private void Update()
         {
-            if (UpdateProtectedReconnectHold() || !_roundActive) return;
+            if (UpdateProtectedReconnectHold() || !_roundActive) { StopLocalObjective(); return; }
 
             if (!IsOnlineMatch && CurrentGameMode == GameMode.Deathmatch)
             {
@@ -1167,6 +1174,7 @@ namespace CS2Prototype.Core
             if (IsOnlineMatch) TickHostOnlineC4(OnlineMultiplayerManager.Instance);
             else RecoverLooseRadarC4();
             UpdateInteractionAndDefuse();
+            if (IsOnlineMatch) TickHostObjectiveHolds();
             _scoreboardRefreshTimer -= Time.deltaTime;
             if (_scoreboardRefreshTimer <= 0f)
             {
@@ -1177,128 +1185,21 @@ namespace CS2Prototype.Core
             }
         }
 
-        internal bool HasObjectiveInteraction =>
-            (!IsOnlineMatch ? CurrentGameMode != GameMode.Deathmatch : !_onlineIsWarmup) &&
-            _roundActive && _playerMovement != null && !ObjectiveInputBlocked &&
-            (_playerHealth == null || !_playerHealth.IsDead) &&
-            (_playerTeam == "CT"
-                ? _plantedBomb != null && !_plantedBomb.IsFinished &&
-                  Vector3.Distance(_playerMovement.transform.position, _plantedBomb.transform.position) <= 3.5f
-                : _plantedBomb == null && (!IsOnlineMatch || CanLocalOnlineTerroristPlant()) &&
-                  ((bombSiteA != null && Vector3.Distance(_playerMovement.transform.position, bombSiteA.position) <= 5.5f) ||
-                   (CurrentGameMode != GameMode.Wingman && bombSiteB != null &&
-                    Vector3.Distance(_playerMovement.transform.position, bombSiteB.position) <= 5.5f)));
+        internal bool HasObjectiveInteraction => CanInteractWithBomb();
 
         private void CancelLocalDefuse()
         {
-            if (_localDefuseHeld && _plantedBomb != null)
+            if (_localDefuseHeld && _plantedBomb != null && !IsOnlineMatch)
                 _plantedBomb.UpdateDefuse(false, 0f);
             _localDefuseHeld = false;
+            _localDefusePrediction = 0;
         }
 
         private bool ObjectiveInputBlocked => !Application.isFocused || HoldForProtectedReconnect ||
             (_menuInput != null && _menuInput.IsInMenuOrPaused) || (_buyInput != null && _buyInput.IsOpen) ||
             (IsOnlineMatch && (_onlineIsWarmup || _onlineIsFreeze || _onlineRoundEnded));
 
-        private void UpdateInteractionAndDefuse()
-        {
-            if (_playerMovement == null || (_playerHealth != null && _playerHealth.IsDead) || ObjectiveInputBlocked)
-            {
-                _playerPlantProgress = 0f;
-                CancelLocalDefuse();
-                if (_spectator == null || !_spectator.IsSpectating)
-                {
-                    _hud?.SetInteractionPrompt("");
-                }
-                _hud?.SetDefuseProgress(false, 0f);
-                return;
-            }
-
-            // Priority 1: Defuse (CT) or Plant (T)
-            if (_playerTeam == "CT" && _plantedBomb != null && !_plantedBomb.IsFinished)
-            {
-                float dist = Vector3.Distance(_playerMovement.transform.position, _plantedBomb.transform.position);
-                if (dist <= 3.5f)
-                {
-                    bool holdingE = CrossPlatformInput.GetInteractHeld();
-                    if (holdingE)
-                    {
-                        _localDefuseHeld = true;
-                        _plantedBomb.UpdateDefuse(true, Time.deltaTime);
-                    }
-                    else CancelLocalDefuse();
-                    bool progressing = holdingE && !_plantedBomb.IsFinished;
-                    _hud?.SetInteractionPrompt(_plantedBomb.IsFinished ? "" : progressing ? "DEFUSING BOMB..." : "HOLD [E] / [X] TO DEFUSE BOMB");
-                    _hud?.SetDefuseProgress(progressing, progressing ? _plantedBomb.DefuseProgress : 0f);
-                    return;
-                }
-                else
-                {
-                    CancelLocalDefuse();
-                    _hud?.SetDefuseProgress(false, 0f);
-                }
-            }
-            else if (_playerTeam == "T" && _plantedBomb == null && (!IsOnlineMatch || CanLocalOnlineTerroristPlant()))
-            {
-                string nearSite = null;
-                if (bombSiteA != null && Vector3.Distance(_playerMovement.transform.position, bombSiteA.position) <= 5.5f) nearSite = "A";
-                else if (CurrentGameMode != GameMode.Wingman && bombSiteB != null && Vector3.Distance(_playerMovement.transform.position, bombSiteB.position) <= 5.5f) nearSite = "B";
-
-                if (nearSite != null)
-                {
-                    bool holdingE = CrossPlatformInput.GetInteractHeld();
-                    if (holdingE)
-                    {
-                        _playerPlantProgress += Time.deltaTime / 2.5f;
-                        _hud?.SetInteractionPrompt($"PLANTING C4 AT SITE {nearSite}...");
-                        _hud?.SetDefuseProgress(true, _playerPlantProgress);
-                        if (_playerPlantProgress >= 1f)
-                        {
-                            _playerPlantProgress = 0f;
-                            _hud?.SetDefuseProgress(false, 0f);
-                            if (IsOnlineMatch)
-                            {
-                                OnlineMultiplayerManager.Instance?.SendBombPlanted(RoundNumber, nearSite);
-                            }
-                            else
-                            {
-                                HandleBombPlanted(_playerMovement.transform.position, nearSite);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        _playerPlantProgress = 0f;
-                        _hud?.SetInteractionPrompt($"HOLD [E] / [X] TO PLANT C4 AT SITE {nearSite}");
-                        _hud?.SetDefuseProgress(false, 0f);
-                    }
-                    return;
-                }
-                else
-                {
-                    _playerPlantProgress = 0f;
-                    _hud?.SetDefuseProgress(false, 0f);
-                }
-            }
-            else
-            {
-                _playerPlantProgress = 0f;
-                _hud?.SetDefuseProgress(false, 0f);
-            }
-
-            // Priority 2: Nearby dropped weapon on the floor
-            if (_weaponController != null)
-            {
-                DroppedWeapon nearby = _weaponController.FindNearestDroppedWeapon(3.0f);
-                if (nearby != null)
-                {
-                    _hud?.SetInteractionPrompt($"PRESS [E] TO PICK UP {nearby.displayName.ToUpper()}");
-                    return;
-                }
-            }
-
-            _hud?.SetInteractionPrompt("");
-        }
+        private void UpdateInteractionAndDefuse() => UpdateBombInteraction();
 
         private void RefreshScoreboards(float displayTime, bool bombPlanted)
         {
@@ -1619,11 +1520,13 @@ namespace CS2Prototype.Core
             if (!_roundActive) return;
             if (IsOnlineMatch)
             {
-                if (OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsClient)
+                var net = OnlineMultiplayerManager.Instance;
+                if (net != null && net.IsHost && _serverCompletedDefuser > 0)
                 {
-                    AddMoney(300);
+                    string name = _serverCompletedDefuser == net.LocalPeerId ? net.LocalPlayerName :
+                        net.RemotePlayers.TryGetValue(_serverCompletedDefuser,out var avatar) && avatar != null ? avatar.playerName : "CT";
+                    HandleOnlineBombDefuseRequested(_serverCompletedDefuser,name);
                 }
-                OnlineMultiplayerManager.Instance?.SendBombDefused();
                 return;
             }
             EndRound(true, "BOMB HAS BEEN DEFUSED — COUNTER-TERRORISTS WIN!");
@@ -1810,6 +1713,7 @@ namespace CS2Prototype.Core
         private void EndRound(bool ctWon, string bannerMessage)
         {
             if (!_roundActive) return;
+            StopLocalObjective();
             _roundActive = false;
             _weaponController?.SetCanShoot(false);
             foreach (GameObject bot in _activeBots)

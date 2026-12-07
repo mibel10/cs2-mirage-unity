@@ -127,6 +127,7 @@ namespace CS2Prototype.Multiplayer
                 case "SHOOT":
                 case "HIT":
                 case "BOMB_DEFUSE_REQ":
+                case "C4_HOLD":
                     return int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int claimed)
                         && claimed == GetPeerIdByEndpoint(sender);
                 case "KILL":

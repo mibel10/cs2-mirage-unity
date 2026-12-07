@@ -23,6 +23,26 @@ namespace CS2Prototype.Multiplayer
                 SendReliableToEndpoint(_hostEndPoint, FormattableString.Invariant($"BOMB_PLANT_REQ|{round}|{site}"));
         }
 
+        internal void SendObjectiveHold(int round,bool plant,string site,bool held)
+        {
+            if(!IsOnlineActive||(site!="A"&&site!="B"))return;
+            if(IsHost)FindFirstObjectByType<GameManager>()?.ReceiveObjectiveHold(LocalPeerId,round,plant,site,held);
+            else if(IsClient&&_hostEndPoint!=null)
+                SendReliableToEndpoint(_hostEndPoint,FormattableString.Invariant(
+                    $"C4_HOLD|{LocalPeerId}|{round}|{(plant?"P":"D")}|{site}|{(held?1:0)}"));
+        }
+
+        internal void FinishValidatedPlant(int round,int peer,string site)
+        {
+            if(IsHost&&IsOnlineActive)ProcessOnlineC4Plant(round,peer,site);
+        }
+
+        internal void PublishDefuseProgress(int round,int peer,float progress)
+        {
+            if(!IsHost||!IsOnlineActive)return;
+            BroadcastReliableFromHost(FormattableString.Invariant($"C4_PROGRESS|{round}|{peer}|{Mathf.Clamp01(progress):F3}"));
+        }
+
         private void ProcessOnlineC4Plant(int round, int planter, string site)
         {
             var gm = FindFirstObjectByType<GameManager>();
@@ -59,6 +79,25 @@ namespace CS2Prototype.Multiplayer
 
         private bool ReadOnlineC4Packet(IPEndPoint sender, string[] fields, string command)
         {
+            if(command=="C4_HOLD")
+            {
+                if(!IsHost||!IsOnlineActive||fields.Length!=6||
+                    !Int(fields,1,1,int.MaxValue,out int claimed)||!Int(fields,2,1,int.MaxValue,out int holdRound)||
+                    (fields[3]!="P"&&fields[3]!="D")||(fields[4]!="A"&&fields[4]!="B")||
+                    (fields[5]!="0"&&fields[5]!="1"))return true;
+                int actual=GetPeerIdByEndpoint(sender);
+                if(actual>1&&actual==claimed)
+                    FindFirstObjectByType<GameManager>()?.ReceiveObjectiveHold(actual,holdRound,fields[3]=="P",fields[4],fields[5]=="1");
+                return true;
+            }
+            if(command=="C4_PROGRESS")
+            {
+                if(IsClient&&IsJoined&&!IsHost&&sender.Equals(_hostEndPoint)&&fields.Length==4&&
+                    Int(fields,1,1,int.MaxValue,out int progressRound)&&Int(fields,2,0,int.MaxValue,out int defuser)&&
+                    Number(fields,3,0,1,out float progress))
+                    FindFirstObjectByType<GameManager>()?.ReceiveDefuseProgress(progressRound,defuser,progress);
+                return true;
+            }
             if (command == "BOMB_PLANT_REQ")
             {
                 if (!IsHost || !IsOnlineActive || fields.Length != 3 ||

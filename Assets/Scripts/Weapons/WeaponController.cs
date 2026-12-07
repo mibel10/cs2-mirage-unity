@@ -62,6 +62,8 @@ namespace CS2Prototype.Weapons
         private GameObject _visualModel;
         private ViewModelReloadRig _reloadRig;
         private Material _matCuff, _matStitch, _matGrip;
+        private float _objectivePose;
+        private bool _objectiveActive;
 
         private PlayerMovement _movement;
         private HUDController _hud;
@@ -272,6 +274,12 @@ namespace CS2Prototype.Weapons
                 CancelReload();
                 if (_scopeLevel > 0) SetScopeLevel(0);
             }
+        }
+
+        public void SetObjectivePose(bool active,float progress)
+        {
+            _objectiveActive=active;
+            _objectivePose=active?Mathf.Clamp01(progress):0;
         }
 
         public void EnsureDefaultLoadout()
@@ -1060,6 +1068,11 @@ namespace CS2Prototype.Weapons
                 targetRot *= Quaternion.Euler(-_viewKick.x * 1.65f, _viewKick.y * .72f, -_viewKick.y * .28f);
             }
             _viewKick *= Mathf.Exp(-Time.deltaTime * 16f);
+            if(_objectiveActive)
+            {
+                targetPos+=new Vector3(-.025f,-.23f,-.06f);
+                targetRot*=Quaternion.Euler(24,0,-12+Mathf.Sin(_objectivePose*Mathf.PI*14)*2);
+            }
             if (_inspectTimer > 0f && ActiveWeapon != null)
             {
                 float progress = 1f - Mathf.Clamp01(_inspectTimer / InspectDuration);

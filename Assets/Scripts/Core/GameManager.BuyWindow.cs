@@ -124,7 +124,7 @@ namespace CS2Prototype.Core
             }
         }
 
-        public bool CanPlayerFire => Alive && (CurrentRoundPhase is LocalRoundPhase.Warmup or LocalRoundPhase.Live);
+        public bool CanPlayerFire => Alive && !_objectiveBusy && (CurrentRoundPhase is LocalRoundPhase.Warmup or LocalRoundPhase.Live);
         public float BuySecondsRemaining => !Alive || HoldForProtectedReconnect || (IsOnlineMatch && _onlineRoundEnded) ? 0f :
             IsFreeBuyMode ? float.PositiveInfinity : Mathf.Max(0f, _buyEndsAt - Time.time);
         public bool CanBuyEquipment => BuySecondsRemaining > 0f && InBuyZone;

@@ -914,6 +914,7 @@ namespace CS2Prototype.Multiplayer
                 case "SHOOT":
                     if (p.Length >= 6 && int.TryParse(p[1], out int shId) && shId != LocalPeerId)
                     {
+                        if (IsHost && FindFirstObjectByType<GameManager>()?.IsPeerUsingObjective(shId) == true) return;
                         if (IsHost) BroadcastUnreliableFromHost(packet, shId);
 
                         Vector3 pos = new Vector3(ParseF(p[2]), ParseF(p[3]), ParseF(p[4]));
@@ -929,6 +930,8 @@ namespace CS2Prototype.Multiplayer
                 case "HIT":
                     if (p.Length >= 7 && int.TryParse(p[2], out int targetId))
                     {
+                        if (IsHost && int.TryParse(p[1],out int hitSource) &&
+                            FindFirstObjectByType<GameManager>()?.IsPeerUsingObjective(hitSource) == true) return;
                         float dmgVal = ParseF(p[3]);
                         // Server-authoritative damage clamp anti-cheat (max valid single hit = AWP 115 * 4x HS = 460)
                         if (float.IsNaN(dmgVal) || dmgVal <= 0f || dmgVal > 470f) return;

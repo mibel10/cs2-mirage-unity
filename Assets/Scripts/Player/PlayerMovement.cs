@@ -51,6 +51,7 @@ namespace CS2Prototype.Player
         private float _weaponSpeedMultiplier = 1f;
         private bool _inputEnabled = true;
         private bool _movementFrozen;
+        private bool _objectiveInteraction;
         private bool _cursorLockRequested;
         private int _movementSampleFrame = -1;
         private float _landingDip;
@@ -205,6 +206,12 @@ namespace CS2Prototype.Player
             }
         }
 
+        public void SetObjectiveInteraction(bool active)
+        {
+            _objectiveInteraction=active;
+            if(active){_horizontalVelocity=Vector3.zero;_currentPlanarSpeed=0;_jumpBufferTimer=0;LeaveLadder();}
+        }
+
         public void AddRecoilKick(float pitchKick, float yawKick)
         {
             _recoilPitch = Mathf.Clamp(_recoilPitch + pitchKick, 0f, 12f);
@@ -294,7 +301,7 @@ namespace CS2Prototype.Player
 
         private void HandleMovement()
         {
-            if (_movementFrozen)
+            if (_movementFrozen || _objectiveInteraction)
             {
                 ApplyPassivePhysics();
                 return;

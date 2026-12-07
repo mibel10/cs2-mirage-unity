@@ -30,6 +30,7 @@ namespace CS2Prototype.Core
         private C4BipController _bipController;
         private float _ledFlashTimer;
         private bool _defuseStartedSoundPlayed;
+        private int _defuserToken;
 
         public static PlantedBomb Spawn(Vector3 position, string site, float initialRemaining = -1f, bool authoritative = true)
         {
@@ -52,7 +53,7 @@ namespace CS2Prototype.Core
             Destroy(led.GetComponent<Collider>());
             led.transform.SetParent(root.transform, false);
             led.transform.localPosition = new Vector3(0f, 0.17f, 0f);
-            led.transform.localScale = Vector3.one * 0.09f;
+            led.transform.localScale = Vector3.one * 0.032f;
 
             PlantedBomb bomb = root.AddComponent<PlantedBomb>();
             bomb.siteName = site;
@@ -63,7 +64,25 @@ namespace CS2Prototype.Core
             bomb._ledMat = new Material(shader);
             bomb._ledMat.color = Color.red;
             bomb._ledRenderer.sharedMaterial = bomb._ledMat;
+            bomb.BuildDeviceDetails(root.transform,bodyMat,bomb._ledMat);
             return bomb;
+        }
+
+        private void BuildDeviceDetails(Transform root,Material body,Material indicator)
+        {
+            Detail("Keypad backing",new Vector3(.065f,.158f,0),new Vector3(.12f,.018f,.16f),body);
+            for(int row=0;row<4;row++)
+                for(int column=0;column<3;column++)
+                    Detail("Key "+(row*3+column),new Vector3(.033f+column*.025f,.172f,-.048f+row*.030f),new Vector3(.017f,.008f,.019f),indicator);
+            Detail("Device display",new Vector3(-.08f,.16f,.015f),new Vector3(.11f,.012f,.065f),indicator);
+            for(int i=0;i<3;i++)
+                Detail("Arming conduit",new Vector3(-.08f+i*.04f,.145f,-.093f),new Vector3(.012f,.022f,.04f),body);
+            void Detail(string label,Vector3 position,Vector3 size,Material material)
+            {
+                var g=GameObject.CreatePrimitive(PrimitiveType.Cube);g.name=label;g.transform.SetParent(root,false);
+                g.transform.localPosition=position;g.transform.localScale=size;g.GetComponent<Renderer>().sharedMaterial=material;
+                var collider=g.GetComponent<Collider>();collider.enabled=false;Destroy(collider);
+            }
         }
 
         private void OnDestroy()
@@ -120,9 +139,11 @@ namespace CS2Prototype.Core
             }
         }
 
-        public void UpdateDefuse(bool holdingDefuseKey, float dt)
+        public void UpdateDefuse(bool holdingDefuseKey, float dt, int defuserToken = 0)
         {
-            if (IsFinished) return;
+            if (IsFinished || !isAuthoritative || IsPausedForReconnect || !BombInteractionRules.Finite(dt) || dt < 0) return;
+            if(IsDefusing && _defuserToken != defuserToken)return;
+            if(holdingDefuseKey)_defuserToken=defuserToken;
 
             if (holdingDefuseKey)
             {
@@ -134,7 +155,7 @@ namespace CS2Prototype.Core
                     HandleDefuseAudioCue(started: true);
                 }
 
-                DefuseProgress += dt / defuseDuration;
+                DefuseProgress = BombInteractionRules.Advance(DefuseProgress,true,dt,defuseDuration);
                 if (DefuseProgress >= 1f)
                 {
                     DefuseProgress = 1f;
@@ -155,6 +176,26 @@ namespace CS2Prototype.Core
                 DefuseProgress = 0f;
                 _defuseStartedSoundPlayed = false;
             }
+        }
+
+        internal void SetAuthoritativeDefuse(float progress,bool holding)
+        {
+            if(!isAuthoritative||IsFinished||IsPausedForReconnect||TimeRemaining<=0)return;
+            ApplyDefusePresentation(progress,holding);
+            if(holding&&DefuseProgress>=1)
+            {
+                IsFinished=true;IsDefusing=false;
+                _audio?.PlaySound(SoundType.BuySuccess,.9f);
+                OnDefused?.Invoke();
+            }
+        }
+
+        internal void ApplyDefusePresentation(float progress,bool holding)
+        {
+            if(IsFinished||!BombInteractionRules.Finite(progress))return;
+            if(holding&&!IsDefusing){_audio?.PlaySoundAtPoint(SoundType.BombDefuseStart,transform.position,.85f);}
+            else if(!holding&&IsDefusing)HandleDefuseAudioCue(false);
+            IsDefusing=holding;DefuseProgress=holding?Mathf.Clamp01(progress):0;
         }
 
         private void HandleDefuseAudioCue(bool started)

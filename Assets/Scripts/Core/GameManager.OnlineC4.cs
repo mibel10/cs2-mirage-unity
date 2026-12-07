@@ -175,7 +175,10 @@ namespace CS2Prototype.Core
 
             Transform target = site == "A" ? bombSiteA :
                 site == "B" && CurrentGameMode != GameMode.Wingman ? bombSiteB : null;
-            if (target == null || (target.position - feet).sqrMagnitude > 5.5f * 5.5f) return false;
+            if (target == null || !BombInteractionRules.InSite(feet,target.position) ||
+                !_hostObjectiveHolds.TryGetValue(peer,out var hold) || hold.Round != round || !hold.Plant || hold.Site != site ||
+                !hold.IsActiveAt(Time.unscaledTimeAsDouble,feet) || hold.ProgressAt(Time.unscaledTimeAsDouble) < 1 ||
+                !HostObjectiveEligible(peer,true,site,out _)) return false;
             approvedPosition = feet;
             return true;
         }

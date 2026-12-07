@@ -141,7 +141,7 @@ namespace CS2Prototype.Multiplayer
                 return command == "HELLO" &&
                     (p.Length == 4 || (p.Length == 6 && p[4] == OpenTicketCapability &&
                      (p[5].Length == 0 || IsOpenTicket(p[5])))) && p[2].Length <= 48;
-            if (command == "STATE" || command == "SHOOT" || command == "HIT" || command == "BOMB_DEFUSE_REQ")
+            if (command == "STATE" || command == "SHOOT" || command == "HIT" || command == "BOMB_DEFUSE_REQ" || command == "C4_HOLD")
                 return int.TryParse(p[1],NumberStyles.None,CultureInfo.InvariantCulture,out int claimed) && claimed == peer;
             return command == "KILL" || command == "BOMB_PLANT_REQ" || command == "UTIL_REQ" || command == "SMOKE_SHOT_REQ";
         }
