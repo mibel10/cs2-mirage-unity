@@ -20,6 +20,7 @@ namespace CS2Prototype.Network.UGS.Security
 
         private readonly Dictionary<int, PlayerHitboxHistory> _histories = new Dictionary<int, PlayerHitboxHistory>(16);
         private readonly List<Collider> _scratchColliders = new List<Collider>(32);
+        private RaycastHit[] _raycastHits = new RaycastHit[64];
         private static HostLagCompensation _instance;
 
         /// <summary>Active instance, if any. Not required for use; provided for convenience.</summary>
@@ -120,6 +121,7 @@ namespace CS2Prototype.Network.UGS.Security
         public void ClearAllHistory()
         {
             _histories.Clear();
+            Array.Clear(_raycastHits, 0, _raycastHits.Length);
         }
 
         /// <summary>
@@ -160,12 +162,14 @@ namespace CS2Prototype.Network.UGS.Security
         public bool TryBeginRewind(int playerId, float shotServerTime, float currentServerTime, out RewindScope scope)
         {
             scope = default;
+            if (!IsFinite(shotServerTime) || !IsFinite(currentServerTime)) return false;
             if (!_histories.TryGetValue(playerId, out PlayerHitboxHistory history))
             {
                 return false;
             }
 
             float clampedShotTime = ClampShotTime(shotServerTime, currentServerTime);
+            if (!HasRecentHistory(history, currentServerTime)) return false;
             if (!history.TryBuildSnapshot(clampedShotTime, out HitboxPose[] poses))
             {
                 return false;
@@ -182,6 +186,7 @@ namespace CS2Prototype.Network.UGS.Security
         /// </summary>
         public RewindScope BeginRewind(float shotServerTime, float currentServerTime, IReadOnlyCollection<int> targetPlayerIds = null)
         {
+            if (!IsFinite(shotServerTime) || !IsFinite(currentServerTime)) return RewindScope.Create();
             float clampedShotTime = ClampShotTime(shotServerTime, currentServerTime);
             RewindScope scope = RewindScope.Create();
 
@@ -189,7 +194,7 @@ namespace CS2Prototype.Network.UGS.Security
             {
                 foreach (KeyValuePair<int, PlayerHitboxHistory> entry in _histories)
                 {
-                    TryAddHistoryToScope(scope, entry.Value, clampedShotTime);
+                    TryAddHistoryToScope(scope, entry.Value, clampedShotTime, currentServerTime);
                 }
             }
             else
@@ -198,7 +203,7 @@ namespace CS2Prototype.Network.UGS.Security
                 {
                     if (_histories.TryGetValue(playerId, out PlayerHitboxHistory history))
                     {
-                        TryAddHistoryToScope(scope, history, clampedShotTime);
+                        TryAddHistoryToScope(scope, history, clampedShotTime, currentServerTime);
                     }
                 }
             }
@@ -224,7 +229,8 @@ namespace CS2Prototype.Network.UGS.Security
         {
             result = default;
 
-            if (maxDistance <= 0f)
+            if (!IsFinite(maxDistance) || maxDistance <= 0f || !IsFinite(shotServerTime) || !IsFinite(currentServerTime)
+                || !IsFinite(ray.origin) || !IsFinite(ray.direction) || ray.direction.sqrMagnitude <= 0f)
             {
                 return false;
             }
@@ -243,7 +249,7 @@ namespace CS2Prototype.Network.UGS.Security
                             continue;
                         }
 
-                        TryAddHistoryToScope(scope, entry.Value, clampedShotTime);
+                        TryAddHistoryToScope(scope, entry.Value, clampedShotTime, currentServerTime);
                     }
                 }
                 else
@@ -257,7 +263,7 @@ namespace CS2Prototype.Network.UGS.Security
 
                         if (_histories.TryGetValue(playerId, out PlayerHitboxHistory history))
                         {
-                            TryAddHistoryToScope(scope, history, clampedShotTime);
+                            TryAddHistoryToScope(scope, history, clampedShotTime, currentServerTime);
                         }
                     }
                 }
@@ -265,16 +271,46 @@ namespace CS2Prototype.Network.UGS.Security
                 scope.Apply();
                 SyncTransforms();
 
-                bool didHit = Physics.Raycast(ray, out RaycastHit hit, maxDistance, layerMask, triggerInteraction);
-                if (!didHit || hit.collider == null)
+                int count;
+                while (true)
+                {
+                    count = Physics.RaycastNonAlloc(ray, _raycastHits, maxDistance, layerMask, triggerInteraction);
+                    if (count < _raycastHits.Length) break;
+                    // A full NonAlloc buffer need not contain the nearest hit.
+                    // Grow only on saturation; fail closed at the safety bound.
+                    if (_raycastHits.Length >= 4096) return false;
+                    Array.Resize(ref _raycastHits, _raycastHits.Length * 2);
+                }
+                RaycastHit hit = default;
+                bool didHit = false;
+                for (int i = 0; i < count; i++)
+                {
+                    RaycastHit candidate = _raycastHits[i];
+                    if (candidate.collider == null || ignoredPlayerId != int.MinValue
+                        && _histories.TryGetValue(ignoredPlayerId, out PlayerHitboxHistory ignored)
+                        && ignored.ContainsCollider(candidate.collider)) continue;
+                    if (!didHit || candidate.distance < hit.distance)
+                    {
+                        hit = candidate;
+                        didHit = true;
+                    }
+                }
+                if (!didHit)
                 {
                     return false;
                 }
 
                 int hitPlayerId = FindPlayerIdForCollider(hit.collider);
+                if (targetPlayerIds != null)
+                {
+                    bool eligible = false;
+                    foreach (int id in targetPlayerIds)
+                        if (id == hitPlayerId) { eligible = true; break; }
+                    if (!eligible) return false;
+                }
                 result = new LagCompHitResult
                 {
-                    isValid = hitPlayerId != int.MinValue,
+                    isValid = hitPlayerId != int.MinValue && scope.ContainsCollider(hit.collider),
                     playerId = hitPlayerId,
                     collider = hit.collider,
                     point = hit.point,
@@ -317,9 +353,12 @@ namespace CS2Prototype.Network.UGS.Security
             return history.TryGetBounds(out oldestServerTime, out newestServerTime);
         }
 
-        private static void TryAddHistoryToScope(RewindScope scope, PlayerHitboxHistory history, float shotServerTime)
+        private bool HasRecentHistory(PlayerHitboxHistory history, float currentServerTime) =>
+            history.TryGetBounds(out _, out float newest) && newest >= currentServerTime - Mathf.Max(0f, maxRewindSeconds);
+
+        private void TryAddHistoryToScope(RewindScope scope, PlayerHitboxHistory history, float shotServerTime, float currentServerTime)
         {
-            if (history == null)
+            if (history == null || !HasRecentHistory(history, currentServerTime))
             {
                 return;
             }
@@ -347,6 +386,9 @@ namespace CS2Prototype.Network.UGS.Security
 
             return clamped;
         }
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+        private static bool IsFinite(Vector3 value) => IsFinite(value.x) && IsFinite(value.y) && IsFinite(value.z);
 
         private int FindPlayerIdForCollider(Collider collider)
         {
@@ -418,6 +460,13 @@ namespace CS2Prototype.Network.UGS.Security
                 _entries.Add(new RewindEntry(history, poses));
             }
 
+            internal bool ContainsCollider(Collider collider)
+            {
+                foreach (RewindEntry entry in _entries)
+                    if (entry.ContainsCollider(collider)) return true;
+                return false;
+            }
+
             internal void Apply()
             {
                 if (_applied || _disposed)
@@ -468,6 +517,8 @@ namespace CS2Prototype.Network.UGS.Security
                     _originalPoses = _history.CaptureCurrentPoses();
                 }
 
+                public bool ContainsCollider(Collider collider) => _history.ContainsCollider(collider);
+
                 public void ApplyRewind()
                 {
                     PlayerHitboxHistory.ApplyPoses(_rewindPoses);
@@ -513,6 +564,7 @@ namespace CS2Prototype.Network.UGS.Security
         {
             private readonly List<Collider> _hitboxes = new List<Collider>(8);
             private readonly List<HitboxSnapshot> _snapshots = new List<HitboxSnapshot>(128);
+            private readonly Stack<HitboxSnapshot> _recycled = new Stack<HitboxSnapshot>();
 
             public int MaxSnapshots;
 
@@ -526,6 +578,8 @@ namespace CS2Prototype.Network.UGS.Security
             public void SetHitboxes(IReadOnlyList<Collider> hitboxes)
             {
                 _hitboxes.Clear();
+                _snapshots.Clear();
+                _recycled.Clear();
                 for (int i = 0; i < hitboxes.Count; i++)
                 {
                     Collider collider = hitboxes[i];
@@ -538,15 +592,7 @@ namespace CS2Prototype.Network.UGS.Security
 
             public void Record(float serverTime, float historyDurationSeconds)
             {
-                if (_hitboxes.Count == 0)
-                {
-                    return;
-                }
-
-                Prune(serverTime, historyDurationSeconds);
-
-                HitboxPose[] poses = CaptureCurrentPoses();
-                if (poses.Length == 0)
+                if (_hitboxes.Count == 0 || !IsFinite(serverTime))
                 {
                     return;
                 }
@@ -554,22 +600,27 @@ namespace CS2Prototype.Network.UGS.Security
                 if (_snapshots.Count > 0)
                 {
                     HitboxSnapshot last = _snapshots[_snapshots.Count - 1];
-                    if (Mathf.Approximately(last.ServerTime, serverTime))
+                    if (serverTime < last.ServerTime) return;
+                    if (last.ServerTime == serverTime)
                     {
-                        last.Poses = poses;
-                        return;
-                    }
-
-                    if (serverTime < last.ServerTime)
-                    {
-                        // Out-of-order timestamp: replace the tail to keep buffer monotonic.
-                        last.ServerTime = serverTime;
-                        last.Poses = poses;
+                        last.Poses = CaptureCurrentPoses(last.Poses);
                         return;
                     }
                 }
 
-                _snapshots.Add(new HitboxSnapshot(serverTime, poses));
+                Prune(serverTime, historyDurationSeconds);
+                // Reuse an expired slot before taking the next sample, not one
+                // frame later; normal fixed-cadence recording allocates only at warmup.
+                while (_snapshots.Count >= Mathf.Max(8, MaxSnapshots))
+                {
+                    _recycled.Push(_snapshots[0]);
+                    _snapshots.RemoveAt(0);
+                }
+                HitboxSnapshot sample = _recycled.Count > 0 ? _recycled.Pop() : new HitboxSnapshot(0, null);
+                sample.ServerTime = serverTime;
+                sample.Poses = CaptureCurrentPoses(sample.Poses);
+                if (sample.Poses.Length == 0) { _recycled.Push(sample); return; }
+                _snapshots.Add(sample);
                 TrimToMax();
             }
 
@@ -590,7 +641,7 @@ namespace CS2Prototype.Network.UGS.Security
             public bool TryBuildSnapshot(float shotServerTime, out HitboxPose[] poses)
             {
                 poses = null;
-                if (_snapshots.Count == 0)
+                if (_snapshots.Count == 0 || !IsFinite(shotServerTime))
                 {
                     return false;
                 }
@@ -640,7 +691,9 @@ namespace CS2Prototype.Network.UGS.Security
                 return false;
             }
 
-            public HitboxPose[] CaptureCurrentPoses()
+            public HitboxPose[] CaptureCurrentPoses() => CaptureCurrentPoses(null);
+
+            private HitboxPose[] CaptureCurrentPoses(HitboxPose[] reusable)
             {
                 int validCount = 0;
                 for (int i = 0; i < _hitboxes.Count; i++)
@@ -656,7 +709,7 @@ namespace CS2Prototype.Network.UGS.Security
                     return Array.Empty<HitboxPose>();
                 }
 
-                HitboxPose[] poses = new HitboxPose[validCount];
+                HitboxPose[] poses = reusable != null && reusable.Length == validCount ? reusable : new HitboxPose[validCount];
                 int writeIndex = 0;
                 for (int i = 0; i < _hitboxes.Count; i++)
                 {
@@ -732,6 +785,7 @@ namespace CS2Prototype.Network.UGS.Security
                     int count = removeCount > 1 ? removeCount - 1 : 0;
                     if (count > 0)
                     {
+                        for (int i = 0; i < count; i++) _recycled.Push(_snapshots[i]);
                         _snapshots.RemoveRange(0, count);
                     }
                 }
@@ -743,6 +797,7 @@ namespace CS2Prototype.Network.UGS.Security
                 int excess = _snapshots.Count - max;
                 if (excess > 0)
                 {
+                    for (int i = 0; i < excess; i++) _recycled.Push(_snapshots[i]);
                     _snapshots.RemoveRange(0, excess);
                 }
             }
