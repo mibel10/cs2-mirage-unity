@@ -13,7 +13,7 @@ namespace CS2Prototype.Network.UGS.Security
         public NetworkRateLimitRule(int burst, double refillPerSecond)
         {
             if (burst < 1) burst = 1;
-            if (refillPerSecond <= 0d) refillPerSecond = 0.001d;
+            if (refillPerSecond <= 0d || double.IsNaN(refillPerSecond) || double.IsInfinity(refillPerSecond)) refillPerSecond = 0.001d;
 
             Burst = burst;
             RefillPerSecond = refillPerSecond;
@@ -36,7 +36,7 @@ namespace CS2Prototype.Network.UGS.Security
         public static NetworkRateLimitRule PerWindow(int maxActions, double windowSeconds)
         {
             if (maxActions < 1) maxActions = 1;
-            if (windowSeconds <= 0d) windowSeconds = 1d;
+            if (windowSeconds <= 0d || double.IsNaN(windowSeconds) || double.IsInfinity(windowSeconds)) windowSeconds = 1d;
             return new NetworkRateLimitRule(maxActions, maxActions / windowSeconds);
         }
     }
@@ -77,7 +77,7 @@ namespace CS2Prototype.Network.UGS.Security
 
         private readonly object _lock = new object();
         private readonly Dictionary<string, NetworkRateLimitRule> _rules = new Dictionary<string, NetworkRateLimitRule>(StringComparer.Ordinal);
-        private readonly Dictionary<string, BucketState> _buckets = new Dictionary<string, BucketState>(StringComparer.Ordinal);
+        private readonly Dictionary<(string Peer, string Action), BucketState> _buckets = new Dictionary<(string Peer, string Action), BucketState>();
         private readonly Func<long> _ticksProvider;
         private readonly double _tickFrequency;
 
@@ -98,7 +98,8 @@ namespace CS2Prototype.Network.UGS.Security
         public NetworkRateLimiter(Func<long> ticksProvider, double tickFrequency)
         {
             _ticksProvider = ticksProvider ?? throw new ArgumentNullException(nameof(ticksProvider));
-            _tickFrequency = tickFrequency > 0d ? tickFrequency : System.Diagnostics.Stopwatch.Frequency;
+            _tickFrequency = tickFrequency > 0d && !double.IsNaN(tickFrequency) && !double.IsInfinity(tickFrequency)
+                ? tickFrequency : System.Diagnostics.Stopwatch.Frequency;
         }
 
         /// <summary>
@@ -111,7 +112,7 @@ namespace CS2Prototype.Network.UGS.Security
 
             lock (_lock)
             {
-                _rules[action] = rule;
+                _rules[action] = new NetworkRateLimitRule(rule.Burst, rule.RefillPerSecond);
             }
         }
 
@@ -122,7 +123,7 @@ namespace CS2Prototype.Network.UGS.Security
         {
             lock (_lock)
             {
-                _defaultRule = rule;
+                _defaultRule = new NetworkRateLimitRule(rule.Burst, rule.RefillPerSecond);
                 _hasDefaultRule = true;
             }
         }
@@ -173,7 +174,7 @@ namespace CS2Prototype.Network.UGS.Security
                     rule = _defaultRule;
                 }
 
-                string key = MakeKey(peerId, action);
+                var key = (peerId, action);
                 if (!_buckets.TryGetValue(key, out BucketState state))
                 {
                     state = new BucketState
@@ -193,9 +194,9 @@ namespace CS2Prototype.Network.UGS.Security
                     return new NetworkRateLimitDecision(true, peerId, action, state.Violations, 0d);
                 }
 
-                state.Violations++;
+                if (state.Violations < int.MaxValue) state.Violations++;
                 double deficit = cost - state.Tokens;
-                double retryAfterSeconds = rule.RefillPerSecond > 0d ? deficit / rule.RefillPerSecond : double.PositiveInfinity;
+                double retryAfterSeconds = cost <= rule.Burst ? deficit / rule.RefillPerSecond : double.PositiveInfinity;
                 return new NetworkRateLimitDecision(false, peerId, action, state.Violations, retryAfterSeconds);
             }
         }
@@ -210,7 +211,7 @@ namespace CS2Prototype.Network.UGS.Security
 
             lock (_lock)
             {
-                return _buckets.TryGetValue(MakeKey(peerId, action), out BucketState state) ? state.Violations : 0;
+                return _buckets.TryGetValue((peerId, action), out BucketState state) ? state.Violations : 0;
             }
         }
 
@@ -220,18 +221,17 @@ namespace CS2Prototype.Network.UGS.Security
         public void ResetPeer(string peerId)
         {
             peerId = peerId ?? string.Empty;
-            string prefix = peerId + "\n";
 
             lock (_lock)
             {
                 if (_buckets.Count == 0) return;
 
-                List<string> keysToRemove = null;
-                foreach (KeyValuePair<string, BucketState> pair in _buckets)
+                List<(string Peer, string Action)> keysToRemove = null;
+                foreach (var pair in _buckets)
                 {
-                    if (pair.Key.StartsWith(prefix, StringComparison.Ordinal))
+                    if (string.Equals(pair.Key.Peer, peerId, StringComparison.Ordinal))
                     {
-                        keysToRemove ??= new List<string>();
+                        keysToRemove ??= new List<(string Peer, string Action)>();
                         keysToRemove.Add(pair.Key);
                     }
                 }
@@ -262,19 +262,20 @@ namespace CS2Prototype.Network.UGS.Security
         /// </summary>
         public int PruneStaleBuckets(double idleSeconds)
         {
+            if (double.IsNaN(idleSeconds) || double.IsPositiveInfinity(idleSeconds)) return 0;
             if (idleSeconds < 0d) idleSeconds = 0d;
             long nowTicks = _ticksProvider();
-            long idleTicks = (long)(idleSeconds * _tickFrequency);
+            double idleTicks = idleSeconds * _tickFrequency;
 
             lock (_lock)
             {
                 if (_buckets.Count == 0) return 0;
 
-                List<string> keysToRemove = null;
-                foreach (KeyValuePair<string, BucketState> pair in _buckets)
+                List<(string Peer, string Action)> keysToRemove = null;
+                foreach (var pair in _buckets)
                 {
                     BucketState state = pair.Value;
-                    long elapsedTicks = nowTicks - state.LastTicks;
+                    double elapsedTicks = (double)nowTicks - state.LastTicks;
                     if (elapsedTicks < idleTicks) continue;
                     if (state.Violations != 0) continue;
 
@@ -284,7 +285,7 @@ namespace CS2Prototype.Network.UGS.Security
                         if (state.Tokens < rule.Burst) continue;
                     }
 
-                    keysToRemove ??= new List<string>();
+                    keysToRemove ??= new List<(string Peer, string Action)>();
                     keysToRemove.Add(pair.Key);
                 }
 
@@ -299,11 +300,9 @@ namespace CS2Prototype.Network.UGS.Security
             }
         }
 
-        private bool TryGetRuleForKey(string key, out NetworkRateLimitRule rule)
+        private bool TryGetRuleForKey((string Peer, string Action) key, out NetworkRateLimitRule rule)
         {
-            int separatorIndex = key.IndexOf('\n');
-            string action = separatorIndex >= 0 && separatorIndex + 1 < key.Length ? key.Substring(separatorIndex + 1) : string.Empty;
-            if (_rules.TryGetValue(action, out rule))
+            if (_rules.TryGetValue(key.Action, out rule))
             {
                 return true;
             }
@@ -320,7 +319,7 @@ namespace CS2Prototype.Network.UGS.Security
 
         private void Refill(BucketState state, NetworkRateLimitRule rule, long nowTicks)
         {
-            long elapsedTicks = nowTicks - state.LastTicks;
+            double elapsedTicks = (double)nowTicks - state.LastTicks;
             if (elapsedTicks <= 0)
             {
                 if (state.Tokens > rule.Burst) state.Tokens = rule.Burst;
@@ -332,9 +331,5 @@ namespace CS2Prototype.Network.UGS.Security
             state.LastTicks = nowTicks;
         }
 
-        private static string MakeKey(string peerId, string action)
-        {
-            return peerId + "\n" + action;
-        }
     }
 }
