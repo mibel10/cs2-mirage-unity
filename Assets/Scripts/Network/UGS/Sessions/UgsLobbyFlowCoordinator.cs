@@ -7,6 +7,7 @@ using CS2Prototype.Network.UGS.Auth;
 using CS2Prototype.Network.UGS.Core;
 using CS2Prototype.Network.UGS.Matchmaking;
 using CS2Prototype.UI.UGS;
+using CS2Prototype.Multiplayer;
 
 namespace CS2Prototype.Network.UGS.Sessions
 {
@@ -38,6 +39,7 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         private CancellationTokenSource _pollCts;
         private UgsMatchmakerAssignment _pendingAssignment;
+        private int _searchEpoch;
         private string _activeQueueId = string.Empty;
 
         private void Awake()
@@ -167,8 +169,8 @@ namespace CS2Prototype.Network.UGS.Sessions
                     MaxPlayers = s.MaxPlayers,
                     IsPrivate = s.IsPrivate,
                     HasPassword = s.HasPassword,
-                    PingMs = 0,
-                    Region = "auto"
+                    PingMs = -1,
+                    Region = string.Empty
                 });
             }
 
@@ -220,39 +222,65 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         public async Task StartMatchmakingAsync(string queueId)
         {
-            CancelPolling();
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected)
+            {
+                matchmakingPanelController?.SetFailed("No modo EAC, use uma sala protegida por código Relay.");
+                return;
+            }
+            if (_pollCts != null || _matchmakerService.HasActiveTicket) return;
+            int epoch = ++_searchEpoch;
+            _pollCts = new CancellationTokenSource();
+            var token = _pollCts.Token;
             _activeQueueId = string.IsNullOrWhiteSpace(queueId) ? UgsQueueIds.Competitive5v5 : queueId.Trim();
 
             if (!UgsBootstrap.IsInitialized)
                 await UgsBootstrap.InitializeAsync();
+            if (epoch != _searchEpoch) return;
             if (!_authService.IsSignedIn)
                 await _authService.SignInAnonymouslyAsync();
-
+            if (epoch != _searchEpoch) return;
             if (!_authService.IsSignedIn)
             {
-                matchmakingPanelController?.SetFailed("Authentication required before matchmaking.");
+                matchmakingPanelController?.SetFailed("Não foi possível autenticar na Unity. Confira a conexão e tente novamente.");
+                CancelPolling();
                 return;
             }
 
             int maxPing = matchmakingPanelController != null ? matchmakingPanelController.MaxPing : 80;
             var attributes = new Dictionary<string, object> { ["maxPingMs"] = maxPing };
 
+            _qosService.SetMaxPingFilter(maxPing);
+            var quality = await _qosService.MeasureAsync();
+            if (epoch != _searchEpoch) return;
+            var best = quality?.Success == true ? quality.Regions.Find(x => x.RegionId == quality.SelectedRegionId) : null;
+            if (best != null)
+                matchmakingPanelController?.SetStatusMessage($"Busca aberta • Relay {best.RegionId}: {best.AverageLatencyMs} ms medidos");
+            else
+                matchmakingPanelController?.SetStatusMessage("Busca aberta • latência de região indisponível");
             matchmakingBridge?.StartMatchmaking("CT", "mirage");
             UgsMatchmakerTicketResult ticket = await _matchmakerService.CreateTicketAsync(_activeQueueId, _authService.PlayerId, attributes);
+            if (epoch != _searchEpoch)
+            {
+                if (ticket?.Success == true) await _matchmakerService.CancelTicketAsync();
+                return;
+            }
             if (ticket == null || !ticket.Success)
             {
-                matchmakingPanelController?.SetFailed(ticket?.Error ?? "Failed to create matchmaking ticket.");
-                matchmakingBridge?.CancelMatchmaking(ticket?.Error);
+                const string error = "Não foi possível iniciar a busca. Confira a conexão e a disponibilidade da fila.";
+                matchmakingPanelController?.SetFailed(error);
+                matchmakingBridge?.CancelMatchmaking(error);
+                CancelPolling();
                 return;
             }
 
-            _pollCts = new CancellationTokenSource();
-            _ = PollTicketLoopAsync(ticket.TicketId, _pollCts.Token);
+            _ = PollTicketLoopAsync(ticket.TicketId, token);
         }
 
         public async Task CancelMatchmakingAsync()
         {
             CancelPolling();
+            _pendingAssignment = null;
+            matchFoundPanelController?.Hide();
             if (_matchmakerService.HasActiveTicket)
                 await _matchmakerService.CancelTicketAsync();
 
@@ -263,51 +291,75 @@ namespace CS2Prototype.Network.UGS.Sessions
         {
             while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(2000, ct);
-                if (ct.IsCancellationRequested) return;
+                try { await Task.Delay(2000, ct); }
+                catch (OperationCanceledException) { return; }
 
                 UgsMatchmakerTicketStatusResult status = await _matchmakerService.GetTicketStatusAsync(ticketId);
+                if (ct.IsCancellationRequested) return;
                 if (status == null || !status.Success)
                     continue;
 
                 if (status.Status == UgsMatchmakerTicketStatus.Found && status.Assignment != null)
                 {
                     _pendingAssignment = status.Assignment;
-                    matchmakingPanelController?.SetMatchFound("Match found! Accept to join.");
                     if (matchFoundPanelController != null)
                     {
+                        matchmakingPanelController?.SetMatchFound("Partida encontrada. Confirme sua entrada.");
                         matchFoundPanelController.gameObject.SetActive(true);
-                        matchFoundPanelController.Show(1, 2, 10f);
+                        matchFoundPanelController.Show(0, 1, 10f);
                     }
                     else
                     {
-                        HandleMatchAccepted();
+                        await CancelMatchmakingAsync();
+                        matchmakingPanelController?.SetFailed("Confirmação indisponível nesta tela. Nenhuma entrada automática.");
                     }
                     return;
                 }
 
                 if (status.Status == UgsMatchmakerTicketStatus.Failed || status.Status == UgsMatchmakerTicketStatus.Timeout)
                 {
-                    matchmakingPanelController?.SetFailed($"Matchmaking {status.Status}.");
-                    matchmakingBridge?.CancelMatchmaking(status.Status.ToString());
+                    string message = status.Status == UgsMatchmakerTicketStatus.Timeout
+                        ? "A busca expirou sem encontrar uma partida." : "A fila não pôde concluir a busca.";
+                    matchmakingPanelController?.SetFailed(message);
+                    matchmakingBridge?.CancelMatchmaking(message);
+                    CancelPolling();
                     return;
                 }
             }
         }
 
-        private void HandleMatchAccepted()
+        private async void HandleMatchAccepted()
         {
-            if (_pendingAssignment == null) return;
-
-            var foundData = new MatchFoundData
-            {
-                MatchId = _pendingAssignment.MatchId,
-                Team = "CT",
-                MapId = "mirage"
-            };
-
-            matchmakingBridge?.NotifyMatchFound(foundData);
+            var assignment = _pendingAssignment;
+            if (assignment == null || _pollCts == null) return;
             _pendingAssignment = null;
+            var ct = _pollCts.Token;
+            try
+            {
+                for (int remaining = 3; remaining > 0; --remaining)
+                {
+                    matchFoundPanelController?.SetStatus($"Entrada confirmada • conectando em {remaining}…");
+                    await Task.Delay(1000, ct);
+                }
+                if (ct.IsCancellationRequested) return;
+                matchFoundPanelController?.Hide();
+
+                // This Unity client speaks the legacy invite protocol. Do not start a
+                // local match or report success for an unsupported Multiplay endpoint.
+                var manager = OnlineMultiplayerManager.Instance;
+                if (manager == null || string.IsNullOrWhiteSpace(assignment.ConnectionString) ||
+                    !OnlineMultiplayerManager.TryParseInviteCode(assignment.ConnectionString, out _, out _))
+                {
+                    await CancelMatchmakingAsync();
+                    matchmakingPanelController?.SetFailed("A fila não entregou um convite compatível. Nenhuma partida foi iniciada.");
+                    return;
+                }
+                matchmakingPanelController?.SetConnecting("Conectando ao anfitrião...");
+                manager.JoinByCodeAsync(assignment.ConnectionString, _authService.DisplayName,
+                    matchmakingBridge?.LastMatchmakingTeam ?? "CT");
+                await CancelMatchmakingAsync();
+            }
+            catch (OperationCanceledException) { }
         }
 
         private void HandleMatchDeclined()
@@ -318,6 +370,7 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         private void CancelPolling()
         {
+            _searchEpoch++;
             if (_pollCts != null)
             {
                 _pollCts.Cancel();

@@ -26,6 +26,9 @@ namespace CS2Prototype.Weapons
             public WeaponDefinition def;
             public int magAmmo;
             public int reserveAmmo;
+            public int stamp;
+            public bool used;
+            public float nextFireTime;
             public GameObject viewModel;
         }
 
@@ -33,9 +36,14 @@ namespace CS2Prototype.Weapons
         private int _activeSlot = 1;
         private int _lastSlot = 2;
         private float _nextFireTime;
-        private float _equipReadyTime;
+        private float _equipReadyTime, _equipStartedTime;
+        private int _instanceStamp, _burstRemaining;
+        private bool _burstPreferred;
+        private WeaponInstance _reloadOwner;
+        private float _reloadStarted, _reloadCommitAt, _reloadEnd;
+        private bool _reloadCommitted;
         private int _sprayIndex;
-        private float _lastShotTime;
+        private float _lastShotTime = float.NegativeInfinity;
         private float _recoilBloom;
         private bool _isReloading;
         private int _scopeLevel;
@@ -66,6 +74,46 @@ namespace CS2Prototype.Weapons
 
         private WeaponInstance ActiveWeapon => _slots[_activeSlot];
         public string ActiveWeaponDisplayName => ActiveWeapon != null ? ActiveWeapon.def.displayName : "Glock-18";
+        public bool FirstShotReady => _canShoot && ActiveWeapon != null && !ActiveWeapon.def.isMelee &&
+            !_isReloading && _burstRemaining == 0 && ActiveWeapon.magAmmo > 0 &&
+            Time.time >= _equipReadyTime && Time.time >= _nextFireTime &&
+            _sprayIndex == 0 && _recoilBloom <= 0.015f &&
+            (_movement == null || (_movement.IsPhysicallyGrounded && _movement.MovementInaccuracyFactor <= 0.01f)) &&
+            (!ActiveWeapon.def.hasScope || _scopeLevel != 0);
+        public WeaponFireMode CurrentFireMode => ActiveWeapon != null
+            ? ResolveFireMode(ActiveWeapon.def) : WeaponFireMode.SemiAuto;
+        public float EquipProgress => ActiveWeapon == null ? 0f :
+            Mathf.InverseLerp(_equipStartedTime, _equipReadyTime, Time.time);
+        public float ReloadProgress => _isReloading ?
+            Mathf.InverseLerp(_reloadStarted, _reloadEnd, Time.time) : 0f;
+
+        private WeaponFireMode ResolveFireMode(WeaponDefinition weapon)
+        {
+            if (weapon.id == WeaponId.Glock) return _burstPreferred ? WeaponFireMode.Burst : WeaponFireMode.SemiAuto;
+            return weapon.fireMode == WeaponFireMode.SemiAuto && weapon.isAutomatic
+                ? WeaponFireMode.Automatic : weapon.fireMode;
+        }
+
+        public bool HasWeaponInSlot(WeaponSlot slot) =>
+            (int)slot >= 0 && (int)slot < _slots.Length && _slots[(int)slot] != null;
+
+        public int PurchaseStampIfUnused(WeaponId id)
+        {
+            int slot = (int)WeaponDatabase.GetDefinition(id).slot;
+            WeaponInstance inst = _slots[slot];
+            return inst != null && inst.def.id == id && !inst.used ? inst.stamp : 0;
+        }
+
+        public bool TryReturnUnused(WeaponId id, int stamp)
+        {
+            if (stamp == 0 || PurchaseStampIfUnused(id) != stamp) return false;
+            WeaponSlot slot = WeaponDatabase.GetDefinition(id).slot;
+            ClearSlot(slot);
+            if (_activeSlot == (int)slot)
+                EquipSlot(_slots[0] != null ? 0 : _slots[1] != null ? 1 : 2);
+            UpdateHUD();
+            return true;
+        }
 
         private void Awake()
         {
@@ -90,6 +138,12 @@ namespace CS2Prototype.Weapons
             ApplyViewModelHand();
             EnsureDefaultLoadout();
             UpdateHUD();
+        }
+
+        private void OnDisable()
+        {
+            CancelReload();
+            _burstRemaining = 0;
         }
 
         private void OnDestroy()
@@ -136,6 +190,7 @@ namespace CS2Prototype.Weapons
 
             HandleWeaponSwitching();
             HandleDropAndPickup();
+            AdvanceReload();
             HandleInspectInput();
             HandleScope();
             HandleReloadInput();
@@ -145,8 +200,14 @@ namespace CS2Prototype.Weapons
 
         public void SetCanShoot(bool allowed)
         {
+            if (_canShoot == allowed) return;
             _canShoot = allowed;
-            if (!allowed && _scopeLevel > 0) SetScopeLevel(0);
+            if (!allowed)
+            {
+                _burstRemaining = 0;
+                CancelReload();
+                if (_scopeLevel > 0) SetScopeLevel(0);
+            }
         }
 
         public void EnsureDefaultLoadout()
@@ -165,6 +226,7 @@ namespace CS2Prototype.Weapons
 
         public void RefillAllAmmo()
         {
+            CancelReload();
             foreach (var inst in _slots)
             {
                 if (inst == null || inst.def.isMelee) continue;
@@ -186,6 +248,7 @@ namespace CS2Prototype.Weapons
                 def = def,
                 magAmmo = def.magazineSize,
                 reserveAmmo = def.maxReserveAmmo,
+                stamp = ++_instanceStamp,
                 viewModel = CreateProceduralViewModel(def)
             };
 
@@ -206,6 +269,7 @@ namespace CS2Prototype.Weapons
         private void ClearSlot(WeaponSlot slot)
         {
             int idx = (int)slot;
+            if (_reloadOwner != null && ReferenceEquals(_reloadOwner, _slots[idx])) CancelReload();
             if (_slots[idx] != null && _slots[idx].viewModel != null)
             {
                 Destroy(_slots[idx].viewModel);
@@ -220,16 +284,19 @@ namespace CS2Prototype.Weapons
             if (_activeSlot != slotIdx) _lastSlot = _activeSlot;
 
             ResetHitStop();
-            StopAllCoroutines();
-            _isReloading = false;
-            _hud?.SetReloading(false);
+            CancelReload();
+            _burstRemaining = 0;
             _sprayIndex = 0;
             _recoilBloom = 0f;
+            _lastShotTime = float.NegativeInfinity;
             _inspectTimer = 0f;
             SetScopeLevel(0);
 
             _activeSlot = slotIdx;
-            _equipReadyTime = Time.time + (ActiveWeapon != null ? DrawTimeCalculator.Calculate(ActiveWeapon.def) : 0.35f);
+            _equipStartedTime = Time.time;
+            _equipReadyTime = _equipStartedTime + DrawTimeCalculator.Calculate(ActiveWeapon.def);
+            _nextFireTime = ActiveWeapon.nextFireTime;
+            _audio?.PlaySound(SoundType.WeaponEquip, 0.50f);
             if (weaponHolder != null)
             {
                 weaponHolder.localPosition = _holderBasePos + new Vector3(0f, -0.18f, -0.04f);
@@ -254,9 +321,9 @@ namespace CS2Prototype.Weapons
 
         private void HandleWeaponSwitching()
         {
-            if (KeybindManager.GetKeyDown(GameAction.Slot1) && _slots[0] != null) EquipSlot(0);
-            if (KeybindManager.GetKeyDown(GameAction.Slot2) && _slots[1] != null) EquipSlot(1);
-            if (KeybindManager.GetKeyDown(GameAction.Slot3) && _slots[2] != null) EquipSlot(2);
+            if (KeybindManager.GetKeyDown(GameAction.Slot1) && _activeSlot != 0 && _slots[0] != null) EquipSlot(0);
+            if (KeybindManager.GetKeyDown(GameAction.Slot2) && _activeSlot != 1 && _slots[1] != null) EquipSlot(1);
+            if (KeybindManager.GetKeyDown(GameAction.Slot3) && _activeSlot != 2 && _slots[2] != null) EquipSlot(2);
 
             if (CrossPlatformInput.GetQuickSwitchDown())
             {
@@ -270,7 +337,7 @@ namespace CS2Prototype.Weapons
                     for (int step = 1; step <= _slots.Length; step++)
                     {
                         int cand = (_activeSlot + step) % _slots.Length;
-                        if (_slots[cand] != null) { EquipSlot(cand); break; }
+                        if (cand != _activeSlot && _slots[cand] != null) { EquipSlot(cand); break; }
                     }
                 }
             }
@@ -285,7 +352,7 @@ namespace CS2Prototype.Weapons
                     for (int step = 1; step <= _slots.Length; step++)
                     {
                         int candidate = (_activeSlot + dir * step + _slots.Length * 2) % _slots.Length;
-                        if (_slots[candidate] != null)
+                        if (candidate != _activeSlot && _slots[candidate] != null)
                         {
                             EquipSlot(candidate);
                             break;
@@ -361,7 +428,7 @@ namespace CS2Prototype.Weapons
             Vector3 throwVel = (playerCamera != null ? playerCamera.transform.forward : transform.forward) * 5.2f + Vector3.up * 1.6f;
 
             DroppedWeapon.Spawn(def.id, ActiveWeapon.magAmmo, ActiveWeapon.reserveAmmo, dropOrigin, throwVel);
-            _audio?.PlaySound(SoundType.WeaponDropPickup, 0.8f);
+            _audio?.PlaySound(SoundType.WeaponDrop, 0.8f);
             _hud?.ShowWarningToast($"DROPPED {def.displayName.ToUpper()}", new Color(0.95f, 0.75f, 0.25f));
 
             ClearSlot(def.slot);
@@ -390,11 +457,12 @@ namespace CS2Prototype.Weapons
             GiveWeapon(dropped.weaponId, true);
             if (_slots[targetSlot] != null)
             {
-                _slots[targetSlot].magAmmo = dropped.magAmmo;
-                _slots[targetSlot].reserveAmmo = dropped.reserveAmmo;
+                _slots[targetSlot].used = true;
+                _slots[targetSlot].magAmmo = Mathf.Clamp(dropped.magAmmo, 0, def.magazineSize);
+                _slots[targetSlot].reserveAmmo = Mathf.Clamp(dropped.reserveAmmo, 0, def.maxReserveAmmo);
             }
 
-            _audio?.PlaySound(SoundType.WeaponDropPickup, 0.9f);
+            _audio?.PlaySound(SoundType.WeaponPickup, 0.9f);
             _hud?.ShowWarningToast($"PICKED UP {def.displayName.ToUpper()}", new Color(0.35f, 0.95f, 0.55f));
             Destroy(dropped.gameObject);
             UpdateHUD();
@@ -402,7 +470,17 @@ namespace CS2Prototype.Weapons
 
         private void HandleScope()
         {
-            if (ActiveWeapon == null || !ActiveWeapon.def.hasScope || _isReloading) return;
+            if (ActiveWeapon == null || _isReloading || Time.time < _equipReadyTime) return;
+            if (ActiveWeapon.def.id == WeaponId.Glock)
+            {
+                if (_burstRemaining == 0 && CrossPlatformInput.GetAltFireDown())
+                {
+                    _burstPreferred = !_burstPreferred;
+                    _hud?.ShowWarningToast(_burstPreferred ? "RAJADA DE 3" : "TIRO ÚNICO", Color.white);
+                }
+                return;
+            }
+            if (!ActiveWeapon.def.hasScope) return;
 
             if (CrossPlatformInput.GetAltFireDown())
             {
@@ -436,76 +514,105 @@ namespace CS2Prototype.Weapons
 
         private void HandleReloadInput()
         {
-            if (ActiveWeapon == null || _isReloading || ActiveWeapon.def.isMelee) return;
-
-            if (CrossPlatformInput.GetReloadDown() &&
-                ActiveWeapon.magAmmo < ActiveWeapon.def.magazineSize &&
-                ActiveWeapon.reserveAmmo > 0)
-            {
-                _inspectTimer = 0f;
-                StartCoroutine(ReloadRoutine());
-            }
+            if (Time.time >= _equipReadyTime && CrossPlatformInput.GetReloadDown()) BeginReload();
         }
 
-        private IEnumerator ReloadRoutine()
+        private void BeginReload()
         {
+            var inst = ActiveWeapon;
+            if (inst == null || _isReloading || inst.def.isMelee ||
+                inst.magAmmo >= inst.def.magazineSize || inst.reserveAmmo <= 0) return;
+
+            _reloadOwner = inst;
+            _reloadCommitted = false;
+            inst.used = true;
+            _burstRemaining = 0;
+            _inspectTimer = 0f;
             _isReloading = true;
+            _reloadStarted = Time.time;
+            float duration = Mathf.Max(0.10f, inst.def.reloadTime);
+            _reloadCommitAt = _reloadStarted + duration * (inst.def.hasScope ? 0.78f : inst.def.slot == WeaponSlot.Secondary ? 0.68f : 0.73f);
+            _reloadEnd = _reloadStarted + duration;
             SetScopeLevel(0);
-            _audio?.PlaySound(SoundType.Reload, 0.8f);
+            _audio?.PlaySound(SoundType.Reload, 0.65f);
             _hud?.SetReloading(true);
+        }
 
-            yield return new WaitForSeconds(ActiveWeapon.def.reloadTime);
-
-            if (ActiveWeapon != null)
+        private void AdvanceReload()
+        {
+            if (!_isReloading) return;
+            var inst = _reloadOwner;
+            if (inst == null || !ReferenceEquals(ActiveWeapon, inst))
             {
-                int needed = ActiveWeapon.def.magazineSize - ActiveWeapon.magAmmo;
-                int taken = Mathf.Min(needed, ActiveWeapon.reserveAmmo);
-                ActiveWeapon.magAmmo += taken;
-                ActiveWeapon.reserveAmmo -= taken;
+                CancelReload();
+                return;
             }
 
+            if (!_reloadCommitted && Time.time >= _reloadCommitAt)
+            {
+                _reloadCommitted = true;
+                int transfer = Mathf.Clamp(inst.def.magazineSize - inst.magAmmo, 0, Mathf.Max(0, inst.reserveAmmo));
+                inst.magAmmo += transfer;
+                inst.reserveAmmo -= transfer;
+                _audio?.PlaySound(SoundType.ReloadSeat, 0.75f);
+                UpdateHUD();
+            }
+
+            if (Time.time >= _reloadEnd) CancelReload();
+        }
+
+        private void CancelReload()
+        {
+            _reloadOwner = null;
+            _reloadCommitted = false;
+            if (!_isReloading) return;
             _isReloading = false;
             _hud?.SetReloading(false);
-            UpdateHUD();
         }
 
         private void HandleFiring()
         {
-            if (ActiveWeapon == null || _isReloading || Time.time < _equipReadyTime) return;
+            if (ActiveWeapon == null || playerCamera == null || _isReloading || Time.time < _equipReadyTime) return;
 
             if (ActiveWeapon.def.isMelee)
             {
                 bool lightSlash = CrossPlatformInput.GetFireDown();
                 bool heavyStab = CrossPlatformInput.GetAltFireDown();
-                if ((lightSlash || heavyStab) && Time.time >= _nextFireTime)
-                {
-                    FireMelee(heavyStab);
-                }
+                if ((lightSlash || heavyStab) && Time.time >= _nextFireTime) FireMelee(heavyStab);
                 return;
             }
 
-            bool trigger = ActiveWeapon.def.isAutomatic
-                ? CrossPlatformInput.GetFireHeld()
-                : CrossPlatformInput.GetFireDown();
-
-            if (!trigger || Time.time < _nextFireTime) return;
+            if (Time.time < _nextFireTime) return;
+            WeaponFireMode mode = CurrentFireMode;
+            bool trigger = mode == WeaponFireMode.Automatic || mode == WeaponFireMode.Fanning
+                ? CrossPlatformInput.GetFireHeld() : CrossPlatformInput.GetFireDown();
+            if (mode == WeaponFireMode.Burst)
+            {
+                if (trigger && _burstRemaining == 0) _burstRemaining = 3;
+                trigger = _burstRemaining > 0;
+            }
+            if (!trigger) return;
 
             if (ActiveWeapon.magAmmo <= 0)
             {
-                _nextFireTime = Time.time + 0.25f;
+                _burstRemaining = 0;
+                _nextFireTime = ActiveWeapon.nextFireTime = Time.time + 0.25f;
                 _audio?.PlaySound(SoundType.DryFire, 0.6f);
-                if (ActiveWeapon.reserveAmmo > 0) StartCoroutine(ReloadRoutine());
+                BeginReload();
                 return;
             }
 
-            FireWeapon();
+            if (mode == WeaponFireMode.Burst) _burstRemaining--;
+            FireWeapon(mode);
+            if (ActiveWeapon.magAmmo == 0) _burstRemaining = 0;
         }
 
         private void FireMelee(bool heavyStab)
         {
             WeaponDefinition def = ActiveWeapon.def;
             _inspectTimer = 0f;
-            _nextFireTime = Time.time + (heavyStab ? 0.85f : 0.42f);
+            ActiveWeapon.used = true;
+            _nextFireTime = ActiveWeapon.nextFireTime = Time.time + (heavyStab ? 0.85f : 0.42f);
             _audio?.PlaySound(SoundType.KnifeSlash, 0.85f);
 
             if (weaponHolder != null)
@@ -513,7 +620,7 @@ namespace CS2Prototype.Weapons
                 weaponHolder.localPosition = _holderBasePos + new Vector3(-0.08f, -0.02f, 0.16f);
             }
 
-            Ray ray = new Ray(playerCamera.transform.position, playerCamera.transform.forward);
+            Ray ray = new Ray(playerCamera.transform.position, AimRotation * Vector3.forward);
             if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox, out RemoteHitbox remoteHitbox))
             {
                 if (hitbox != null)
@@ -545,12 +652,17 @@ namespace CS2Prototype.Weapons
             }
         }
 
-        private void FireWeapon()
+        private Quaternion AimRotation => _movement != null ? _movement.AimRotation : playerCamera.transform.rotation;
+
+        private void FireWeapon(WeaponFireMode mode)
         {
             WeaponDefinition def = ActiveWeapon.def;
             _inspectTimer = 0f;
             ActiveWeapon.magAmmo--;
-            _nextFireTime = Time.time + (1f / def.fireRate);
+            ActiveWeapon.used = true;
+            float cadence = 1f / Mathf.Max(0.1f, def.fireRate);
+            if (mode == WeaponFireMode.Burst) cadence *= _burstRemaining > 0 ? 0.44f : 2.2f;
+            _nextFireTime = ActiveWeapon.nextFireTime = Time.time + cadence;
             _lastShotTime = Time.time;
 
             _audio?.PlaySound(def.fireSound, 0.85f);
@@ -561,12 +673,13 @@ namespace CS2Prototype.Weapons
 
             float moveFactor = _movement != null ? _movement.MovementInaccuracyFactor : 0f;
             float baseSpread = (def.hasScope && _scopeLevel == 0) ? def.unscopedSpread : def.standingSpread;
-            if (_movement != null && _movement.IsCrouching && _movement.IsGrounded)
+            if (_movement != null && _movement.IsCrouching && _movement.IsPhysicallyGrounded)
             {
                 baseSpread *= def.crouchSpreadMultiplier;
             }
 
-            float airPenalty = (_movement != null && !_movement.IsGrounded) ? def.airSpreadPenalty : 0f;
+            float airPenalty = (_movement != null && !_movement.IsPhysicallyGrounded) ? def.airSpreadPenalty : 0f;
+            if (airPenalty > 0f) moveFactor = 0f; // the airborne penalty already covers this state
             float totalSpreadDeg = baseSpread + (moveFactor * def.moveSpreadPenalty) + airPenalty + _recoilBloom;
 
             Vector2 sprayAngle = Vector2.zero;
@@ -577,8 +690,9 @@ namespace CS2Prototype.Weapons
                 _sprayIndex++;
             }
 
-            Vector3 shotDir = CalculateSpreadDirection(playerCamera.transform.forward, totalSpreadDeg, sprayAngle);
+            Vector3 shotDir = CalculateSpreadDirection(AimRotation, totalSpreadDeg, sprayAngle);
             Ray ray = new Ray(playerCamera.transform.position, shotDir);
+            GrenadeSmoke.DisplaceShot(ray.origin, ray.direction, def.range);
             Vector3 tracerStart = weaponHolder != null
                 ? weaponHolder.TransformPoint(new Vector3(0f, 0.03f, 0.45f))
                 : playerCamera.transform.position + playerCamera.transform.forward * 0.5f;
@@ -643,7 +757,8 @@ namespace CS2Prototype.Weapons
                 : 0f;
             float yawKick = patternYawKick + Random.Range(-def.recoilYawVariance, def.recoilYawVariance);
             _movement?.AddRecoilKick(def.recoilPitch, yawKick);
-            _recoilBloom = Mathf.Min(_recoilBloom + def.recoilBloomPerShot, def.maxRecoilBloom);
+            float bloom = mode == WeaponFireMode.Fanning ? 1.25f : 1f;
+            _recoilBloom = Mathf.Min(_recoilBloom + def.recoilBloomPerShot * bloom, def.maxRecoilBloom);
 
             if (weaponHolder != null)
             {
@@ -823,7 +938,7 @@ namespace CS2Prototype.Weapons
             }
         }
 
-        private Vector3 CalculateSpreadDirection(Vector3 forward, float spreadDeg, Vector2 sprayOffsetDeg)
+        private static Vector3 CalculateSpreadDirection(Quaternion aim, float spreadDeg, Vector2 sprayOffsetDeg)
         {
             // CS2-style circular Gaussian-weighted spread cone (instead of uniform square)
             float angle = Random.Range(0f, Mathf.PI * 2f);
@@ -831,21 +946,18 @@ namespace CS2Prototype.Weapons
             float yaw = Mathf.Cos(angle) * radius + sprayOffsetDeg.x;
             float pitch = Mathf.Sin(angle) * radius - sprayOffsetDeg.y;
 
-            Quaternion rot = Quaternion.AngleAxis(yaw, playerCamera.transform.up) *
-                             Quaternion.AngleAxis(pitch, playerCamera.transform.right);
-            return (rot * forward).normalized;
+            return (aim * Quaternion.Euler(pitch, yaw, 0f) * Vector3.forward).normalized;
         }
 
         private void RecoverRecoil()
         {
             if (ActiveWeapon == null) return;
-            float rec = ActiveWeapon.def.recoilRecoverySpeed * Time.deltaTime;
-            _recoilBloom = Mathf.MoveTowards(_recoilBloom, 0f, rec);
-
-            if (Time.time - _lastShotTime > ActiveWeapon.def.sprayResetDelay)
-            {
-                _sprayIndex = Mathf.Max(0, Mathf.FloorToInt(Mathf.MoveTowards(_sprayIndex, 0f, 28f * Time.deltaTime)));
-            }
+            float sinceShot = Time.time - _lastShotTime;
+            float hold = ActiveWeapon.def.sprayResetDelay;
+            if (sinceShot < hold) return;
+            _sprayIndex = 0;
+            float dt = Mathf.Min(Time.deltaTime, sinceShot - hold);
+            _recoilBloom = Mathf.MoveTowards(_recoilBloom, 0f, ActiveWeapon.def.recoilRecoverySpeed * dt);
         }
 
         private void AnimateViewModel()
@@ -864,11 +976,29 @@ namespace CS2Prototype.Weapons
                 );
             }
 
-            Vector3 targetPos = _isReloading
-                ? _holderBasePos + new Vector3(0f, -0.22f, 0.05f)
-                : _holderBasePos + bobOffset;
-
+            Vector3 targetPos = _holderBasePos + bobOffset;
             Quaternion targetRot = _holderBaseRot;
+            if (_isReloading)
+            {
+                float progress = ReloadProgress;
+                float dip = Mathf.Sin(progress * Mathf.PI);
+                bool pistol = _reloadOwner.def.slot == WeaponSlot.Secondary;
+                targetPos += new Vector3(0f, -(pistol ? 0.16f : 0.22f) * dip, 0.05f * dip);
+                targetRot *= Quaternion.Euler((pistol ? 24f : 15f) * dip, -10f * dip, (pistol ? 16f : -9f) * dip);
+            }
+            else if (EquipProgress < 1f)
+            {
+                float dip = 1f - Mathf.SmoothStep(0f, 1f, EquipProgress);
+                targetPos += new Vector3(0f, -0.18f * dip, -0.04f * dip);
+                targetRot *= Quaternion.Euler(20f * dip, 0f, 6f * dip);
+            }
+
+            if (_movement != null && !_isReloading)
+            {
+                Vector2 visual = _movement.VisualRecoil;
+                targetPos.z -= visual.x * 0.005f;
+                targetRot *= Quaternion.Euler(-visual.x, visual.y * 0.55f, -visual.y * 0.18f);
+            }
             if (_inspectTimer > 0f)
             {
                 _inspectTimer -= Time.deltaTime;
@@ -969,7 +1099,8 @@ namespace CS2Prototype.Weapons
         {
             if (_hud == null || ActiveWeapon == null) return;
             float moveFactor = _movement != null ? _movement.MovementInaccuracyFactor : 0f;
-            float gap = ActiveWeapon.def.isMelee ? 4f : (6f + moveFactor * 22f + _recoilBloom * 6f);
+            float gap = ActiveWeapon.def.isMelee ? 4f : FirstShotReady ? 4.5f
+                : 6f + moveFactor * 22f + _recoilBloom * 6f + (1f - EquipProgress) * 9f;
             _hud.SetCrosshairGap(gap, !ActiveWeapon.def.hasScope || _scopeLevel == 0);
         }
 

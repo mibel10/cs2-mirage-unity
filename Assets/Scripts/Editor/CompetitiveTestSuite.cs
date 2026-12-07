@@ -148,15 +148,29 @@ public static class CompetitiveTestSuite
 
     private static void TestNetworkTelemetryAndInviteCodeParsing()
     {
-        NetworkTelemetry tel = new NetworkTelemetry();
-        tel.Reset();
+        long clock = 0;
+        long milliseconds(int n) => n * System.Diagnostics.Stopwatch.Frequency / 1000;
+        NetworkTelemetry tel = new NetworkTelemetry(() => clock);
+        Assert(!tel.HasPingSample && !tel.HasPacketLossSample, "No telemetry fabricated before probes");
+        Assert(!tel.RecordPongReceived(999), "Unsolicited pong ignored");
         int[] latencies = { 20, 50, 100, 150 };
         for (int i = 0; i < latencies.Length; i++)
         {
-            tel.RecordPingSent();
-            tel.RecordPongReceived(latencies[i]);
+            tel.RecordPingSent(i);
+            clock += milliseconds(latencies[i]);
+            Assert(tel.RecordPongReceived(i) && !tel.RecordPongReceived(i), "Probe measured exactly once");
         }
-        Assert(tel.PingMs > 0f && tel.JitterMs > 0f, "Telemetry tracks RTT ping and jitter across 20/50/100/150ms");
+        Assert(tel.HasPingSample && tel.HasPacketLossSample && tel.PingMs > 0f && tel.JitterMs > 0f,
+            "Telemetry measures RTT and jitter over multiple successful probes");
+        Assert(tel.PacketLossPercent == 0f, "Successful probes do not count as loss");
+        tel.RecordPingSent(20);
+        Assert(tel.PacketLossPercent == 0f, "An in-flight probe is not a lost probe");
+        clock += milliseconds(5000);
+        tel.RecordPingSent(21);
+        Assert(Mathf.Approximately(tel.PacketLossPercent, 20f), "Only an expired probe counts toward loss");
+        tel.Reset();
+        Assert(!tel.HasPingSample && !tel.HasPacketLossSample && !tel.RecordPongReceived(21),
+            "Session reset discards previous measurements and outstanding probes");
 
         tel.SimulatedPacketLossPercent = 5f;
         int drops = 0;

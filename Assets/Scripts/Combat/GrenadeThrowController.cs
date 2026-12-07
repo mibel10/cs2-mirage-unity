@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using CS2Prototype.Audio;
 using CS2Prototype.Core;
@@ -11,201 +12,368 @@ namespace CS2Prototype.Combat
         public UtilityInventory inventory;
         public float throwForce = 14f;
         public Transform throwOrigin;
+        private GameManager game;
+        private BuyMenuController shop;
+        private MainMenuController menu;
+        private HealthSystem health;
+        private HUDController hud;
+        private ProceduralAudio audio;
+        private float nextNotice, nextThrow;
 
         private void Awake()
         {
-            if (inventory == null) inventory = new UtilityInventory();
+            inventory ??= new UtilityInventory();
+            health = GetComponent<HealthSystem>();
             if (throwOrigin == null)
-            {
-                Camera cam = GetComponentInChildren<Camera>();
-                if (cam != null) throwOrigin = cam.transform;
-            }
+                throwOrigin = GetComponentInChildren<Camera>()?.transform;
+        }
+
+        private void Start()
+        {
+            game = FindFirstObjectByType<GameManager>();
+            shop = FindFirstObjectByType<BuyMenuController>();
+            menu = FindFirstObjectByType<MainMenuController>();
+            hud = FindFirstObjectByType<HUDController>();
+            audio = FindFirstObjectByType<ProceduralAudio>();
         }
 
         private void Update()
         {
-            if (Time.timeScale == 0f) return;
-            var buyMenu = Object.FindFirstObjectByType<CS2Prototype.UI.BuyMenuController>();
-            if (buyMenu != null && buyMenu.IsOpen) return;
-
+            if (Time.timeScale == 0f || (menu != null && menu.IsInMenuOrPaused) ||
+                (shop != null && shop.IsOpen) || (health != null && health.IsDead))
+                return;
             if (Input.GetKeyDown(KeyCode.Alpha4) || Input.GetKeyDown(KeyCode.G)) TryThrow(UtilityType.Smoke);
-            if (Input.GetKeyDown(KeyCode.Alpha5)) TryThrow(UtilityType.Flash);
-            if (Input.GetKeyDown(KeyCode.Alpha6)) TryThrow(UtilityType.HE);
-            if (Input.GetKeyDown(KeyCode.Alpha7)) TryThrow(UtilityType.Molotov);
+            else if (Input.GetKeyDown(KeyCode.Alpha5)) TryThrow(UtilityType.Flash);
+            else if (Input.GetKeyDown(KeyCode.Alpha6)) TryThrow(UtilityType.HE);
+            else if (Input.GetKeyDown(KeyCode.Alpha7)) TryThrow(UtilityType.Molotov);
+        }
+
+        internal static float Strength(bool shortThrow, bool mediumThrow) => shortThrow ? 0.30f : mediumThrow ? 0.64f : 1f;
+
+        private void Notice(string message)
+        {
+            if (Time.unscaledTime < nextNotice) return;
+            nextNotice = Time.unscaledTime + 1f;
+            hud?.ShowWarningToast(message, new Color(1f, 0.85f, 0.2f));
         }
 
         private void TryThrow(UtilityType type)
         {
-            if (inventory == null) inventory = new UtilityInventory();
-            // Allow throw even if inventory empty in sandbox by giving one for test; in production enforce inventory
-            if (inventory.Count == 0 || !inventory.Use(type))
+            if (game == null || !game.CanPlayerFire || Time.time < nextThrow) return;
+            // No replication for utility trajectories/hazards exists in either multiplayer backend.
+            // Do not create client-only damage or sight blockers in online matches.
+            if (game.IsOnlineMatch)
             {
-                // fallback: allow in training/sandbox to show flow
-                // but still enforce if player has inventory items of other types? keep simple: try add/use
-                if (!inventory.CanAdd(type)) { /* continue */ }
+                Notice("Utilitários disponíveis no treino e nas partidas locais.");
+                return;
+            }
+            if (!game.IsTrainingMode && !inventory.Use(type))
+            {
+                Notice("Nenhum utilitário desse tipo.");
+                return;
             }
 
-            string callout = RadioCallouts.GetCallout(type);
-            HUDController hud = Object.FindFirstObjectByType<HUDController>();
-            if (hud != null) hud.ShowWarningToast(callout, new Color(1f, 0.85f, 0.2f));
-            ProceduralAudio audio = Object.FindFirstObjectByType<ProceduralAudio>();
+            nextThrow = Time.time + .32f;
+            float strength = Strength(Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt),
+                                      Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+            string style = strength < .4f ? "CURTO" : strength < .9f ? "MÉDIO" : "LONGO";
+            hud?.ShowWarningToast(RadioCallouts.GetCallout(type) + " • " + style, new Color(1f, 0.85f, 0.2f));
             audio?.PlaySound(SoundType.WeaponDropPickup, 0.8f);
 
-            SpawnGrenade(type);
-        }
-
-        private void SpawnGrenade(UtilityType type)
-        {
-            Camera cam = throwOrigin != null ? throwOrigin.GetComponent<Camera>() : null;
-            if (cam == null) cam = Camera.main;
-            Vector3 origin = cam != null ? cam.transform.position + cam.transform.forward * 0.8f : transform.position + transform.forward;
-            Vector3 dir = cam != null ? cam.transform.forward : transform.forward;
-
-            GameObject g = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            g.name = $"Grenade_{type}";
-            g.transform.position = origin;
-            g.transform.localScale = Vector3.one * 0.22f;
-            var col = g.GetComponent<Collider>();
-            if (col != null) col.isTrigger = false;
-            var rb = g.AddComponent<Rigidbody>();
-            rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
-            rb.AddForce(dir * throwForce + Vector3.up * 2f, ForceMode.VelocityChange);
-
-            var r = g.GetComponent<Renderer>();
-            if (r != null)
-            {
-                r.material = new Material(Shader.Find("Standard") ?? Shader.Find("Unlit/Color"));
-                r.material.color = type == UtilityType.Smoke ? Color.gray : type == UtilityType.Flash ? Color.white : type == UtilityType.HE ? new Color(0.3f,0.3f,0.3f) : new Color(1f,0.4f,0.1f);
-            }
-
-            var behavior = g.AddComponent<GrenadeBehavior>();
-            behavior.type = type;
-            behavior.owner = gameObject;
+            Transform aim = throwOrigin != null ? throwOrigin : transform;
+            GameObject grenade = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            grenade.name = $"Grenade_{type}";
+            grenade.transform.position = aim.position;
+            grenade.transform.localScale = Vector3.one * GrenadeBehavior.CollisionRadius * 2f;
+            grenade.GetComponent<Collider>().enabled = false;
+            var renderer = grenade.GetComponent<Renderer>();
+            var props = new MaterialPropertyBlock();
+            props.SetColor("_Color", type == UtilityType.Smoke ? Color.gray : type == UtilityType.Flash ? Color.white :
+                type == UtilityType.HE ? new Color(.35f,.42f,.28f) : new Color(1f,.4f,.1f));
+            renderer.SetPropertyBlock(props);
+            var behavior = grenade.AddComponent<GrenadeBehavior>();
+            behavior.Launch(type, gameObject,
+                aim.forward * Mathf.Max(1f, throwForce) * strength + Vector3.up * Mathf.Lerp(0.7f, 2f, strength));
         }
     }
 
     public class GrenadeBehavior : MonoBehaviour
     {
+        public const float CollisionRadius = .11f;
+        private const float Skin = .012f;
         public UtilityType type;
         public GameObject owner;
         public float fuseTime = 2.2f;
-        private bool _exploded;
-        private readonly VolumetricSmoke _smoke = new VolumetricSmoke();
+        private bool exploded, settled;
+        private Vector3 velocity;
+        private readonly RaycastHit[] hits = new RaycastHit[24];
+        private static readonly HashSet<GrenadeBehavior> active = new HashSet<GrenadeBehavior>();
 
-        private void Update()
+        private void OnEnable() => active.Add(this);
+        private void OnDisable() => active.Remove(this);
+
+        public static void ClearRound()
         {
-            if (_exploded) return;
-            fuseTime -= Time.deltaTime;
-            if (fuseTime <= 0f) Explode();
+            foreach (GrenadeBehavior item in active)
+                if (item != null) { item.exploded = true; Destroy(item.gameObject); }
         }
 
-        private void OnCollisionEnter(Collision collision)
+        public void Launch(UtilityType kind, GameObject source, Vector3 initialVelocity)
         {
-            if (type == UtilityType.HE) { /* fuse */ }
-            if (type == UtilityType.Molotov && !_exploded) Explode();
+            type = kind;
+            owner = source;
+            velocity = initialVelocity;
         }
+
+        internal static Vector3 Bounce(Vector3 incoming, Vector3 normal)
+        {
+            float normalSpeed = Vector3.Dot(incoming, normal);
+            if (normalSpeed >= 0f) return incoming;
+            Vector3 tangent = incoming - normalSpeed * normal;
+            return tangent * .72f - normal * normalSpeed * .47f;
+        }
+
+        private bool Cast(Vector3 origin, Vector3 direction, float length, out RaycastHit nearest)
+        {
+            nearest = default;
+            int count = Physics.SphereCastNonAlloc(origin, CollisionRadius, direction, hits, length, ~0, QueryTriggerInteraction.Ignore);
+            var candidates = hits;
+            // Crowded geometry must not make contact order random by truncating candidates.
+            if (count == hits.Length)
+            {
+                candidates = Physics.SphereCastAll(origin, CollisionRadius, direction, length, ~0, QueryTriggerInteraction.Ignore);
+                count = candidates.Length;
+            }
+            bool found = false;
+            for (int i = 0; i < count; ++i)
+            {
+                var h = candidates[i];
+                if (h.collider == null || (owner != null && h.collider.transform.IsChildOf(owner.transform)) ||
+                    h.collider.GetComponentInParent<HealthSystem>() != null) continue;
+                if (!found || h.distance < nearest.distance)
+                {
+                    found = true;
+                    nearest = h;
+                }
+            }
+            return found;
+        }
+
+        private void FixedUpdate()
+        {
+            if (exploded) return;
+            float dt = Time.fixedDeltaTime;
+            fuseTime -= dt;
+            if (fuseTime <= 0f) { Explode(); return; }
+            if (settled) return;
+            velocity += Physics.gravity * dt;
+            float remaining = dt;
+            for (int i = 0; i < 3 && remaining > 0.0001f; ++i)
+            {
+                float speed = velocity.magnitude;
+                if (speed < .01f) break;
+                Vector3 dir = velocity / speed;
+                float travel = speed * remaining;
+                if (!Cast(transform.position, dir, travel + Skin, out var hit))
+                {
+                    transform.position += dir * travel;
+                    break;
+                }
+
+                transform.position += dir * Mathf.Max(0f, hit.distance - Skin) + hit.normal * Skin;
+                remaining *= 1f - Mathf.Clamp01(hit.distance / travel);
+                if (IsFire && hit.normal.y >= .55f)
+                {
+                    Explode();
+                    return;
+                }
+                float impact = -Vector3.Dot(velocity, hit.normal);
+                velocity = Bounce(velocity, hit.normal);
+                if (hit.normal.y > .55f && velocity.sqrMagnitude < 1.2f)
+                {
+                    settled = true;
+                    return;
+                }
+                if (impact > 2.3f)
+                    FindFirstObjectByType<ProceduralAudio>()?.PlaySoundAtPoint(SoundType.WeaponDropPickup, transform.position, Mathf.Clamp01(impact / 13f));
+            }
+        }
+
+        private bool IsFire => type == UtilityType.Molotov || type == UtilityType.Incendiary;
 
         private void Explode()
         {
-            if (_exploded) return;
-            _exploded = true;
+            if (exploded) return;
+            exploded = true;
             Vector3 pos = transform.position;
-            ProceduralAudio audio = Object.FindFirstObjectByType<ProceduralAudio>();
-            HUDController hud = Object.FindFirstObjectByType<HUDController>();
-
+            var audio = FindFirstObjectByType<ProceduralAudio>();
+            string source = owner != null ? owner.name : "Utilitário";
             switch (type)
             {
                 case UtilityType.Smoke:
-                    _smoke.GenerateVoxels(pos, 24);
-                    audio?.PlaySound(SoundType.BombBeep, 0.8f);
-                    CreateSmokeCloud(pos);
-                    Destroy(gameObject, 18f);
-                    GetComponent<Renderer>().enabled = false;
-                    GetComponent<Collider>().enabled = false;
-                    var rb = GetComponent<Rigidbody>(); if (rb) rb.isKinematic = true;
-                    return;
+                    GrenadeSmoke.Spawn(pos);
+                    audio?.PlaySoundAtPoint(SoundType.BombBeep, pos, 0.65f);
+                    break;
                 case UtilityType.Flash:
                     ApplyFlash(pos);
-                    audio?.PlaySound(SoundType.BombBeep, 1f);
+                    audio?.PlaySoundAtPoint(SoundType.BombBeep, pos, .9f);
                     break;
                 case UtilityType.HE:
-                    ApplyHE(pos);
-                    audio?.PlaySound(SoundType.KillChime, 1f);
+                    GrenadeSmoke.DisplaceBlast(pos);
+                    ApplyBlast(pos, source);
+                    audio?.PlaySoundAtPoint(SoundType.KillChime, pos, .85f);
                     break;
                 case UtilityType.Molotov:
                 case UtilityType.Incendiary:
-                    ApplyFire(pos);
-                    audio?.PlaySound(SoundType.BombBeep, 0.9f);
+                    FireArea.Spawn(pos, source);
+                    audio?.PlaySoundAtPoint(SoundType.BombBeep, pos, .55f);
                     break;
             }
-
             Destroy(gameObject);
         }
 
-        private void CreateSmokeCloud(Vector3 pos)
-        {
-            GameObject cloud = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            cloud.name = "SmokeCloud";
-            cloud.transform.position = pos;
-            cloud.transform.localScale = Vector3.one * 6f;
-            var c = cloud.GetComponent<Collider>(); if (c) Destroy(c);
-            var r = cloud.GetComponent<Renderer>();
-            if (r != null)
-            {
-                r.material = new Material(Shader.Find("Standard") ?? Shader.Find("Unlit/Color"));
-                var col = new Color(0.6f,0.6f,0.6f,0.45f);
-                r.material.color = col;
-                r.material.SetFloat("_Mode", 3);
-            }
-            Destroy(cloud, 18f);
-        }
-
-        private void ApplyFlash(Vector3 pos)
+        private static void ApplyFlash(Vector3 position)
         {
             Camera cam = Camera.main;
             if (cam == null) return;
-            float blind = Flashbang.CalculateBlindAmount(cam.transform.position, pos, cam.transform.forward, 15f);
-            if (blind <= 0f) return;
-            HUDController hud = Object.FindFirstObjectByType<HUDController>();
-            hud?.TriggerDamageFlash();
-            var pm = cam.GetComponentInParent<PlayerMovement>();
-            if (pm != null) pm.SetSensitivityMultiplier(Mathf.Lerp(1f, 0.2f, blind));
+            Vector3 eye = cam.transform.position;
+            var target = cam.GetComponentInParent<HealthSystem>();
+            if (Physics.Linecast(position, eye, out var occluder, ~0, QueryTriggerInteraction.Ignore) &&
+                (target == null || occluder.collider.GetComponentInParent<HealthSystem>() != target)) return;
+            if (GrenadeSmoke.BlocksSight(position, eye)) return;
+            float blind = Flashbang.CalculateBlindAmount(eye, position, cam.transform.forward, 15f);
+            if (blind > 0f) FindFirstObjectByType<HUDController>()?.TriggerDamageFlash();
         }
 
-        private void ApplyHE(Vector3 pos)
+        private static void ApplyBlast(Vector3 origin, string source)
         {
-            var frag = new FragGrenade { maxDamage = 99f, blastRadius = 8f };
-            frag.ApplyExplosion(pos, 8f, ~0);
-        }
-
-        private void ApplyFire(Vector3 pos)
-        {
-            GameObject fire = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            fire.name = "FireArea";
-            fire.transform.position = pos;
-            fire.transform.localScale = new Vector3(4.5f, 0.1f, 4.5f);
-            var c = fire.GetComponent<Collider>(); if (c) c.isTrigger = true;
-            var r = fire.GetComponent<Renderer>();
-            if (r != null)
+            const float radius = 8f;
+            var targets = new HashSet<HealthSystem>();
+            foreach (Collider c in Physics.OverlapSphere(origin, radius, ~0, QueryTriggerInteraction.Ignore))
             {
-                r.material = new Material(Shader.Find("Standard") ?? Shader.Find("Unlit/Color"));
-                r.material.color = new Color(1f,0.45f,0.1f,0.7f);
+                if (c == null) continue;
+                HealthSystem health = c.GetComponentInParent<HealthSystem>();
+                if (health == null || health.IsDead || !targets.Add(health)) continue;
+                Vector3 aim = health.transform.position + Vector3.up * .65f;
+                float scale = 1f - Mathf.Clamp01(Vector3.Distance(aim, origin) / radius);
+                if (Physics.Linecast(origin, aim, out var hit, ~0, QueryTriggerInteraction.Ignore) &&
+                    hit.collider.GetComponentInParent<HealthSystem>() != health) scale *= .25f;
+                if (scale > 0f) health.TakeDamage(99f * scale, source, "HE", false, .7f);
             }
-            var burn = fire.AddComponent<FireArea>();
-            burn.damagePerSecond = 40f;
-            burn.duration = 7f;
-            Destroy(fire, 7f);
         }
     }
 
     public class FireArea : MonoBehaviour
     {
+        private const float Radius = 4.5f;
+        private const int Sectors = 64;
+        private readonly float[] radialLimits = new float[Sectors];
+        private readonly Collider[] overlap = new Collider[64];
         public float damagePerSecond = 40f;
         public float duration = 7f;
-        private void OnTriggerStay(Collider other)
+        private float expiry, nextTick;
+        private string source;
+        private LineRenderer rim;
+        private Material material;
+        private static readonly HashSet<FireArea> active = new HashSet<FireArea>();
+        private readonly HashSet<HealthSystem> touched = new HashSet<HealthSystem>();
+
+        public static void Spawn(Vector3 position, string owner)
         {
-            HealthSystem hs = other.GetComponentInParent<HealthSystem>();
-            if (hs != null) hs.TakeDamage(damagePerSecond * Time.deltaTime, "Molotov", "Incendiary", false, 0.1f);
+            // Project onto a walkable surface below; do not float on a wall or fall through a floor.
+            if (!Physics.Raycast(position + Vector3.up * .22f, Vector3.down, out var floor, 2.2f, ~0, QueryTriggerInteraction.Ignore) ||
+                floor.normal.y < .55f || floor.collider.GetComponentInParent<HealthSystem>() != null) return;
+            var node = new GameObject("Utility / Fire boundary");
+            node.transform.position = floor.point + Vector3.up * .055f;
+            var area = node.AddComponent<FireArea>();
+            area.source = owner;
+            area.expiry = Time.time + area.duration;
+            area.AddBoundary();
+            active.Add(area);
+        }
+
+        public static void ClearRound()
+        {
+            foreach (FireArea area in active)
+                if (area != null) { area.enabled = false; Destroy(area.gameObject); }
+        }
+
+        private void AddBoundary()
+        {
+            Shader shader = Shader.Find("Sprites/Default");
+            if (shader != null)
+            {
+                material = new Material(shader);
+                rim = gameObject.AddComponent<LineRenderer>();
+                rim.sharedMaterial = material;
+                rim.loop = true;
+                rim.useWorldSpace = true;
+                rim.positionCount = Sectors;
+                rim.startWidth = rim.endWidth = .085f;
+                rim.startColor = rim.endColor = new Color(1f, .38f, .075f, .93f);
+            }
+            for (int i = 0; i < Sectors; ++i)
+            {
+                float a = i * Mathf.PI * 2f / Sectors;
+                Vector3 direction = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                float distance = Radius;
+                if (Physics.Raycast(transform.position + Vector3.up * .26f, direction, out var obstruction,
+                    Radius, ~0, QueryTriggerInteraction.Ignore) &&
+                    obstruction.collider.GetComponentInParent<HealthSystem>() == null)
+                    distance = Mathf.Max(0f, obstruction.distance - .05f);
+                radialLimits[i] = distance;
+                var p = transform.position + direction * distance;
+                if (Physics.Raycast(p + Vector3.up * .65f, Vector3.down, out var ground, 1.5f, ~0, QueryTriggerInteraction.Ignore) &&
+                    ground.normal.y >= .55f && ground.collider.GetComponentInParent<HealthSystem>() == null)
+                    p.y = ground.point.y + .055f;
+                rim?.SetPosition(i, p);
+            }
+        }
+
+        private void FixedUpdate()
+        {
+            float now = Time.time;
+            if (now >= expiry) { enabled = false; Destroy(gameObject); return; }
+            if (rim != null)
+            {
+                float alpha = Mathf.Clamp01((expiry - now) * 2f);
+                rim.startColor = rim.endColor = new Color(1f, .34f + .14f * Mathf.Sin(now * 8f), .063f, alpha);
+            }
+            if (now < nextTick) return;
+            const float interval = .18f;
+            nextTick = now + interval;
+            touched.Clear();
+            Vector3 center = transform.position;
+            Collider[] candidates = overlap;
+            int count = Physics.OverlapSphereNonAlloc(center, Radius + 1f, candidates, ~0, QueryTriggerInteraction.Ignore);
+            if (count == candidates.Length)
+            {
+                candidates = Physics.OverlapSphere(center, Radius + 1f, ~0, QueryTriggerInteraction.Ignore);
+                count = candidates.Length;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                Collider c = candidates[i];
+                if (c == null) continue;
+                HealthSystem health = c.GetComponentInParent<HealthSystem>();
+                if (health == null || health.IsDead || !touched.Add(health)) continue;
+                Vector3 point = health.transform.position;
+                Vector3 delta = point - center;
+                float angle = Mathf.Repeat(Mathf.Atan2(delta.z, delta.x), Mathf.PI * 2f);
+                float sector = angle * Sectors / (Mathf.PI * 2f);
+                int left = Mathf.FloorToInt(sector);
+                float limit = Mathf.Lerp(radialLimits[left % Sectors], radialLimits[(left + 1) % Sectors], sector - left);
+                if (Mathf.Abs(delta.y) > 1.1f || delta.x * delta.x + delta.z * delta.z > limit * limit) continue;
+                if (Physics.Linecast(center + Vector3.up * .23f, point + Vector3.up * .35f, out var hit, ~0, QueryTriggerInteraction.Ignore) &&
+                    hit.collider.GetComponentInParent<HealthSystem>() != health) continue;
+                health.TakeDamage(damagePerSecond * interval, source ?? "Utilitário", "Incendiary", false, .1f);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            active.Remove(this);
+            if (material != null) Destroy(material);
         }
     }
 }

@@ -17,9 +17,26 @@ namespace CS2Prototype.UI.UGS
         [SerializeField] private GameObject settingsRoot;
 
         private const string SttPrefKey = "CS2_Vivox_SttOptIn";
+        private const string VoicePrefKey = "CS2_Vivox_Enabled";
+        private const string PttPrefKey = "CS2_Vivox_Ptt";
 
-        public bool IsVoiceEnabled => voiceEnabledToggle == null || voiceEnabledToggle.isOn;
-        public bool IsPushToTalkEnabled => pushToTalkToggle != null && pushToTalkToggle.isOn;
+        public static bool SavedVoiceEnabled => PlayerPrefs.GetInt(VoicePrefKey, 0) == 1;
+        public static bool SavedPushToTalk => PlayerPrefs.GetInt(PttPrefKey, 1) == 1;
+        public static void StoreVoiceEnabled(bool enabled)
+        {
+            PlayerPrefs.SetInt(VoicePrefKey, enabled ? 1 : 0);
+            PlayerPrefs.Save();
+        }
+
+        public void SetTeamVoiceEnabled(bool enabled)
+        {
+            voiceEnabledToggle?.SetIsOnWithoutNotify(enabled);
+            StoreVoiceEnabled(enabled);
+            RefreshStatus();
+        }
+
+        public bool IsVoiceEnabled => voiceEnabledToggle != null ? voiceEnabledToggle.isOn : PlayerPrefs.GetInt(VoicePrefKey, 0) == 1;
+        public bool IsPushToTalkEnabled => pushToTalkToggle != null ? pushToTalkToggle.isOn : PlayerPrefs.GetInt(PttPrefKey, 1) == 1;
         public bool IsSttEnabled => sttEnabledToggle != null
             ? sttEnabledToggle.isOn
             : PlayerPrefs.GetInt(SttPrefKey, 0) == 1;
@@ -28,8 +45,9 @@ namespace CS2Prototype.UI.UGS
 
         private void Awake()
         {
-            if (sttEnabledToggle != null)
-                sttEnabledToggle.isOn = PlayerPrefs.GetInt(SttPrefKey, 0) == 1;
+            voiceEnabledToggle?.SetIsOnWithoutNotify(PlayerPrefs.GetInt(VoicePrefKey, 0) == 1);
+            pushToTalkToggle?.SetIsOnWithoutNotify(PlayerPrefs.GetInt(PttPrefKey, 1) == 1);
+            sttEnabledToggle?.SetIsOnWithoutNotify(PlayerPrefs.GetInt(SttPrefKey, 0) == 1);
 
             BindUiEvents();
             RefreshStatus();
@@ -107,11 +125,15 @@ namespace CS2Prototype.UI.UGS
 
         private void OnVoiceEnabledChanged(bool enabled)
         {
+            PlayerPrefs.SetInt(VoicePrefKey, enabled ? 1 : 0);
+            PlayerPrefs.Save();
             RefreshStatus();
         }
 
         private void OnPushToTalkChanged(bool enabled)
         {
+            PlayerPrefs.SetInt(PttPrefKey, enabled ? 1 : 0);
+            PlayerPrefs.Save();
             RefreshStatus();
         }
 
@@ -143,7 +165,7 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
-            string mode = IsPushToTalkEnabled ? "Push-to-Talk" : "Open Mic";
+            string mode = IsPushToTalkEnabled ? "Segure V para falar" : "Microfone aberto";
             string stt = IsSttEnabled ? "STT On" : "STT Off";
             voiceStatusText.text = $"Voice: {mode} | Vol {Mathf.RoundToInt(VoiceVolume * 100f)}% | {stt}";
         }

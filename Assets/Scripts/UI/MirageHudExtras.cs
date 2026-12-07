@@ -1,0 +1,237 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using CS2Prototype.Combat;
+using CS2Prototype.Core;
+using CS2Prototype.Multiplayer;
+using CS2Prototype.Player;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace CS2Prototype.UI
+{
+    public sealed class MirageHudExtras : MonoBehaviour
+    {
+        private readonly Text[] _friends = new Text[12];
+        private readonly string[] _friendRawNames = new string[12];
+        private readonly StringBuilder _utilityText = new StringBuilder(90);
+        private static readonly UtilityType[] UtilityOrder =
+            { UtilityType.Smoke, UtilityType.Flash, UtilityType.HE, UtilityType.Incendiary, UtilityType.Molotov, UtilityType.Decoy };
+        private static readonly string[] UtilityLabels =
+            { "4  FUMAÇA", "5  FLASH", "6  HE", "INCENDIÁRIA", "7  MOLOTOV", "ISCA" };
+
+        private PlayerMovement _pawn;
+        private HealthSystem _health;
+        private GrenadeThrowController _thrower;
+        private UtilityInventory _inventory;
+        private Camera _view;
+        private Canvas _canvas;
+        private RectTransform _layer;
+        private Text _recap, _utilities;
+        private float _taken, _given, _recapUntil, _nextProbe;
+        private int _takenHits, _givenHits;
+
+        public void Bind(HUDController hud)
+        {
+            if (_layer != null) return;
+            _canvas = GetComponentInParent<Canvas>();
+            _layer = new GameObject("MirageHudExtrasLayer", typeof(RectTransform)).GetComponent<RectTransform>();
+            _layer.SetParent(transform, false);
+            _layer.anchorMin = Vector2.zero;
+            _layer.anchorMax = Vector2.one;
+            _layer.offsetMin = _layer.offsetMax = Vector2.zero;
+            Font font = hud.healthText != null ? hud.healthText.font : null;
+            _utilities = AddLabel(_layer, "UtilitySlots", font, 15, new Vector2(1, 0), new Vector2(-300, 110), new Vector2(560, 63), TextAnchor.MiddleRight);
+            _recap = AddLabel(_layer, "DeathRecap", font, 21, new Vector2(.5f, 0), new Vector2(0, 185), new Vector2(650, 115), TextAnchor.MiddleCenter);
+            _recap.gameObject.SetActive(false);
+            for (int i = 0; i < _friends.Length; i++)
+            {
+                _friends[i] = AddLabel(_layer, "Teammate", font, 16, new Vector2(.5f, .5f), Vector2.zero, new Vector2(190, 30), TextAnchor.MiddleCenter);
+                _friends[i].gameObject.SetActive(false);
+            }
+            SetPawn(FindFirstObjectByType<PlayerMovement>());
+            HealthSystem.DamageApplied += OnDamage;
+        }
+
+        private void OnDestroy()
+        {
+            HealthSystem.DamageApplied -= OnDamage;
+            SetPawn(null);
+        }
+
+        private void SetPawn(PlayerMovement pawn)
+        {
+            if (_health != null)
+            {
+                _health.OnDied -= OnDied;
+                _health.OnHealthReset -= ClearRecap;
+            }
+            _pawn = pawn;
+            _health = pawn != null ? pawn.GetComponent<HealthSystem>() : null;
+            _thrower = null;
+            _view = pawn != null && pawn.cameraTransform != null ? pawn.cameraTransform.GetComponent<Camera>() : null;
+            SetInventory(null);
+            if (_health == null) return;
+            _health.OnDied += OnDied;
+            _health.OnHealthReset += ClearRecap;
+            ClearRecap();
+        }
+
+        private void SetInventory(UtilityInventory inventory)
+        {
+            if (ReferenceEquals(inventory, _inventory)) return;
+            if (_inventory != null) _inventory.OnInventoryChanged -= RefreshUtilities;
+            _inventory = inventory;
+            if (_inventory != null) _inventory.OnInventoryChanged += RefreshUtilities;
+            RefreshUtilities();
+        }
+
+        private void RefreshUtilities()
+        {
+            if (_utilities == null) return;
+            _utilities.gameObject.SetActive(_inventory != null);
+            if (_inventory == null) return;
+            _utilityText.Clear();
+            for (int i = 0; i < UtilityOrder.Length; i++)
+            {
+                int count = _inventory.GetCount(UtilityOrder[i]);
+                if (count <= 0) continue;
+                if (_utilityText.Length > 0) _utilityText.Append("   ·   ");
+                _utilityText.Append(UtilityLabels[i]).Append(" ×").Append(count);
+            }
+            _utilities.text = _utilityText.Length > 0 ? _utilityText.ToString() : "UTILITÁRIOS · VAZIO";
+        }
+
+        private void OnDamage(HealthSystem target, string attacker, float health, float armor)
+        {
+            if (_health == null || _health.IsDead || !isActiveAndEnabled || (health <= 0f && armor <= 0f)) return;
+            if (target == _health) { _taken += health; _takenHits++; }
+            else if (string.Equals(attacker, "Você", StringComparison.Ordinal))
+            {
+                _given += health;
+                _givenHits++;
+            }
+        }
+
+        private void OnDied(HealthSystem target, string attacker, string weapon, bool headshot)
+        {
+            if (_recap == null) return;
+            _recapUntil = Time.unscaledTime + 8f;
+            var net = OnlineMultiplayerManager.Instance;
+            string outgoing = net != null && net.IsOnlineActive
+                ? "DANO CAUSADO · NÃO CONFIRMADO PELA REDE"
+                : $"DANO CAUSADO  {_given:F0} PV  /  {_givenHits} acertos";
+            _recap.text = $"ELIMINADO POR {Plain(attacker, 24)}  ·  {Plain(weapon, 22)}\n" +
+                          $"DANO RECEBIDO  {_taken:F0} PV  /  {_takenHits} acertos\n" + outgoing;
+            _recap.gameObject.SetActive(true);
+        }
+
+        private void ClearRecap()
+        {
+            _given = _taken = 0f;
+            _givenHits = _takenHits = 0;
+            if (_recap != null) _recap.gameObject.SetActive(false);
+        }
+
+        private void OnDisable() => ClearRecap();
+
+        private void LateUpdate()
+        {
+            if (_layer == null) return;
+            if (Time.unscaledTime >= _nextProbe)
+            {
+                _nextProbe = Time.unscaledTime + 0.25f;
+                if (_pawn == null) SetPawn(FindFirstObjectByType<PlayerMovement>());
+                if (_thrower == null && _pawn != null) _thrower = _pawn.GetComponent<GrenadeThrowController>();
+                SetInventory(_thrower != null ? _thrower.inventory : null);
+            }
+
+            if (_recap != null && _recap.gameObject.activeSelf && Time.unscaledTime >= _recapUntil)
+                _recap.gameObject.SetActive(false);
+            UpdateFriends();
+        }
+
+        private void UpdateFriends()
+        {
+            var net = OnlineMultiplayerManager.Instance;
+            float opacity = GameSettingsManager.TeamMarkerOpacity;
+            int shown = 0;
+            if (opacity > 0f && _view != null && _view.isActiveAndEnabled && net != null && net.IsOnlineActive)
+            {
+                Vector3 from = _view.transform.position;
+                float max = GameSettingsManager.TeamMarkerRange;
+                Camera uiCamera = _canvas != null && _canvas.renderMode != RenderMode.ScreenSpaceOverlay ? _canvas.worldCamera : null;
+                foreach (var pair in net.RemotePlayers)
+                {
+                    var peer = pair.Value;
+                    if (shown == _friends.Length) break;
+                    if (peer == null || !peer.isAlive || peer.team != net.LocalTeam) continue;
+                    Vector3 point = peer.transform.position + Vector3.up * 1.88f;
+                    float dist2 = (point - from).sqrMagnitude;
+                    if (dist2 > max * max) continue;
+                    var view = _view.WorldToViewportPoint(point);
+                    if (view.z <= 0f || view.x < .04f || view.x > .96f || view.y < .08f || view.y > .93f) continue;
+                    // Do not advertise allies through solid geometry.
+                    if (Physics.Linecast(from, point, out var block, ~0, QueryTriggerInteraction.Ignore) &&
+                        !block.transform.IsChildOf(peer.transform) &&
+                        (_pawn == null || !block.transform.IsChildOf(_pawn.transform))) continue;
+                    if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_layer, _view.WorldToScreenPoint(point), uiCamera, out var ui)) continue;
+                    int slot = shown++;
+                    Text label = _friends[slot];
+                    label.rectTransform.anchoredPosition = ui;
+                    if (label.text.Length == 0 || !string.Equals(_friendRawNames[slot], peer.playerName, StringComparison.Ordinal))
+                    {
+                        _friendRawNames[slot] = peer.playerName;
+                        label.text = Plain(peer.playerName, 20);
+                    }
+                    label.color = new Color(.38f, .82f, 1f, opacity * Mathf.Clamp01(1f - Mathf.Sqrt(dist2) / (max * 1.4f)));
+                    if (!label.gameObject.activeSelf) label.gameObject.SetActive(true);
+                }
+            }
+            for (int i = shown; i < _friends.Length; i++)
+                if (_friends[i].gameObject.activeSelf) _friends[i].gameObject.SetActive(false);
+        }
+
+        internal static string Plain(string value, int max)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return "—";
+            var clean = new StringBuilder(Math.Min(value.Length, max));
+            foreach (char c in value)
+            {
+                if (clean.Length >= max) break;
+                if (c != '<' && c != '>' && !char.IsControl(c)) clean.Append(c);
+            }
+            return clean.Length == 0 ? "—" : clean.ToString();
+        }
+
+        internal static Text AddLabel(Transform parent, string name, Font font, int size, Vector2 anchor, Vector2 pos, Vector2 dimensions, TextAnchor align)
+        {
+            var text = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text)).GetComponent<Text>();
+            text.transform.SetParent(parent, false);
+            text.rectTransform.anchorMin = text.rectTransform.anchorMax = anchor;
+            text.rectTransform.anchoredPosition = pos;
+            text.rectTransform.sizeDelta = dimensions;
+            text.font = font != null ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.fontSize = size;
+            text.alignment = align;
+            text.color = new Color(.94f, .95f, .98f);
+            text.raycastTarget = false;
+            text.supportRichText = false;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            var outline = text.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(0, 0, 0, .95f);
+            outline.effectDistance = new Vector2(1, -1);
+            return text;
+        }
+
+        internal static void ApplyOutline(RectTransform rect)
+        {
+            if (rect == null || rect.GetComponent<Image>() == null) return;
+            if (!rect.TryGetComponent(out Outline outline)) outline = rect.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(0, 0, 0, .88f);
+            outline.effectDistance = new Vector2(1, -1);
+            outline.enabled = GameSettingsManager.CrosshairOutline;
+        }
+    }
+}

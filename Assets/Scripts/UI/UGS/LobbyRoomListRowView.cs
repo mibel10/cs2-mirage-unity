@@ -117,8 +117,8 @@ namespace CS2Prototype.UI.UGS
 
         private static string FormatPingRegion(int pingMs, string region)
         {
-            string regionLabel = string.IsNullOrWhiteSpace(region) ? "Region --" : region.Trim();
-            string pingLabel = pingMs > 0 ? pingMs + " ms" : "-- ms";
+            string regionLabel = string.IsNullOrWhiteSpace(region) ? "Região não informada" : region.Trim();
+            string pingLabel = pingMs >= 0 ? pingMs + " ms" : "Ping não medido";
             return regionLabel + " | " + pingLabel;
         }
 

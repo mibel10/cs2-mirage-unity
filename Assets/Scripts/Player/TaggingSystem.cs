@@ -13,7 +13,7 @@ namespace CS2Prototype.Player
         public static float ApplyTag(PlayerMovement movement, float caliberPower)
         {
             float ratio = CalculateSlowRatio(caliberPower);
-            if (movement != null) movement.ApplyTagging(ratio);
+            if (movement != null) movement.ApplyTagging(ratio, RecoveryTime(caliberPower));
             return ratio;
         }
 

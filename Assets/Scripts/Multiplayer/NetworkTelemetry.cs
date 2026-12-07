@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace CS2Prototype.Multiplayer
 {
@@ -11,6 +13,8 @@ namespace CS2Prototype.Multiplayer
         public float PingMs { get; private set; }
         public float JitterMs { get; private set; }
         public float PacketLossPercent { get; private set; }
+        public bool HasPingSample { get; private set; }
+        public bool HasPacketLossSample { get; private set; }
         public float UploadKbps { get; private set; }
         public float DownloadKbps { get; private set; }
 
@@ -19,13 +23,23 @@ namespace CS2Prototype.Multiplayer
         public float SimulatedPacketLossPercent { get; set; }
 
         private float _lastRttMs;
-        private int _pingsSent;
-        private int _pongsReceived;
+        private readonly Dictionary<long, long> _outstanding = new Dictionary<long, long>(8);
+        private readonly List<long> _expired = new List<long>(8);
+        private readonly bool[] _lossWindow = new bool[32];
+        private int _lossSamples, _lossCursor, _lostSamples;
         private int _bytesSentWindow;
         private int _bytesRecvWindow;
         private long _lastBandwidthTickMs = NowMs();
         private readonly Random _simRng = new Random();
         private readonly object _lock = new object();
+        private readonly Func<long> _timestamp;
+
+        public NetworkTelemetry() : this(Stopwatch.GetTimestamp) { }
+
+        public NetworkTelemetry(Func<long> timestamp)
+        {
+            _timestamp = timestamp ?? throw new ArgumentNullException(nameof(timestamp));
+        }
 
         public void Reset()
         {
@@ -37,43 +51,59 @@ namespace CS2Prototype.Multiplayer
                 UploadKbps = 0f;
                 DownloadKbps = 0f;
                 _lastRttMs = 0f;
-                _pingsSent = 0;
-                _pongsReceived = 0;
+                _outstanding.Clear();
+                _lossSamples = _lossCursor = _lostSamples = 0;
+                HasPingSample = HasPacketLossSample = false;
                 _bytesSentWindow = 0;
                 _bytesRecvWindow = 0;
                 _lastBandwidthTickMs = NowMs();
             }
         }
 
-        public void RecordPingSent()
+        public void RecordPingSent(long probe)
         {
             lock (_lock)
             {
-                _pingsSent++;
-                RecalculateLoss();
+                long now = _timestamp();
+                _expired.Clear();
+                foreach (var pending in _outstanding)
+                    if (now - pending.Value >= 4L * Stopwatch.Frequency) _expired.Add(pending.Key);
+                foreach (long key in _expired)
+                {
+                    _outstanding.Remove(key);
+                    RecordProbeOutcome(true);
+                }
+                if (_outstanding.Count < 8) _outstanding[probe] = now;
             }
         }
 
-        public void RecordPongReceived(float rttMs)
+        public bool RecordPongReceived(long probe)
         {
             lock (_lock)
             {
-                _pongsReceived++;
-                if (rttMs < 0f) rttMs = 0f;
-
-                if (PingMs <= 0.01f)
+                if (!_outstanding.TryGetValue(probe, out long start)) return false;
+                _outstanding.Remove(probe);
+                float rttMs = (float)((_timestamp() - start) * 1000d / Stopwatch.Frequency);
+                if (rttMs >= 4000f)
                 {
+                    RecordProbeOutcome(true);
+                    return false;
+                }
+                if (!HasPingSample)
+                {
+                    HasPingSample = true;
                     PingMs = rttMs;
                     JitterMs = 0f;
                 }
                 else
                 {
                     float diff = Math.Abs(rttMs - _lastRttMs);
-                    JitterMs += (diff - JitterMs) * 0.125f; // RFC 3550 smoothing
+                    JitterMs += (diff - JitterMs) * 0.125f;
                     PingMs = PingMs * 0.80f + rttMs * 0.20f;
                 }
                 _lastRttMs = rttMs;
-                RecalculateLoss();
+                RecordProbeOutcome(false);
+                return true;
             }
         }
 
@@ -104,22 +134,19 @@ namespace CS2Prototype.Multiplayer
             }
         }
 
-        private void RecalculateLoss()
+        private void RecordProbeOutcome(bool lost)
         {
-            if (_pingsSent <= 0)
+            if (_lossSamples == _lossWindow.Length)
             {
-                PacketLossPercent = 0f;
-                return;
+                if (_lossWindow[_lossCursor]) _lostSamples--;
             }
-            int lost = Math.Max(0, _pingsSent - _pongsReceived - 1);
-            PacketLossPercent = Math.Min(100f, (lost * 100f) / _pingsSent);
-
-            // Sliding window reset every 50 pings so old spikes decay
-            if (_pingsSent >= 50)
-            {
-                _pingsSent = 10;
-                _pongsReceived = Math.Max(0, 10 - (int)Math.Round(PacketLossPercent * 0.1f));
-            }
+            else _lossSamples++;
+            _lossWindow[_lossCursor] = lost;
+            _lossCursor = (_lossCursor + 1) % _lossWindow.Length;
+            if (lost) _lostSamples++;
+            // This is expired heartbeat loss, not an estimate for every game packet.
+            HasPacketLossSample = _lossSamples >= 4;
+            PacketLossPercent = _lostSamples * 100f / _lossSamples;
         }
 
         private void UpdateBandwidthIfNeeded()

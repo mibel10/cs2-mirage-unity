@@ -143,6 +143,8 @@ namespace CS2Prototype.UI
 
         private int _selectedDifficulty = 1;
         private int _selectedMapIndex = 0;
+        private int _expansionMapCursor = -1;
+        private Button _expansionMapButton;
         private string _selectedOnlineTeam = "CT";
         private bool _inMainMenu = true;
         private MirageEpicSignIn _lastEpicSignIn;
@@ -173,7 +175,9 @@ namespace CS2Prototype.UI
             WeaponSkinManager.LoadSavedSkin();
             GameSettingsManager.LoadAndApply();
             BindEvents();
+            BuildExpansionMapPicker();
             InitSettingsDefaults();
+            MirageHudSettings.Bind(this, RefreshSettingsUI);
             RefreshSkinsUI();
             RefreshKeybindsUI();
             RefreshSettingsUI();
@@ -614,6 +618,53 @@ namespace CS2Prototype.UI
             menuCamera.transform.LookAt(pivot + Vector3.up * 1.5f);
         }
 
+        private void BuildExpansionMapPicker()
+        {
+            if (playMapNameText == null || playMapNameText.transform.parent == null) return;
+            var root = new GameObject("ExpansionMapPicker", typeof(RectTransform), typeof(Image), typeof(Button));
+            root.transform.SetParent(playMapNameText.transform.parent, false);
+            var rect = (RectTransform)root.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(1, 1);
+            rect.anchoredPosition = new Vector2(-14, -10);
+            rect.sizeDelta = new Vector2(151, 33);
+            var image = root.GetComponent<Image>();
+            image.color = new Color32(74, 60, 33, 255);
+            _expansionMapButton = root.GetComponent<Button>();
+            _expansionMapButton.targetGraphic = image;
+
+            var label = new GameObject("Label", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
+            label.transform.SetParent(root.transform, false);
+            label.rectTransform.anchorMin = Vector2.zero;
+            label.rectTransform.anchorMax = Vector2.one;
+            label.rectTransform.offsetMin = label.rectTransform.offsetMax = Vector2.zero;
+            label.font = playMapNameText.font;
+            label.fontSize = 15;
+            label.fontStyle = FontStyle.Bold;
+            label.color = new Color32(255, 224, 168, 255);
+            label.alignment = TextAnchor.MiddleCenter;
+            label.raycastTarget = false;
+            label.text = "4 NOVOS MAPAS ›";
+
+            var name = playMapNameText.rectTransform;
+            name.sizeDelta = new Vector2(Mathf.Min(327, name.sizeDelta.x), name.sizeDelta.y);
+            playMapNameText.resizeTextForBestFit = true;
+            playMapNameText.resizeTextMinSize = 17;
+            playMapNameText.resizeTextMaxSize = 25;
+
+            _expansionMapButton.onClick.AddListener(() =>
+            {
+                var available = _gameManager != null ? _gameManager.maps : null;
+                if (available == null || available.Length <= MirageArenaCatalog.Count) return;
+                int first = available.Length - MirageArenaCatalog.Count;
+                int next = (_expansionMapCursor + 1) % MirageArenaCatalog.Count;
+                if (available[first+next] == null || !MirageArenaCatalog.IsLocalArena(available[first+next].mapId)) return;
+                _expansionMapCursor = next;
+                PlayClick();
+                SelectMap(first+next);
+                label.text = "PRÓXIMO  " + (next+1) + "/4 ›";
+            });
+        }
+
         private void SelectMap(int index)
         {
             _selectedMapIndex = index;
@@ -651,6 +702,7 @@ namespace CS2Prototype.UI
             if (settingsTabPanel != null) settingsTabPanel.SetActive(idx == 2);
             if (controlsTabPanel != null) controlsTabPanel.SetActive(idx == 3);
             if (onlineTabPanel != null) onlineTabPanel.SetActive(idx == 4);
+            if (idx == 4 && MirageArenaCatalog.IsLocalArena(_gameManager?.ActiveMap?.mapId)) SelectMap(0);
             if (idx == 4 && MirageMatchPoolSelection.Current == MirageMatchPool.Protected)
             {
                 HideUgsLobbyPanels();
@@ -752,7 +804,7 @@ namespace CS2Prototype.UI
             string code = onlineJoinCodeInput != null ? onlineJoinCodeInput.text : "";
             string pName = onlineNameInput != null && !string.IsNullOrWhiteSpace(onlineNameInput.text) ? onlineNameInput.text : "Jogador";
             if (onlineStatusText != null) onlineStatusText.text = "Conectando à sala...";
-            net.JoinByCodeAsync(code, pName, _selectedOnlineTeam);
+            net.JoinByCodeWithCountdown(code, pName, _selectedOnlineTeam);
             if (isProtected) RefreshProtectedButton();
         }
 
@@ -843,6 +895,8 @@ namespace CS2Prototype.UI
 
         private void EnterOnlineMatchGameplay()
         {
+            if (MirageLoadingOverlay.Begin(this, _gameManager?.ActiveMap?.displayName ?? "MIRAGE", EnterOnlineMatchGameplay,
+                    () => OnlineMultiplayerManager.Instance?.IsOnlineActive == true)) return;
             _inMainMenu = false;
             _isPaused = false;
             _listeningAction = null;
@@ -976,7 +1030,7 @@ namespace CS2Prototype.UI
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
             if (net == null) return;
             if (onlineStatusText != null) onlineStatusText.text = "Criando sala online (aguarde)...";
-            net.StartHostAsync(playerName, team, mapId);
+            net.StartHostAsync(playerName, team, MirageArenaCatalog.IsLocalArena(mapId) ? "mirage" : mapId);
         }
 
         public void UgsJoinFallback(string joinCode, string playerName, string team)
@@ -1075,6 +1129,7 @@ namespace CS2Prototype.UI
 
         private void OnTrainingArenaClicked()
         {
+            if (MirageLoadingOverlay.Begin(this, "ARENA DE TREINO", OnTrainingArenaClicked)) return;
             PlayClick();
             _inMainMenu = false;
             _isPaused = false;
@@ -1112,6 +1167,7 @@ namespace CS2Prototype.UI
 
         private void LaunchMatchWithTeam(string team)
         {
+            if (MirageLoadingOverlay.Begin(this, _gameManager?.ActiveMap?.displayName ?? "MIRAGE", () => LaunchMatchWithTeam(team))) return;
             PlayClick();
             _inMainMenu = false;
             _isPaused = false;

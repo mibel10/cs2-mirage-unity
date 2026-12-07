@@ -88,7 +88,7 @@ namespace CS2Prototype.Multiplayer
             {
                 TouchPeerHeartbeat(RelayRemoteEndpoint);
                 if (IsClient && long.TryParse(text.Substring(5), NumberStyles.None, CultureInfo.InvariantCulture, out long sent))
-                    Telemetry.RecordPongReceived(UnityEngine.Mathf.Max(0, NowMs() - sent));
+                    Telemetry.RecordPongReceived(sent);
                 return;
             }
             TouchPeerHeartbeat(RelayRemoteEndpoint);

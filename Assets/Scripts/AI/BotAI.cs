@@ -3,6 +3,8 @@ using UnityEngine;
 using Random = UnityEngine.Random;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
+using CS2Prototype.Core;
+using CS2Prototype.Player;
 using CS2Prototype.Weapons;
 
 namespace CS2Prototype.AI
@@ -51,6 +53,22 @@ namespace CS2Prototype.AI
         private float _stuckTimer;
         private float _nextTargetLookup;
         private RaycastHit[] _raycastHits = new RaycastHit[24];
+        private bool _seesPlayer, _hasLastKnown, _searching, _holdingDefuse;
+        private Vector3 _lastKnown;
+        private float _lastKnownUntil, _nextPerception, _visibleSince, _nextStep;
+        private float _reactionSeconds = .35f, _scanSeconds = .12f;
+        private int _routeOffset = 1;
+        private Transform _routingWaypoint;
+        private float _nextRouteEvaluation;
+        private PlantedBomb _objective;
+        private float _nextObjectiveLookup;
+
+        internal static float ReactionSeconds(float fireInterval, int profile)
+        {
+            float difficulty = Mathf.InverseLerp(.29f, .85f, fireInterval);
+            float variation = (Mathf.Abs(profile % 5) - 2) * .035f;
+            return Mathf.Lerp(.20f, .57f, difficulty) + variation;
+        }
 
         public void Initialize(string botName, Transform[] waypoints, Transform playerTarget)
         {
@@ -60,6 +78,20 @@ namespace CS2Prototype.AI
             _playerTarget = playerTarget;
             _playerHealth = _playerTarget != null ? _playerTarget.GetComponent<HealthSystem>() : null;
             _nextTargetLookup = Time.time;
+            _hasLastKnown = _seesPlayer = _searching = false;
+            int profile = GetInstanceID();
+            if (!string.IsNullOrEmpty(botName))
+            {
+                profile = 17;
+                unchecked
+                {
+                    for (int i = 0; i < botName.Length; i++) profile = profile * 31 + botName[i];
+                }
+            }
+            _reactionSeconds = ReactionSeconds(fireInterval, profile);
+            _scanSeconds = Mathf.Lerp(.085f, .16f, Mathf.InverseLerp(.20f, .57f, _reactionSeconds));
+            _routeOffset = Mathf.Abs(profile % 3) + 1;
+            _nextPerception = Time.time + _scanSeconds * Mathf.Abs(profile % 7) / 7f;
 
             if (_waypoints != null && _waypoints.Length > 0)
             {
@@ -78,11 +110,16 @@ namespace CS2Prototype.AI
         private void OnEnable()
         {
             if (!ActiveBots.Contains(this)) ActiveBots.Add(this);
+            ProceduralAudio.LocalNoise += OnLocalNoise;
         }
 
         private void OnDisable()
         {
             ActiveBots.Remove(this);
+            ProceduralAudio.LocalNoise -= OnLocalNoise;
+            if (_holdingDefuse && _objective != null && !_objective.IsFinished)
+                _objective.UpdateDefuse(false, 0f);
+            _holdingDefuse = false;
         }
 
         private void OnDestroy()
@@ -106,36 +143,216 @@ namespace CS2Prototype.AI
                 }
             }
 
-            bool seesPlayer = CanSeePlayer();
-            if (seesPlayer)
+            float now = Time.time;
+            if (now >= _nextPerception)
             {
+                _nextPerception = now + _scanSeconds;
+                bool visible = CanSeePlayer();
+                if (visible)
+                {
+                    if (!_seesPlayer) _visibleSince = now;
+                    Remember(_playerTarget.position, 2.8f);
+                }
+                _seesPlayer = visible;
+            }
+
+            if (_seesPlayer && _playerTarget != null && (_playerHealth == null || !_playerHealth.IsDead))
+            {
+                LeaveDefuse();
                 EngagePlayer();
             }
-            else if (isBombCarrier && !_hasPlanted && targetBombsite != null)
+            else if (TryPlayObjective()) return;
+            else if (_hasLastKnown && now < _lastKnownUntil)
             {
-                MoveToPlantSite();
+                Vector3 toClue = _lastKnown - transform.position;
+                toClue.y = 0f;
+                if (toClue.sqrMagnitude > 2.25f)
+                {
+                    AdvanceViaWaypoints(_lastKnown, chaseSpeed * .84f);
+                    _searching = true;
+                }
+                else
+                {
+                    // Pause to clear the corner, rather than snap to the invisible player's current position.
+                    if (_searching) _lastKnownUntil = Mathf.Min(_lastKnownUntil, now + .7f);
+                    _searching = false;
+                    if (toClue.sqrMagnitude > .01f) RotateTowards(toClue.normalized, 4f);
+                    ApplyGravityAndMove(Vector3.zero);
+                }
             }
             else
             {
+                _hasLastKnown = _searching = false;
                 Patrol();
             }
         }
 
-        private void MoveToPlantSite()
+        private void Remember(Vector3 position, float seconds)
         {
-            Vector3 toSite = targetBombsite.position - transform.position;
-            toSite.y = 0f;
-            if (toSite.magnitude < 3.0f)
+            _lastKnown = position;
+            _hasLastKnown = true;
+            _lastKnownUntil = Time.time + seconds;
+        }
+
+        private void OnLocalNoise(Vector3 position, float radius)
+        {
+            if (_isDead || _seesPlayer || radius <= 0f || _playerTarget == null ||
+                (_playerHealth != null && _playerHealth.IsDead)) return;
+            Vector3 eye = transform.position + Vector3.up * 1.4f;
+            Vector3 toNoise = position - eye;
+            float distance = toNoise.magnitude;
+            if (distance >= radius || distance <= .01f) return;
+            bool blocked = TryNearestOtherHit(eye, toNoise / distance,
+                Mathf.Max(.01f, distance - .55f), out var hit) && !IsPlayer(hit.collider.transform);
+            if (blocked && distance >= radius * .37f) return;
+            // A sound gives an approximate lead, never geometric vision.
+            Remember(position + new Vector3(Random.Range(-1f, 1f), 0f, Random.Range(-1f, 1f)),
+                blocked ? 1.5f : 2.3f);
+        }
+
+        private bool TryPlayObjective()
+        {
+            if (isBombCarrier && !_hasPlanted && targetBombsite != null)
             {
-                _hasPlanted = true;
-                isBombCarrier = false;
-                OnBombPlantedByBot?.Invoke(transform.position, targetSiteName);
-                return;
+                Vector3 toSite = targetBombsite.position - transform.position;
+                if (Mathf.Abs(toSite.y) < 1.65f && toSite.sqrMagnitude < 8f)
+                {
+                    _hasPlanted = true;
+                    isBombCarrier = false;
+                    OnBombPlantedByBot?.Invoke(transform.position, targetSiteName);
+                    ApplyGravityAndMove(Vector3.zero);
+                }
+                else AdvanceViaWaypoints(targetBombsite.position, chaseSpeed);
+                return true;
             }
 
-            Vector3 dir = ApplyObstacleAvoidance(toSite.normalized);
-            RotateTowards(dir, 8f);
-            ApplyGravityAndMove(dir * chaseSpeed);
+            if (Time.time >= _nextObjectiveLookup)
+            {
+                _nextObjectiveLookup = Time.time + .9f + .1f * _routeOffset;
+                if (_objective == null || _objective.IsFinished)
+                    _objective = FindFirstObjectByType<PlantedBomb>();
+            }
+            if (_objective == null || _objective.IsFinished || !_objective.isAuthoritative)
+            {
+                LeaveDefuse();
+                return false;
+            }
+
+            Vector3 objectivePosition = _objective.transform.position;
+            bool ct = _botName?.StartsWith("CT_", StringComparison.Ordinal) == true;
+            if (ct && ClosestDefender(objectivePosition, _objective))
+            {
+                Vector3 difference = objectivePosition - transform.position;
+                if (difference.sqrMagnitude < 6.25f && Mathf.Abs(difference.y) < 1.4f &&
+                    RouteOpen(objectivePosition, 2.6f))
+                {
+                    _holdingDefuse = true;
+                    ApplyGravityAndMove(Vector3.zero);
+                    _objective.UpdateDefuse(true, Time.deltaTime);
+                }
+                else
+                {
+                    LeaveDefuse();
+                    AdvanceViaWaypoints(objectivePosition, chaseSpeed);
+                }
+                return true;
+            }
+
+            LeaveDefuse();
+            // Stagger defenders and supporters over several lanes, not one stack on the device.
+            float angle = (GetInstanceID() * 137.508f) % 360f;
+            Vector3 arc = Quaternion.Euler(0f, angle, 0f) * Vector3.forward;
+            Vector3 perimeter = objectivePosition + arc * (ct ? 5.5f : 7.5f);
+            Vector3 toPerimeter = perimeter - transform.position;
+            toPerimeter.y = 0f;
+            if (toPerimeter.sqrMagnitude > 4f)
+                AdvanceViaWaypoints(perimeter, patrolSpeed);
+            else
+            {
+                RotateTowards(-arc, 4f);
+                ApplyGravityAndMove(Vector3.zero);
+            }
+            return true;
+        }
+
+        private bool ClosestDefender(Vector3 objective, PlantedBomb bomb)
+        {
+            float distance = (transform.position - objective).sqrMagnitude;
+            foreach (BotAI other in ActiveBots)
+            {
+                if (other == null || other == this || other._isDead || other._seesPlayer ||
+                    other._objective != bomb || other._botName?.StartsWith("CT_", StringComparison.Ordinal) != true)
+                    continue;
+                float otherDistance = (other.transform.position - objective).sqrMagnitude;
+                if (other._holdingDefuse || otherDistance < distance - .01f ||
+                    (Mathf.Abs(otherDistance - distance) <= .01f && other.GetInstanceID() < GetInstanceID()))
+                    return false;
+            }
+            return true;
+        }
+
+        private void LeaveDefuse()
+        {
+            if (!_holdingDefuse) return;
+            _holdingDefuse = false;
+            if (_objective != null && !_objective.IsFinished)
+                _objective.UpdateDefuse(false, 0f);
+        }
+
+        private bool RouteOpen(Vector3 target, float range)
+        {
+            var rayOrigin = transform.position + Vector3.up * 1.05f;
+            var ray = target + Vector3.up * 1.05f - rayOrigin;
+            float length = Mathf.Min(ray.magnitude, range);
+            if (length <= .35f) return true;
+            return !TryNearestOtherHit(rayOrigin, ray.normalized, length - .28f, out _);
+        }
+
+        private void AdvanceViaWaypoints(Vector3 target, float speed)
+        {
+            Vector3 destination = target;
+            if (_waypoints != null && _waypoints.Length > 0 && !RouteOpen(target, 24f))
+            {
+                Vector3 here = transform.position;
+                if (Time.time >= _nextRouteEvaluation || _routingWaypoint == null)
+                {
+                    _nextRouteEvaluation = Time.time + .48f;
+                    _routingWaypoint = null;
+                    float best = float.PositiveInfinity;
+                    int count = _waypoints.Length;
+                    for (int step = 0; step < Mathf.Min(count, 64); step++)
+                    {
+                        int i = (_currentWaypointIndex + step) % count;
+                        Transform point = _waypoints[i];
+                        if (point == null || (point.position - here).sqrMagnitude < 1.8f ||
+                            !RouteOpen(point.position, 22f)) continue;
+                        float cost = Vector3.Distance(point.position, target) +
+                            .45f * Vector3.Distance(point.position, here) + RoutePressure(point);
+                        if (cost >= best) continue;
+                        best = cost;
+                        _routingWaypoint = point;
+                    }
+                }
+                if (_routingWaypoint != null) destination = _routingWaypoint.position;
+            }
+            else _routingWaypoint = null;
+            Vector3 direction = destination - transform.position;
+            direction.y = 0f;
+            direction = ApplyObstacleAvoidance(direction.normalized);
+            RotateTowards(direction, 7f);
+            ApplyGravityAndMove(direction * speed);
+        }
+
+        private float RoutePressure(Transform waypoint)
+        {
+            float penalty = 0f;
+            foreach (BotAI bot in ActiveBots)
+            {
+                if (bot == null || bot == this || bot._isDead) continue;
+                if (bot._routingWaypoint == waypoint || (bot.transform.position - waypoint.position).sqrMagnitude < 8f)
+                    penalty += 7f;
+            }
+            return penalty;
         }
 
         private bool CanSeePlayer()
@@ -152,12 +369,14 @@ namespace CS2Prototype.AI
             if (dist > 5f && Vector3.Dot(transform.forward, direction) <
                 Mathf.Cos(Mathf.Clamp(sightFov * .5f, 0f, 180f) * Mathf.Deg2Rad))
                 return false;
+            if (GrenadeSmoke.BlocksSight(eyePos, targetPos)) return false;
             return TryNearestOtherHit(eyePos, direction, dist, out RaycastHit hit) &&
                 IsPlayer(hit.collider.transform);
         }
 
         private bool IsPlayer(Transform candidate) =>
-            candidate == _playerTarget || candidate.IsChildOf(_playerTarget);
+            candidate != null && _playerTarget != null &&
+                (candidate == _playerTarget || candidate.IsChildOf(_playerTarget));
 
         private bool TryNearestOtherHit(Vector3 origin, Vector3 direction, float maxDistance, out RaycastHit nearest)
         {
@@ -226,7 +445,14 @@ namespace CS2Prototype.AI
 
             if (toWp.magnitude < 1.3f)
             {
-                _currentWaypointIndex = (_currentWaypointIndex + Random.Range(1, _waypoints.Length)) % _waypoints.Length;
+                int next = (_currentWaypointIndex + _routeOffset) % _waypoints.Length;
+                if (next == _currentWaypointIndex && _waypoints.Length > 1)
+                    next = (next + 1) % _waypoints.Length;
+                int alternative = (next + 1) % _waypoints.Length;
+                if (alternative != _currentWaypointIndex && _waypoints[alternative] != null &&
+                    _waypoints[next] != null && RoutePressure(_waypoints[alternative]) < RoutePressure(_waypoints[next]))
+                    next = alternative;
+                _currentWaypointIndex = next;
                 wp = _waypoints[_currentWaypointIndex];
                 toWp = wp != null ? wp.position - transform.position : Vector3.zero;
                 toWp.y = 0f;
@@ -246,6 +472,11 @@ namespace CS2Prototype.AI
             Vector3 dirToPlayer = toPlayer.normalized;
 
             RotateTowards(dirToPlayer, 12f);
+            if (Time.time - _visibleSince < _reactionSeconds)
+            {
+                ApplyGravityAndMove(Vector3.zero);
+                return;
+            }
 
             if (Time.time >= _nextStrafeSwitchTime)
             {
@@ -260,7 +491,7 @@ namespace CS2Prototype.AI
 
             ApplyGravityAndMove(moveVec);
 
-            if (Time.time >= _nextFireTime)
+            if (Time.time >= _nextFireTime && CanSeePlayer())
             {
                 FireAtPlayer();
                 _nextFireTime = Time.time + fireInterval * Random.Range(0.8f, 1.3f);
@@ -294,12 +525,16 @@ namespace CS2Prototype.AI
 
         private Vector3 ApplyObstacleAvoidance(Vector3 desiredDir)
         {
+            if (desiredDir.sqrMagnitude < .001f) return Vector3.zero;
             Vector3 origin = transform.position + Vector3.up * 0.9f;
-            if (Physics.Raycast(origin, desiredDir, 1.6f, sightMask, QueryTriggerInteraction.Ignore))
+            if (TryNearestOtherHit(origin, desiredDir, 1.6f, out _))
             {
                 Vector3 right = Vector3.Cross(Vector3.up, desiredDir);
-                bool rightClear = !Physics.Raycast(origin, (desiredDir + right).normalized, 1.8f, sightMask, QueryTriggerInteraction.Ignore);
-                return rightClear ? (desiredDir + right).normalized : (desiredDir - right).normalized;
+                Vector3 first = (desiredDir + right * (_routeOffset % 2 == 0 ? 1f : -1f)).normalized;
+                Vector3 second = (desiredDir * 2f - first).normalized;
+                if (!TryNearestOtherHit(origin, first, 1.8f, out _)) return first;
+                if (!TryNearestOtherHit(origin, second, 1.8f, out _)) return second;
+                return Vector3.zero;
             }
             return desiredDir;
         }
@@ -315,12 +550,34 @@ namespace CS2Prototype.AI
         {
             if (_cc.isGrounded && _verticalVelocity < 0f) _verticalVelocity = -2f;
             _verticalVelocity += -19.5f * Time.deltaTime;
+            Vector3 crowd = Vector3.zero;
+            if (horizontalMove.sqrMagnitude > .01f)
+            {
+                foreach (BotAI other in ActiveBots)
+                {
+                    if (other == null || other == this || other._isDead) continue;
+                    Vector3 away = transform.position - other.transform.position;
+                    if (Mathf.Abs(away.y) > 1.5f) continue;
+                    away.y = 0f;
+                    float sqr = away.sqrMagnitude;
+                    if (sqr > .005f && sqr < 2.9f) crowd += away.normalized * (1f - sqr / 2.9f);
+                }
+                horizontalMove += Vector3.ClampMagnitude(crowd, 1f) * 1.6f;
+            }
             _cc.Move((horizontalMove + Vector3.up * _verticalVelocity) * Time.deltaTime);
+            Vector3 groundedVelocity = _cc.velocity;
+            groundedVelocity.y = 0f;
+            if (_cc.isGrounded && groundedVelocity.sqrMagnitude > 1f && Time.time >= _nextStep)
+            {
+                _nextStep = Time.time + Mathf.Clamp(1.35f / groundedVelocity.magnitude, .24f, .58f);
+                _audio?.PlayFootstep(SurfaceType.Concrete, transform.position, .58f);
+            }
         }
 
         private void HandleDied(HealthSystem health, string attacker, string weapon, bool isHeadshot)
         {
             _isDead = true;
+            LeaveDefuse();
             if (_cc != null) _cc.enabled = false;
             foreach (Collider col in GetComponentsInChildren<Collider>())
             {
@@ -330,6 +587,7 @@ namespace CS2Prototype.AI
 
             // Drop M4A4 for CT bots, AK-47 for T bots
             WeaponId dropId = (!string.IsNullOrEmpty(_botName) && _botName.StartsWith("CT_")) ? WeaponId.M4A4 : WeaponId.AK47;
+            _audio?.PlaySoundAtPoint(SoundType.WeaponDrop, transform.position, .55f);
             DroppedWeapon.Spawn(dropId, 30, 90, transform.position + Vector3.up * 0.9f,
                 new Vector3(UnityEngine.Random.Range(-1.5f, 1.5f), 2.2f, UnityEngine.Random.Range(-1.5f, 1.5f)));
         }

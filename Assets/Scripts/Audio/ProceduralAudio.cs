@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using CS2Prototype.Player;
 
 namespace CS2Prototype.Audio
 {
@@ -24,7 +25,15 @@ namespace CS2Prototype.Audio
         BombBeep,
         BombExplode,
         BombDefuseStart,
-        WeaponDropPickup
+        WeaponDropPickup,
+        StepMetal,
+        StepWood,
+        StepSand,
+        StepMud,
+        WeaponDrop,
+        WeaponPickup,
+        WeaponEquip,
+        ReloadSeat
     }
 
     /// <summary>
@@ -35,8 +44,17 @@ namespace CS2Prototype.Audio
     {
         private const int SampleRate = 44100;
         private const int SpatialCapacity = 16;
+        private const int LocalCapacity = 8;
         private readonly AudioSource[] _spatial = new AudioSource[SpatialCapacity];
+        private readonly AudioSource[] _local = new AudioSource[LocalCapacity];
+        private readonly AudioLowPassFilter[] _lowPass = new AudioLowPassFilter[SpatialCapacity];
+        private readonly AudioReverbFilter[] _tails = new AudioReverbFilter[SpatialCapacity + LocalCapacity];
+        private AudioListener _listener;
+        private float _nextListenerProbe;
+        private bool _listenerCovered;
+        public static event System.Action<Vector3, float> LocalNoise;
         private int _nextVoice;
+        private int _nextLocalVoice;
         private readonly Dictionary<SoundType, AudioClip> _clips = new Dictionary<SoundType, AudioClip>();
         private AudioSource _globalSource;
 
@@ -50,6 +68,11 @@ namespace CS2Prototype.Audio
             _globalSource.playOnAwake = false;
             _globalSource.spatialBlend = 0f;
 
+            _local[0] = _globalSource;
+            _tails[SpatialCapacity] = GetComponent<AudioReverbFilter>();
+            if (_tails[SpatialCapacity] == null) _tails[SpatialCapacity] = gameObject.AddComponent<AudioReverbFilter>();
+            _tails[SpatialCapacity].reverbPreset = AudioReverbPreset.Room;
+            _tails[SpatialCapacity].enabled = false;
             StartCoroutine(PrewarmClips());
         }
 
@@ -83,7 +106,15 @@ namespace CS2Prototype.Audio
                 SoundType.Reload => CreateToneClip("SFX_Reload", 0.14f, 420f, 640f, 0.22f, false),
                 SoundType.BuySuccess => CreateToneClip("SFX_Buy", 0.12f, 587.33f, 880f, 0.25f, false),
                 SoundType.ScopeClick => CreateToneClip("SFX_Scope", 0.035f, 1200f, 900f, 0.18f, false),
-                SoundType.Footstep => CreateToneClip("SFX_Step", 0.055f, 140f, 65f, 0.18f, true),
+                SoundType.Footstep => CreateStepClip("SFX_StepConcrete", .09f, 125f, .72f, .30f),
+                SoundType.StepMetal => CreateStepClip("SFX_StepMetal", .17f, 560f, .92f, .48f),
+                SoundType.StepWood => CreateStepClip("SFX_StepWood", .13f, 230f, .39f, .45f),
+                SoundType.StepSand => CreateStepClip("SFX_StepSand", .18f, 72f, .28f, .13f),
+                SoundType.StepMud => CreateStepClip("SFX_StepMud", .15f, 105f, .23f, .20f),
+                SoundType.WeaponDrop => CreateStepClip("SFX_EquipmentDrop", .21f, 460f, .79f, .37f),
+                SoundType.WeaponPickup => CreateStepClip("SFX_EquipmentPickup", .065f, 780f, .45f, .24f),
+                SoundType.WeaponEquip => CreateStepClip("SFX_EquipmentEquip", .10f, 970f, .59f, .24f),
+                SoundType.ReloadSeat => CreateStepClip("SFX_ReloadSeat", .115f, 620f, .71f, .32f),
                 SoundType.KillChime => CreateToneClip("SFX_KillChime", 0.14f, 880f, 1320f, 0.22f, false),
                 SoundType.BombBeep => CreateToneClip("SFX_BombBeep", 0.09f, 2950f, 2950f, 0.30f, false),
                 SoundType.BombExplode => CreateGunshotClip("SFX_BombExplode", 1.15f, 95f, 22f, 1.0f, 0.95f),
@@ -97,88 +128,190 @@ namespace CS2Prototype.Audio
 
         public void PlaySound(SoundType type, float volume = 1f)
         {
-            if (!isActiveAndEnabled || _globalSource == null) return;
-            if (GetClip(type) is AudioClip clip && clip != null)
+            if (!CanPlay(volume)) return;
+            RefreshListener();
+            if (_listener != null && IsGunfire(type))
+                LocalNoise?.Invoke(_listener.transform.position, 30f);
+            PlayVoice(type, Vector3.zero, volume, false);
+        }
+
+        public void PlayFootstep(SurfaceType surface, Vector3 position, float volume, bool local = false)
+        {
+            if (!isActiveAndEnabled || !float.IsFinite(volume) || volume <= 0f) return;
+            surface = ResolveSurface(surface, position);
+            if (local)
+                LocalNoise?.Invoke(position + Vector3.up * .75f, Mathf.Clamp01(volume) * 24f);
+            SoundType clip = surface switch
             {
-                _globalSource.PlayOneShot(clip, volume);
-            }
+                SurfaceType.Metal => SoundType.StepMetal,
+                SurfaceType.Wood => SoundType.StepWood,
+                SurfaceType.Sand => SoundType.StepSand,
+                SurfaceType.Mud or SurfaceType.Oil => SoundType.StepMud,
+                _ => SoundType.Footstep
+            };
+            if (!CanPlay(volume)) return;
+            RefreshListener();
+            PlayVoice(clip, position + Vector3.up * .45f, volume, !local);
+        }
+
+        internal static SurfaceType ClassifySurface(string name, SurfaceType fallback)
+        {
+            if (string.IsNullOrEmpty(name)) return fallback;
+            if (Has(name, "metal") || Has(name, "steel") || Has(name, "grate")) return SurfaceType.Metal;
+            if (Has(name, "wood") || Has(name, "plank") || Has(name, "crate")) return SurfaceType.Wood;
+            if (Has(name, "sand") || Has(name, "dirt") || Has(name, "gravel")) return SurfaceType.Sand;
+            if (Has(name, "mud")) return SurfaceType.Mud;
+            return fallback;
+        }
+
+        private static bool Has(string value, string marker) =>
+            value.IndexOf(marker, System.StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private static SurfaceType ResolveSurface(SurfaceType fallback, Vector3 position)
+        {
+            if (fallback != SurfaceType.Concrete) return fallback;
+            if (!Physics.Raycast(position + Vector3.up * .15f, Vector3.down, out var floor, .75f,
+                    ~0, QueryTriggerInteraction.Ignore)) return fallback;
+            var renderer = floor.collider.GetComponent<Renderer>();
+            var material = renderer != null ? renderer.sharedMaterial : null;
+            return ClassifySurface(material != null ? material.name : null,
+                ClassifySurface(floor.collider.name, fallback));
         }
 
         public void PlaySoundAtPoint(SoundType type, Vector3 position, float volume = 0.7f)
         {
-            if (!isActiveAndEnabled || AudioListener.pause || !float.IsFinite(volume) || volume <= 0)
-                return;
+            if (!CanPlay(volume)) return;
+            RefreshListener();
+            PlayVoice(type, position, volume, true);
+        }
+
+        private bool CanPlay(float volume) =>
+            isActiveAndEnabled && !AudioListener.pause && float.IsFinite(volume) && volume > 0;
+
+        private void RefreshListener()
+        {
+            if (Time.unscaledTime < _nextListenerProbe) return;
+            _nextListenerProbe = Time.unscaledTime + .25f;
+            if (_listener == null || !_listener.isActiveAndEnabled)
+                _listener = FindFirstObjectByType<AudioListener>();
+            _listenerCovered = _listener != null && _listener.isActiveAndEnabled &&
+                Physics.Raycast(_listener.transform.position, Vector3.up, 9f, ~0, QueryTriggerInteraction.Ignore);
+        }
+
+        private void PlayVoice(SoundType type, Vector3 position, float volume, bool spatial)
+        {
+            var voices = spatial ? _spatial : _local;
+            int next = spatial ? _nextVoice : _nextLocalVoice;
+            int priority = SpatialPriority(type);
+            int slot = -1, candidate = -1, weakest = -1;
+            for (int i = 0; i < voices.Length; i++)
+            {
+                int index = (next + i) % voices.Length;
+                var source = voices[index];
+                if (source == null || !source.isPlaying) { slot = index; break; }
+                if (source.priority > weakest) { weakest = source.priority; candidate = index; }
+            }
+            if (slot < 0)
+            {
+                if (candidate < 0 || priority > weakest) return;
+                slot = candidate;
+            }
             AudioClip clip = GetClip(type);
             if (clip == null) return;
 
-            int priority = SpatialPriority(type);
-            int available = -1, candidate = -1;
-            int lowestPriority = -1;
-            for (int i = 0; i < SpatialCapacity; i++)
+            int filter = spatial ? slot : SpatialCapacity + slot;
+            AudioSource voice = voices[slot];
+            if (voice == null)
             {
-                int index = (_nextVoice + i) % SpatialCapacity;
-                AudioSource current = _spatial[index];
-                if (current == null || !current.isPlaying)
-                {
-                    available = index;
-                    break;
-                }
-                int currentPriority = current.priority;
-                if (currentPriority > lowestPriority)
-                {
-                    lowestPriority = currentPriority;
-                    candidate = index;
-                }
-            }
-
-            if (available < 0 && (candidate < 0 || priority > lowestPriority))
-                return;
-
-            int slot = available >= 0 ? available : candidate;
-            AudioSource source = _spatial[slot];
-            if (source == null)
-            {
-                var speaker = new GameObject("Spatial effect " + slot);
+                var speaker = new GameObject(spatial ? "Mirage spatial voice" : "Mirage local voice");
                 speaker.transform.SetParent(transform, false);
-                source = speaker.AddComponent<AudioSource>();
-                source.playOnAwake = false;
-                source.spatialBlend = 1f;
-                source.dopplerLevel = 0f;
-                _spatial[slot] = source;
+                voice = speaker.AddComponent<AudioSource>();
+                voice.playOnAwake = false;
+                voice.spatialBlend = spatial ? 1f : 0f;
+                voice.dopplerLevel = 0f;
+                voice.minDistance = 1.6f;
+                voice.maxDistance = 60f;
+                if (_globalSource != null) voice.outputAudioMixerGroup = _globalSource.outputAudioMixerGroup;
+                if (spatial) _lowPass[slot] = speaker.AddComponent<AudioLowPassFilter>();
+                var tail = speaker.AddComponent<AudioReverbFilter>();
+                tail.reverbPreset = AudioReverbPreset.Room;
+                _tails[filter] = tail;
+                voices[slot] = voice;
             }
 
-            _nextVoice = (slot + 1) % SpatialCapacity;
-            source.Stop();
-            source.transform.position = position;
-            source.clip = clip;
-            source.volume = Mathf.Clamp01(volume);
-            source.priority = priority;
-            source.Play();
+            if (spatial) _nextVoice = (slot + 1) % voices.Length;
+            else _nextLocalVoice = (slot + 1) % voices.Length;
+            voice.Stop();
+            if (spatial)
+            {
+                voice.transform.position = position;
+                var low = _lowPass[slot];
+                Vector3 toSource = _listener != null ? position - _listener.transform.position : Vector3.zero;
+                float distance = toSource.magnitude;
+                bool occluded = distance > 1.25f &&
+                    Physics.Raycast(_listener.transform.position, toSource / distance,
+                        distance - .45f, ~0, QueryTriggerInteraction.Ignore);
+                low.enabled = occluded;
+                if (occluded)
+                {
+                    low.cutoffFrequency = Mathf.Abs(toSource.y) >= 2.9f ? 1100f : 2350f;
+                    volume *= .57f;
+                }
+            }
+            if (_tails[filter] != null)
+                _tails[filter].enabled = _listenerCovered && (spatial || IsGunfire(type));
+            voice.clip = clip;
+            voice.pitch = IsStep(type) ? Random.Range(.94f, 1.07f) : 1f;
+            voice.volume = Mathf.Clamp01(volume);
+            voice.priority = priority;
+            voice.Play();
         }
 
+        private static bool IsGunfire(SoundType type) => (int)type >= (int)SoundType.GlockShot && (int)type <= (int)SoundType.AwpShot;
+        private static bool IsStep(SoundType type) =>
+            type is SoundType.Footstep or SoundType.StepMetal or SoundType.StepWood or SoundType.StepSand or SoundType.StepMud;
         internal static int SpatialPriority(SoundType type) => type switch
         {
-            SoundType.BombBeep or SoundType.BombExplode or SoundType.BombDefuseStart => 64,
-            SoundType.Footstep or SoundType.WeaponDropPickup => 176,
-            _ => 128
+            SoundType.BombBeep or SoundType.BombExplode or SoundType.BombDefuseStart => 20,
+            SoundType.Footstep or SoundType.StepMetal or SoundType.StepWood or SoundType.StepSand or SoundType.StepMud => 45,
+            SoundType.Reload or SoundType.ReloadSeat or SoundType.WeaponEquip or SoundType.WeaponPickup or SoundType.WeaponDrop => 90,
+            _ => 125
         };
 
         private void OnDisable()
         {
-            foreach (var source in _spatial)
-                if (source != null)
-                    source.Stop();
+            foreach (var source in _spatial) if (source != null) source.Stop();
+            foreach (var source in _local) if (source != null) source.Stop();
         }
 
         private void OnDestroy()
         {
-            foreach (var source in _spatial)
-                if (source != null)
-                    Destroy(source.gameObject);
-            foreach (var clip in _clips.Values)
-                if (clip != null)
-                    Destroy(clip);
+            foreach (var source in _spatial) if (source != null) Destroy(source.gameObject);
+            foreach (var source in _local) if (source != null && source != _globalSource) Destroy(source.gameObject);
+            foreach (var clip in _clips.Values) if (clip != null) Destroy(clip);
             _clips.Clear();
+        }
+
+        private AudioClip CreateStepClip(string name, float duration, float tone, float grit, float ring)
+        {
+            int count = Mathf.CeilToInt(SampleRate * duration);
+            float[] data = new float[count];
+            var random = new System.Random(Mathf.RoundToInt(tone * 10f));
+            float filtered = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float t = (float)i / SampleRate;
+                float envelope = Mathf.Min(1f, t * 600f) * Mathf.Exp(-t * (5.8f / duration));
+                float noise = (float)(random.NextDouble() * 2.0 - 1.0);
+                filtered = Mathf.Lerp(filtered, noise, .24f);
+                float resonance = (Mathf.Sin(2f * Mathf.PI * tone * t) +
+                    .31f * Mathf.Sin(2f * Mathf.PI * tone * 2.61f * t)) * ring;
+                float sole = Mathf.Sin(2f * Mathf.PI * 77f * t) * .41f;
+                data[i] = Mathf.Clamp((sole + resonance + filtered * grit) * envelope, -1f, 1f);
+            }
+            var result = AudioClip.Create(name, count, 1, SampleRate, false);
+            result.SetData(data, 0);
+            return result;
         }
 
         private AudioClip CreateGunshotClip(

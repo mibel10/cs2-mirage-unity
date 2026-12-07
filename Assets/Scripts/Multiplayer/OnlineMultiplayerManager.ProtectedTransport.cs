@@ -261,7 +261,7 @@ namespace CS2Prototype.Multiplayer
                 if (cmd == "PING" && long.TryParse(parts[1], out long ticks))
                     SendProtectedTransport(sender, "PONG|" + ticks.ToString(CultureInfo.InvariantCulture));
                 else if (IsClient && long.TryParse(parts[1], out ticks))
-                    Telemetry.RecordPongReceived(UnityEngine.Mathf.Max(0f, NowMs() - ticks));
+                    Telemetry.RecordPongReceived(ticks);
             }
             return true;
         }

@@ -32,6 +32,14 @@ namespace CS2Prototype.UI
         private HealthSystem _playerHealth;
         private ProceduralAudio _audio;
         private MainMenuController _mainMenu;
+        private Text _categoryLabel, _windowLabel, _refundLabel;
+        private Button _refundButton, _armorPageBody;
+        private Button[] _baseCards, _extraCards;
+        private int _category;
+        private float _nextRefresh;
+        private readonly WeaponId[] _extraWeapons = { WeaponId.AutoPistol, WeaponId.Revolver, WeaponId.SilencedPistol,
+            WeaponId.SilencedSMG, WeaponId.Shotgun, WeaponId.LMG };
+        private readonly string[] _extraKeys = { "9", "0", "U", "I", "O", "P" };
 
         public bool IsOpen => panelRoot != null && panelRoot.activeSelf;
 
@@ -54,6 +62,7 @@ namespace CS2Prototype.UI
             if (buyFullArmorBtn != null) buyFullArmorBtn.onClick.AddListener(TryBuyFullArmor);
             if (closeBtn != null) closeBtn.onClick.AddListener(() => SetOpen(false));
 
+            BuildCategoryControls();
             if (panelRoot != null) panelRoot.SetActive(false);
         }
 
@@ -68,6 +77,11 @@ namespace CS2Prototype.UI
 
             if (IsOpen)
             {
+                if (Time.unscaledTime >= _nextRefresh)
+                {
+                    _nextRefresh = Time.unscaledTime + .2f;
+                    RefreshUI();
+                }
                 if (Input.GetKeyDown(KeyCode.Alpha1)) TryBuyWeapon(WeaponId.Deagle);
                 else if (Input.GetKeyDown(KeyCode.Alpha2)) TryBuyWeapon(WeaponId.M4A4);
                 else if (Input.GetKeyDown(KeyCode.Alpha3)) TryBuyWeapon(WeaponId.AK47);
@@ -87,14 +101,17 @@ namespace CS2Prototype.UI
 
         public void SetOpen(bool open)
         {
-            if (panelRoot != null) panelRoot.SetActive(open);
+            if (panelRoot == null || panelRoot.activeSelf == open) return;
+            panelRoot.SetActive(open);
 
             _playerMovement?.SetInputEnabled(!open);
-            _weaponController?.SetCanShoot(!open);
+            _weaponController?.SetCanShoot(!open && (_gameManager == null || _gameManager.CanPlayerFire));
 
             if (open)
             {
-                if (statusText != null) statusText.text = "Use [1-8] armas/armadura, [9,0,U,I,O,P] arsenal extra";
+                if (statusText != null) statusText.text = "Escolha uma categoria ou use a tecla indicada no item.";
+                _category = 0;
+                ShowCategory();
                 RefreshUI();
             }
         }
@@ -103,6 +120,12 @@ namespace CS2Prototype.UI
         {
             if (_gameManager == null) return;
             int money = _gameManager.PlayerMoney;
+            bool canBuy = _gameManager.CanBuyEquipment;
+            float secs = _gameManager.BuySecondsRemaining;
+            if (_windowLabel != null)
+                _windowLabel.text = !canBuy ? "COMPRAS ENCERRADAS" : float.IsPositiveInfinity(secs)
+                    ? "COMPRA LIVRE" : $"JANELA DE COMPRA  {Mathf.CeilToInt(secs)} s";
+            if (_refundButton != null) _refundButton.interactable = _gameManager.CanRefundLastPurchase;
             if (balanceText != null) balanceText.text = $"${money}";
 
             bool hasBody = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasBodyArmor;
@@ -127,11 +150,11 @@ namespace CS2Prototype.UI
                 loadoutSummaryText.text = $"EQUIPADO: {activeWep}   |   {armorStatus}";
             }
 
-            SetCardAffordable(buyDeagleBtn, money >= 700);
-            SetCardAffordable(buyM4a4Btn, money >= 3100);
-            SetCardAffordable(buyAk47Btn, money >= 2700);
-            SetCardAffordable(buyScoutBtn, money >= 1700);
-            SetCardAffordable(buyAwpBtn, money >= 4750);
+            SetCardAffordable(buyDeagleBtn, canBuy && money >= WeaponDatabase.GetDefinition(WeaponId.Deagle).price);
+            SetCardAffordable(buyM4a4Btn, canBuy && money >= WeaponDatabase.GetDefinition(WeaponId.M4A4).price);
+            SetCardAffordable(buyAk47Btn, canBuy && money >= WeaponDatabase.GetDefinition(WeaponId.AK47).price);
+            SetCardAffordable(buyScoutBtn, canBuy && money >= WeaponDatabase.GetDefinition(WeaponId.Scout).price);
+            SetCardAffordable(buyAwpBtn, canBuy && money >= WeaponDatabase.GetDefinition(WeaponId.AWP).price);
 
             hasBody = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasBodyArmor;
             hasHelmet = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasHelmet;
@@ -139,9 +162,96 @@ namespace CS2Prototype.UI
             if (!hasBody) fullArmorCost += EconomyManager.BodyArmorPrice;
             if (!hasHelmet) fullArmorCost += EconomyManager.HelmetPrice;
 
-            SetCardAffordable(buyArmorBtn, money >= EconomyManager.BodyArmorPrice && !hasBody);
-            SetCardAffordable(buyHelmetBtn, money >= EconomyManager.HelmetPrice && !hasHelmet);
-            SetCardAffordable(buyFullArmorBtn, money >= fullArmorCost && fullArmorCost > 0);
+            SetCardAffordable(buyArmorBtn, canBuy && money >= EconomyManager.BodyArmorPrice && !hasBody);
+            SetCardAffordable(buyHelmetBtn, canBuy && money >= EconomyManager.HelmetPrice && !hasHelmet);
+            SetCardAffordable(buyFullArmorBtn, canBuy && money >= fullArmorCost && fullArmorCost > 0);
+            SetCardAffordable(_armorPageBody, canBuy && money >= EconomyManager.BodyArmorPrice && !hasBody);
+            if (_extraCards != null)
+                for (int i = 0; i < _extraCards.Length; i++)
+                    SetCardAffordable(_extraCards[i], canBuy && money >= WeaponDatabase.GetDefinition(_extraWeapons[i]).price);
+        }
+
+        private bool ValidateBuyWindow()
+        {
+            if (_gameManager.CanBuyEquipment) return true;
+            if (statusText != null) statusText.text = "A janela de compra terminou.";
+            return false;
+        }
+
+        private void BuildCategoryControls()
+        {
+            if (panelRoot == null) return;
+            var panel = panelRoot.transform;
+            Font font = balanceText != null ? balanceText.font : null;
+            var bottom = new Vector2(.5f, 0);
+            _baseCards = new[] { buyDeagleBtn, buyM4a4Btn, buyAk47Btn, buyScoutBtn, buyAwpBtn, buyArmorBtn };
+            _categoryLabel = MirageHudSettings.Button(panel, "BuyCategory", font, new Vector2(-280, 62),
+                new Vector2(228, 42), () => { _category = (_category + 1) % 3; ShowCategory(); RefreshUI(); }, bottom);
+            _refundLabel = MirageHudSettings.Button(panel, "BuyRefund", font, new Vector2(280, 62),
+                new Vector2(228, 42), TryRefund, bottom);
+            _refundLabel.text = "REEMBOLSAR COMPRA";
+            _refundButton = _refundLabel.GetComponentInParent<Button>();
+            _windowLabel = MirageHudExtras.AddLabel(panel, "BuyWindow", font, 15,
+                new Vector2(1, 1), new Vector2(-150, -74), new Vector2(250, 22), TextAnchor.MiddleRight);
+            _windowLabel.color = new Color(.97f, .72f, .34f);
+
+            _extraCards = new Button[_extraWeapons.Length];
+            for (int i = 0; i < _extraCards.Length; ++i)
+            {
+                WeaponId id = _extraWeapons[i];
+                var w = WeaponDatabase.GetDefinition(id);
+                _extraCards[i] = ExtraCard(panel, font, "Extra" + i, i,
+                    $"[{_extraKeys[i]}] {w.displayName}    ${w.price}", () => TryBuyWeapon(id));
+            }
+            _armorPageBody = ExtraCard(panel, font, "ArmorBodyPage", 0,
+                $"[6] COLETE    ${EconomyManager.BodyArmorPrice}", TryBuyBodyArmor);
+            if (buyHelmetBtn == null)
+                buyHelmetBtn = ExtraCard(panel, font, "ArmorHelmetPage", 3,
+                    $"[7] CAPACETE    ${EconomyManager.HelmetPrice}", TryBuyHelmet);
+            if (buyFullArmorBtn == null)
+                buyFullArmorBtn = ExtraCard(panel, font, "ArmorFullPage", 1,
+                    "[8] COLETE + CAPACETE", TryBuyFullArmor);
+        }
+
+        private static Button ExtraCard(Transform panel, Font font, string name, int slot, string caption, UnityEngine.Events.UnityAction click)
+        {
+            var text = MirageHudSettings.Button(panel, name, font, new Vector2(slot < 3 ? -195 : 195, 72 - 90 * (slot % 3)),
+                new Vector2(368, 78), click, new Vector2(.5f, .5f));
+            text.text = caption;
+            return text.GetComponentInParent<Button>();
+        }
+
+        private void ShowCategory()
+        {
+            if (_categoryLabel == null) return;
+            _categoryLabel.text = "CATEGORIA: " + (_category == 0 ? "PRINCIPAL" : _category == 1 ? "ARSENAL" : "PROTEÇÃO");
+            MatchVisibility(_baseCards, _category == 0);
+            MatchVisibility(_extraCards, _category == 1);
+            MatchVisibility(new[] { _armorPageBody, buyHelmetBtn, buyFullArmorBtn }, _category == 2);
+            var left = panelRoot.transform.Find("CatLeft")?.GetComponent<Text>();
+            var right = panelRoot.transform.Find("CatRight")?.GetComponent<Text>();
+            if (left != null) left.text = _category == 0 ? "PISTOLAS & RIFLES" : _category == 1 ? "ARMAS SECUNDÁRIAS" : "COLETES";
+            if (right != null) right.text = _category == 0 ? "PRECISÃO & PROTEÇÃO" : _category == 1 ? "ARMAS PRIMÁRIAS" : "CAPACETES";
+        }
+
+        private static void MatchVisibility(Button[] buttons, bool visible)
+        {
+            if (buttons == null) return;
+            foreach (Button button in buttons)
+                if (button != null) button.gameObject.SetActive(visible);
+        }
+
+        private void TryRefund()
+        {
+            if (_gameManager == null || statusText == null) return;
+            if (_gameManager.TryRefundLastPurchase(out int amount))
+            {
+                if (_playerHealth != null && _gameManager.PlayerArmor != null)
+                    _playerHealth.GiveArmor(_gameManager.PlayerArmor.TotalArmor);
+                statusText.text = $"Compra devolvida: +${amount}.";
+            }
+            else statusText.text = "Não há uma compra que possa ser devolvida.";
+            RefreshUI();
         }
 
         private void SetCardAffordable(Button btn, bool affordable)
@@ -159,12 +269,11 @@ namespace CS2Prototype.UI
 
         private void TryBuyWeapon(WeaponId id)
         {
-            if (_gameManager == null || _weaponController == null) return;
+            if (_gameManager == null || _weaponController == null || !ValidateBuyWindow()) return;
             WeaponDefinition def = WeaponDatabase.GetDefinition(id);
 
-            if (_gameManager.SpendMoney(def.price))
+            if (_gameManager.TryBuyWeapon(id))
             {
-                _weaponController.GiveWeapon(id, true);
                 _audio?.PlaySound(SoundType.BuySuccess, 0.8f);
                 if (statusText != null) statusText.text = $"Comprou {def.displayName} (-${def.price})!";
                 RefreshUI();
@@ -172,13 +281,13 @@ namespace CS2Prototype.UI
             else
             {
                 _audio?.PlaySound(SoundType.DryFire, 0.6f);
-                if (statusText != null) statusText.text = $"Saldo insuficiente! Precisa de ${def.price}.";
+                if (statusText != null) statusText.text = $"Não foi possível comprar {def.displayName} (${def.price}).";
             }
         }
 
         private void TryBuyBodyArmor()
         {
-            if (_gameManager == null) return;
+            if (_gameManager == null || !ValidateBuyWindow()) return;
             if (_gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasBodyArmor)
             {
                 if (statusText != null) statusText.text = "Você já possui Colete!";
@@ -201,7 +310,7 @@ namespace CS2Prototype.UI
 
         private void TryBuyHelmet()
         {
-            if (_gameManager == null) return;
+            if (_gameManager == null || !ValidateBuyWindow()) return;
             if (_gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasHelmet)
             {
                 if (statusText != null) statusText.text = "Você já possui Capacete!";
@@ -224,7 +333,7 @@ namespace CS2Prototype.UI
 
         private void TryBuyFullArmor()
         {
-            if (_gameManager == null) return;
+            if (_gameManager == null || !ValidateBuyWindow()) return;
             bool hasBody = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasBodyArmor;
             bool hasHelmet = _gameManager.PlayerArmor != null && _gameManager.PlayerArmor.HasHelmet;
             if (hasBody && hasHelmet)

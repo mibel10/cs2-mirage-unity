@@ -105,6 +105,7 @@ namespace CS2Prototype.UI
         private float _fpsTimer;
         private float _radarTimer;
         private int _fpsFrames;
+        private float _peakFrameMs;
         private Transform _playerTransform;
         private PlayerMovement _playerMovement;
 
@@ -113,6 +114,7 @@ namespace CS2Prototype.UI
             GameSettingsManager.OnSettingsChanged += ApplyVisualSettings;
             ApplyVisualSettings();
             InitializeVoiceChatIntegration();
+            gameObject.AddComponent<MirageHudExtras>().Bind(this);
         }
 
         private void OnDestroy()
@@ -137,9 +139,17 @@ namespace CS2Prototype.UI
                 crosshairDot.sizeDelta = new Vector2(thick + 1f, thick + 1f);
                 Image img = crosshairDot.GetComponent<Image>();
                 if (img != null) img.color = col;
+                MirageHudExtras.ApplyOutline(crosshairDot);
             }
 
-            if (fpsCounterText != null) fpsCounterText.gameObject.SetActive(GameSettingsManager.ShowFps);
+            if (fpsCounterText != null)
+            {
+                Vector2 sizeNow = fpsCounterText.rectTransform.sizeDelta;
+                fpsCounterText.rectTransform.sizeDelta = new Vector2(Mathf.Max(430f, sizeNow.x), sizeNow.y);
+                fpsCounterText.supportRichText = false;
+                fpsCounterText.gameObject.SetActive(GameSettingsManager.ShowFps);
+                if (!GameSettingsManager.ShowFps) { _fpsFrames = 0; _fpsTimer = 0f; _peakFrameMs = 0f; }
+            }
             if (speedText != null) speedText.gameObject.SetActive(GameSettingsManager.ShowSpeedometer);
         }
 
@@ -279,6 +289,7 @@ namespace CS2Prototype.UI
             rt.sizeDelta = sizeDelta;
             Image img = rt.GetComponent<Image>();
             if (img != null) img.color = color;
+            MirageHudExtras.ApplyOutline(rt);
         }
 
         private void Update()
@@ -336,25 +347,21 @@ namespace CS2Prototype.UI
         private void UpdateFpsCounter()
         {
             if (fpsCounterText == null || !GameSettingsManager.ShowFps) return;
+            float dt = Time.unscaledDeltaTime;
+            if (dt <= 0f || float.IsNaN(dt) || float.IsInfinity(dt)) return;
             _fpsFrames++;
-            _fpsTimer += Time.unscaledDeltaTime;
-            if (_fpsTimer >= 0.25f)
+            _fpsTimer += dt;
+            _peakFrameMs = Mathf.Max(_peakFrameMs, dt * 1000f);
+            if (_fpsTimer >= 0.5f)
             {
+                float avgMs = _fpsTimer * 1000f / _fpsFrames;
                 int fps = Mathf.RoundToInt(_fpsFrames / _fpsTimer);
-                OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
-                if (net != null && net.IsOnlineActive)
-                {
-                    int ping = Mathf.RoundToInt(net.Telemetry.PingMs);
-                    int loss = Mathf.RoundToInt(net.Telemetry.PacketLossPercent);
-                    fpsCounterText.text = $"FPS: {fps}  |  PING: {ping}ms  |  LOSS: {loss}%";
-                }
-                else
-                {
-                    fpsCounterText.text = $"FPS: {fps}";
-                }
-                fpsCounterText.color = fps >= 60 ? new Color(0.45f, 0.95f, 0.45f) : new Color(1f, 0.72f, 0.22f);
+                fpsCounterText.text = $"{fps} FPS  |  {avgMs:F1} ms méd.  |  {_peakFrameMs:F1} ms pico";
+                fpsCounterText.color = avgMs <= 1000f / 60f
+                    ? new Color(0.45f, 0.95f, 0.45f) : new Color(1f, 0.72f, 0.22f);
                 _fpsFrames = 0;
                 _fpsTimer = 0f;
+                _peakFrameMs = 0f;
             }
         }
 
@@ -395,7 +402,16 @@ namespace CS2Prototype.UI
         public void UpdateTabScoreboard(int ctScore, int tScore, string ctRows, string tRows, string mapDisplayName = "DE_MIRAGE")
         {
             if (tabScoreboardHeaderText != null)
-                tabScoreboardHeaderText.text = $"{mapDisplayName}  —  BOMB DEFUSAL   |   CT  {ctScore}  :  {tScore}  T";
+            {
+                string status = "LOCAL";
+                var net = OnlineMultiplayerManager.Instance;
+                if (net != null && net.IsOnlineActive)
+                {
+                    string ping = net.Telemetry.HasPingSample ? $"{net.Telemetry.PingMs:F0} ms" : "—";
+                    status = (net.IsHost ? "ANFITRIÃO" : "CONECTADO") + " · RTT LOCAL " + ping;
+                }
+                tabScoreboardHeaderText.text = $"{mapDisplayName}   |   CT {ctScore} : {tScore} T   |   {status}";
+            }
             if (tabCtRowsText != null) tabCtRowsText.text = ctRows;
             if (tabTRowsText != null) tabTRowsText.text = tRows;
         }

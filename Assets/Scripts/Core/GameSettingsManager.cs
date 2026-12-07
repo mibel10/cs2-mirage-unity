@@ -23,6 +23,9 @@ namespace CS2Prototype.Core
         public static float CrosshairGap { get; private set; } = 6f;
         public static bool CrosshairDynamic { get; private set; } = true;
         public static bool CrosshairDot { get; private set; } = false;
+        public static bool CrosshairOutline { get; private set; } = true;
+        public static float TeamMarkerOpacity { get; private set; } = 0.75f;
+        public static float TeamMarkerRange { get; private set; } = 30f;
 
         // Useful CS2 Extras
         public static bool ShowFps { get; private set; } = true;
@@ -67,6 +70,9 @@ namespace CS2Prototype.Core
                 CrosshairGap = ValidateRange(PlayerPrefs.GetFloat("CS2_Set_CHGap", 6f), 0f, 18f, 6f);
                 CrosshairDynamic = PlayerPrefs.GetInt("CS2_Set_CHDyn", 1) == 1;
                 CrosshairDot = PlayerPrefs.GetInt("CS2_Set_CHDot", 0) == 1;
+                CrosshairOutline = PlayerPrefs.GetInt("CS2_Set_CHOutline", 1) == 1;
+                TeamMarkerOpacity = ValidateRange(PlayerPrefs.GetFloat("CS2_Set_TeamMarkerOpacity", 0.75f), 0f, 1f, 0.75f);
+                TeamMarkerRange = ValidateRange(PlayerPrefs.GetFloat("CS2_Set_TeamMarkerRange", 30f), 10f, 60f, 30f);
 
                 ShowFps = PlayerPrefs.GetInt("CS2_Set_ShowFps", 1) == 1;
                 LeftHandedViewmodel = PlayerPrefs.GetInt("CS2_Set_LeftHand", 0) == 1;
@@ -160,6 +166,49 @@ namespace CS2Prototype.Core
         {
             CrosshairDot = !CrosshairDot;
             PlayerPrefs.SetInt("CS2_Set_CHDot", CrosshairDot ? 1 : 0);
+            SaveAndNotify();
+        }
+
+        public static void ApplyCrosshairPreset(int preset)
+        {
+            // Classic, dynamic, compact; all use the same live editor as custom profiles.
+            preset = Mathf.Clamp(preset, 0, 2);
+            CrosshairColorIndex = preset == 2 ? 4 : 0;
+            CrosshairSize = preset == 0 ? 9f : preset == 1 ? 10f : 4f;
+            CrosshairThickness = preset == 2 ? 1f : 2f;
+            CrosshairGap = preset == 2 ? 2f : 5f;
+            CrosshairDynamic = preset == 1;
+            CrosshairDot = preset == 2;
+            CrosshairOutline = true;
+            PlayerPrefs.SetInt("CS2_Set_CHColor", CrosshairColorIndex);
+            PlayerPrefs.SetFloat("CS2_Set_CHSize", CrosshairSize);
+            PlayerPrefs.SetFloat("CS2_Set_CHThick", CrosshairThickness);
+            PlayerPrefs.SetFloat("CS2_Set_CHGap", CrosshairGap);
+            PlayerPrefs.SetInt("CS2_Set_CHDyn", CrosshairDynamic ? 1 : 0);
+            PlayerPrefs.SetInt("CS2_Set_CHDot", CrosshairDot ? 1 : 0);
+            PlayerPrefs.SetInt("CS2_Set_CHOutline", 1);
+            SaveAndNotify();
+        }
+
+        public static void ToggleCrosshairOutline()
+        {
+            CrosshairOutline = !CrosshairOutline;
+            PlayerPrefs.SetInt("CS2_Set_CHOutline", CrosshairOutline ? 1 : 0);
+            SaveAndNotify();
+        }
+
+        public static void CycleTeamMarkerOpacity()
+        {
+            TeamMarkerOpacity = TeamMarkerOpacity < 0.01f ? 0.45f :
+                TeamMarkerOpacity < 0.5f ? 0.75f : TeamMarkerOpacity < 0.9f ? 1f : 0f;
+            PlayerPrefs.SetFloat("CS2_Set_TeamMarkerOpacity", TeamMarkerOpacity);
+            SaveAndNotify();
+        }
+
+        public static void CycleTeamMarkerRange()
+        {
+            TeamMarkerRange = TeamMarkerRange < 25f ? 30f : TeamMarkerRange < 45f ? 60f : 15f;
+            PlayerPrefs.SetFloat("CS2_Set_TeamMarkerRange", TeamMarkerRange);
             SaveAndNotify();
         }
 

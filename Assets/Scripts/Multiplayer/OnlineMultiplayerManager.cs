@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -362,18 +363,66 @@ namespace CS2Prototype.Multiplayer
             t.Start();
         }
 
+        public void JoinByCodeWithCountdown(string inviteCode, string playerName, string team)
+        {
+            if (IsConnecting || IsOnlineActive) return;
+            bool protectedMode = MirageMatchPoolSelection.Current == MirageMatchPool.Protected;
+            string code = inviteCode?.Trim() ?? "";
+            bool openInvite = TryParseInviteCode(code, out _, out _);
+            if (protectedMode ? openInvite || code.Length == 0 || code.Length > 24 : !openInvite)
+            {
+                JoinByCodeAsync(code, playerName, team);
+                return;
+            }
+
+            IsConnecting = true;
+            StartCoroutine(ConfirmInviteCountdown(code, playerName, team, _sessionGeneration));
+        }
+
+        private IEnumerator ConfirmInviteCountdown(string code, string playerName, string team, int generation)
+        {
+            double readyAt = Time.realtimeSinceStartupAsDouble + 3d;
+            int shown = 0;
+            while (generation == _sessionGeneration && IsConnecting)
+            {
+                int remaining = (int)Math.Ceiling(readyAt - Time.realtimeSinceStartupAsDouble);
+                if (remaining <= 0)
+                {
+                    IsConnecting = false;
+                    JoinByCodeAsync(code, playerName, team);
+                    yield break;
+                }
+                if (remaining != shown)
+                {
+                    shown = remaining;
+                    SetStatus($"Entrada confirmada • conectando em {remaining}…");
+                }
+                yield return null;
+            }
+        }
+
         public void JoinByCodeAsync(string inviteCode, string playerName, string team)
         {
             bool isProtected = MirageMatchPoolSelection.Current == MirageMatchPool.Protected;
             if (isProtected)
             {
+                if (TryParseInviteCode(inviteCode, out _, out _))
+                {
+                    ConnectionError("Este convite é do modo aberto. Abra o modo aberto pelo launcher.");
+                    return;
+                }
                 StartProtectedRelayMatch(false, inviteCode, playerName, team, "");
                 return;
             }
             string targetOid, targetRoomCode;
             if (!TryParseInviteCode(inviteCode, out targetOid, out targetRoomCode))
             {
-                string err = "Código inválido! Cole o código CS2-... enviado pelo anfitrião.";
+                string trimmed = inviteCode?.Trim() ?? "";
+                bool looksLikeRelayCode = trimmed.Length == 6 && Array.TrueForAll(trimmed.ToCharArray(), c =>
+                    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'));
+                string err = looksLikeRelayCode
+                    ? "Este código parece ser Relay. Para um convite EAC, abra a opção protegida no launcher."
+                    : "Convite do modo aberto inválido. Cole o código CS2-... do anfitrião.";
                 StatusMessage = err;
                 OnStatusChanged?.Invoke(err);
                 OnConnectionFailed?.Invoke(err);
@@ -415,6 +464,8 @@ namespace CS2Prototype.Multiplayer
             IsConnecting = false;
             RoomCode = "";
             InviteCode = "";
+            Interlocked.Exchange(ref _lastHostPongTicks, 0);
+            Telemetry.Reset();
 
             lock (_netLock)
             {
@@ -866,11 +917,10 @@ namespace CS2Prototype.Multiplayer
                     {
                         if (IsClient)
                         {
-                            Interlocked.Exchange(ref _lastHostPongTicks, NowMs());
-                            if (long.TryParse(msg.Substring(5), out long sentMs))
-                            {
-                                Telemetry.RecordPongReceived(Mathf.Max(0f, NowMs() - sentMs));
-                            }
+                            if (remote.Equals(_hostEndPoint) &&
+                                long.TryParse(msg.Substring(5), NumberStyles.None, CultureInfo.InvariantCulture, out long probe) &&
+                                Telemetry.RecordPongReceived(probe))
+                                Interlocked.Exchange(ref _lastHostPongTicks, NowMs());
                         }
                         else TouchPeerHeartbeat(remote);
                         continue;
@@ -1062,11 +1112,12 @@ namespace CS2Prototype.Multiplayer
             if (_pingTimer <= 0f)
             {
                 _pingTimer = 1.5f;
-                string pingMsg = "PING|" + NowMs();
+                long probe = NowMs();
+                string pingMsg = "PING|" + probe.ToString(CultureInfo.InvariantCulture);
                 if (IsHost) BroadcastUnreliableFromHost(pingMsg, -1);
                 else if (IsClient && _hostEndPoint != null)
                 {
-                    Telemetry.RecordPingSent();
+                    Telemetry.RecordPingSent(probe);
                     SendRawUdp(_hostEndPoint, pingMsg);
                 }
             }
@@ -1220,7 +1271,7 @@ namespace CS2Prototype.Multiplayer
 
             // Client host-timeout check with automatic reconnect (up to 3 attempts)
             long lastHostPong = Interlocked.Read(ref _lastHostPongTicks);
-            if (IsClient && lastHostPong > 0 && now - lastHostPong > 12000)
+            if (_sessionPool == MirageMatchPool.Open && IsClient && lastHostPong > 0 && now - lastHostPong > 12000)
             {
                 if (_reconnectAttempts < 3 && !string.IsNullOrEmpty(_lastJoinedInviteCode))
                 {

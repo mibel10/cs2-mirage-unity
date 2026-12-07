@@ -14,7 +14,7 @@ using CS2Prototype.Weapons;
 
 namespace CS2Prototype.Core
 {
-    public class GameManager : MonoBehaviour
+    public partial class GameManager : MonoBehaviour
     {
         [Header("Maps & Atmosphere")]
         public MapDefinition[] maps;
@@ -198,6 +198,7 @@ namespace CS2Prototype.Core
 
             if (maps != null && maps.Length > 0)
             {
+                maps = MirageArenaCatalog.Extend(maps, maps[0] != null ? maps[0].transform.parent : null);
                 SelectMap(0);
             }
 
@@ -287,6 +288,7 @@ namespace CS2Prototype.Core
         {
             if (maps == null || maps.Length == 0) return;
             ActiveMapIndex = Mathf.Clamp(index, 0, maps.Length - 1);
+            MirageArenaCatalog.EnsureBuilt(ActiveMap);
             for (int i = 0; i < maps.Length; i++)
             {
                 if (maps[i] != null) maps[i].gameObject.SetActive(i == ActiveMapIndex);
@@ -506,7 +508,7 @@ namespace CS2Prototype.Core
 
             int nextRound = isFirstRound ? 1 : RoundNumber + 1;
             int carrierId = PickOnlineBombCarrierPeerId();
-            const float freezeSecs = 4f;
+            float freezeSecs = ReadBuyTiming().FreezeSeconds;
 
             net.BroadcastRoundStart(nextRound, CtScore, TScore, freezeSecs, roundDuration, carrierId, false);
             ApplyOnlineRoundStart(nextRound, CtScore, TScore, freezeSecs, roundDuration, carrierId, false);
@@ -527,6 +529,7 @@ namespace CS2Prototype.Core
             _roundActive = true;
             ClearRoundEntities();
 
+            if (!isWarmup) OpenBuyWindow(freezeSecs);
             if (isWarmup)
             {
                 PlayerMoney = 16000;
@@ -560,17 +563,11 @@ namespace CS2Prototype.Core
             _playerMovement?.SetMovementFrozen(true);
             _weaponController?.SetCanShoot(false);
 
-            int secs = Mathf.CeilToInt(freezeSecs);
-            for (int sec = secs; sec >= 1; sec--)
-            {
-                _hud?.ShowRoundBanner($"ROUND {RoundNumber} — FREEZE TIME: {sec}s  ([B] COMPRAR)", new Color(0.95f, 0.72f, 0.22f));
-                _audio?.PlaySound(SoundType.ScopeClick, 0.5f);
-                yield return new WaitForSeconds(1f);
-            }
+            yield return RunBuyFreezeCountdown(freezeSecs);
 
             _onlineIsFreeze = false;
             _playerMovement?.SetMovementFrozen(false);
-            _weaponController?.SetCanShoot(true);
+            ResumeWeaponInputAfterFreeze();
 
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
             bool isCarrier = net != null && net.LocalPeerId == _onlineBombCarrierPeerId;
@@ -735,7 +732,12 @@ namespace CS2Prototype.Core
                 RespawnLocalOnlinePlayer(true, isWarmup);
                 _hud?.UpdateMoney(PlayerMoney);
                 if (isWarmup) _hud?.ShowRoundBanner("AQUECIMENTO — AGUARDANDO TIME ADVERSÁRIO", new Color(0.35f, 0.85f, 1f));
-                else StartCoroutine(OnlineFreezeTimeRoutine(Mathf.Min(3f, timeRem)));
+                else
+                {
+                    float briefFreeze = Mathf.Clamp(timeRem, 0f, ReadBuyTiming().FreezeSeconds);
+                    OpenBuyWindow(briefFreeze);
+                    StartCoroutine(OnlineFreezeTimeRoutine(briefFreeze));
+                }
             }
             else
             {
@@ -930,6 +932,10 @@ namespace CS2Prototype.Core
 
         private void ClearRoundEntities()
         {
+            ResetBuyWindow();
+            FireArea.ClearRound();
+            GrenadeBehavior.ClearRound();
+            GrenadeSmoke.ClearRound();
             _botRoundEpoch++;
             foreach (GameObject bot in _activeBots)
             {
@@ -1216,45 +1222,16 @@ namespace CS2Prototype.Core
 
         public bool SpendMoney(int amount)
         {
-            if (PlayerMoney < amount) return false;
+            if (amount <= 0 || PlayerMoney < amount) return false;
             PlayerMoney -= amount;
+            _lastPurchase = null;
             _hud?.UpdateMoney(PlayerMoney);
             return true;
         }
 
-        public bool BuyBodyArmor()
-        {
-            if (PlayerArmor == null) PlayerArmor = new ArmorSystem();
-            if (PlayerArmor.HasBodyArmor) return false;
-            if (!SpendMoney(ArmorSystem.BodyArmorPrice)) return false;
-            PlayerArmor.BuyBodyArmor();
-            _hud?.UpdateMoney(PlayerMoney);
-            return true;
-        }
-
-        public bool BuyHelmet()
-        {
-            if (PlayerArmor == null) PlayerArmor = new ArmorSystem();
-            if (PlayerArmor.HasHelmet) return false;
-            if (!SpendMoney(ArmorSystem.HelmetPrice)) return false;
-            PlayerArmor.BuyHelmet();
-            _hud?.UpdateMoney(PlayerMoney);
-            return true;
-        }
-
-        public bool BuyFullArmor()
-        {
-            if (PlayerArmor == null) PlayerArmor = new ArmorSystem();
-            if (PlayerArmor.HasBodyArmor && PlayerArmor.HasHelmet) return false;
-            int cost = 0;
-            if (!PlayerArmor.HasBodyArmor) cost += ArmorSystem.BodyArmorPrice;
-            if (!PlayerArmor.HasHelmet) cost += ArmorSystem.HelmetPrice;
-            if (cost <= 0) return false;
-            if (!SpendMoney(cost)) return false;
-            PlayerArmor.BuyFullArmor();
-            _hud?.UpdateMoney(PlayerMoney);
-            return true;
-        }
+        public bool BuyBodyArmor() => TryPurchaseArmor(true, false);
+        public bool BuyHelmet() => TryPurchaseArmor(false, true);
+        public bool BuyFullArmor() => TryPurchaseArmor(true, true);
 
         public void AddMoney(int amount)
         {
@@ -1291,6 +1268,9 @@ namespace CS2Prototype.Core
             _roundActive = false;
             _killsThisRound = 0;
             _hud?.UpdateRoundKills(0);
+
+            if (ActiveMap != null && ActiveMap.TryGetComponent<MirageArenaMechanism>(out var mechanism))
+                mechanism.Restart();
 
             // Reset Player at CT or T Spawn
             Transform activeSpawn = (_playerTeam == "T" && tSpawnPoint != null) ? tSpawnPoint : playerSpawnPoint;
@@ -1334,28 +1314,27 @@ namespace CS2Prototype.Core
             RefreshScoreboards(_roundTimer, false);
             _hud?.UpdateMoney(PlayerMoney);
 
-            StartCoroutine(FreezeTimeRoutine());
+            SeedLocalUtilities();
+            float freezeSeconds = ReadBuyTiming().FreezeSeconds;
+            OpenBuyWindow(freezeSeconds);
+            StartCoroutine(FreezeTimeRoutine(freezeSeconds));
         }
 
-        private IEnumerator FreezeTimeRoutine()
+        private IEnumerator FreezeTimeRoutine(float freezeSeconds)
         {
             _playerMovement?.SetMovementFrozen(true);
             _weaponController?.SetCanShoot(false);
 
-            for (int sec = 3; sec >= 1; sec--)
-            {
-                _hud?.ShowRoundBanner($"FREEZE TIME: {sec}  (Press [B] to Buy)", new Color(0.95f, 0.72f, 0.22f));
-                _audio?.PlaySound(SoundType.ScopeClick, 0.5f);
-                yield return new WaitForSeconds(1f);
-            }
+            yield return RunBuyFreezeCountdown(freezeSeconds);
 
             string startMsg = _playerTeam == "T"
                 ? "PLANT THE C4 AT SITE A OR B!"
                 : "DEFEND BOMBSITES A & B!";
             _hud?.ShowRoundBanner(startMsg, _playerTeam == "T" ? new Color(0.95f, 0.65f, 0.20f) : new Color(0.35f, 0.78f, 1f));
             _playerMovement?.SetMovementFrozen(false);
-            _weaponController?.SetCanShoot(true);
             _roundActive = true;
+            ResumeWeaponInputAfterFreeze();
+            MatchRules.SetLive();
             SpawnBots();
 
             yield return new WaitForSeconds(1.5f);
@@ -1655,6 +1634,10 @@ namespace CS2Prototype.Core
         private void EndRound(bool ctWon, string bannerMessage)
         {
             _roundActive = false;
+            ResetBuyWindow();
+            GrenadeBehavior.ClearRound();
+            GrenadeSmoke.ClearRound();
+            FireArea.ClearRound();
             _hud?.SetDefuseProgress(false, 0f);
             _hud?.SetInteractionPrompt("");
 

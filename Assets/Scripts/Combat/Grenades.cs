@@ -14,7 +14,10 @@ namespace CS2Prototype.Combat
 
         public bool BlocksLineOfSight(Vector3 from, Vector3 to)
         {
-            return Vector3.Distance(from, to) < radius * 2f; // simplified
+            Vector3 travel = to - from;
+            float length = travel.magnitude;
+            return length > .001f && GrenadeSmoke.ClipSphere(from, travel / length, length,
+                transform.position, radius, out float near, out float far) && far - near >= .48f;
         }
     }
 

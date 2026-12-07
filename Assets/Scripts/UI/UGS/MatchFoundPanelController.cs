@@ -70,7 +70,7 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
-            _timeRemaining -= Time.deltaTime;
+            _timeRemaining -= Time.unscaledDeltaTime;
             if (_timeRemaining <= 0f)
             {
                 _timeRemaining = 0f;
@@ -155,7 +155,7 @@ namespace CS2Prototype.UI.UGS
             _hasAccepted = true;
             _timerRunning = false;
             SetButtonsInteractable(false, keepDeclineDisabled: true);
-            SetStatus("Aguardando outros jogadores...");
+            SetStatus("Entrada confirmada.");
             RefreshAcceptUI();
             Accepted?.Invoke();
         }
@@ -204,7 +204,7 @@ namespace CS2Prototype.UI.UGS
         private void RefreshAcceptUI()
         {
             int accepted = Mathf.Clamp(_acceptedPlayers, 0, _totalPlayers);
-            string label = $"ACEITAR ({accepted}/{_totalPlayers})";
+            string label = _hasAccepted ? "ACEITO" : _totalPlayers == 1 ? "ACEITAR" : $"ACEITAR ({accepted}/{_totalPlayers})";
 
             if (acceptButtonText != null)
             {
@@ -246,7 +246,7 @@ namespace CS2Prototype.UI.UGS
                 if (buttonLabel != null)
                 {
                     int accepted = Mathf.Clamp(_acceptedPlayers, 0, _totalPlayers);
-                    buttonLabel.text = $"ACEITAR ({accepted}/{_totalPlayers})";
+                    buttonLabel.text = _totalPlayers == 1 ? "ACEITAR" : $"ACEITAR ({accepted}/{_totalPlayers})";
                 }
             }
         }

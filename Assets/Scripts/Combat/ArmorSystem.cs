@@ -13,6 +13,8 @@ namespace CS2Prototype.Combat
         public const int HelmetPrice = 350;
         public const int HelmetUpgradePrice = 1000;
 
+        internal ArmorSystem CopyForPurchase() => (ArmorSystem)MemberwiseClone();
+
         public void BuyBodyArmor() { HasBodyArmor = true; BodyArmor = 100f; }
         public void BuyHelmet() { HasHelmet = true; HelmetArmor = 100f; }
         public void BuyFullArmor() { BuyBodyArmor(); BuyHelmet(); }
