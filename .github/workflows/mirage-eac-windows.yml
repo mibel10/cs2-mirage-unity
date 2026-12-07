@@ -1,0 +1,46 @@
+name: Build Mirage Windows com EAC
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirage-eac-windows
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: [self-hosted, Windows, X64, mirage-eac]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    env:
+      MIRAGE_EAC_AGE_RECIPIENT: ${{ vars.MIRAGE_EAC_AGE_RECIPIENT }}
+    steps:
+      - name: Checkout isolado
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: mirage-eac-ci
+          persist-credentials: false
+      - name: Compilar e cifrar o pacote de teste
+        working-directory: mirage-eac-ci
+        run: py -3 Tools/Eac/build_actions_windows.py
+      - name: Disponibilizar pacote cifrado
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Mirage-Windows-EAC-teste
+          path: ${{ runner.temp }}/Mirage-Windows-EAC-${{ github.run_id }}-${{ github.run_attempt }}.zip.age
+          if-no-files-found: error
+          retention-days: 3
+      - name: Limpar artefato do runner
+        if: always()
+        env:
+          MIRAGE_ARTIFACT: ${{ runner.temp }}/Mirage-Windows-EAC-${{ github.run_id }}-${{ github.run_attempt }}.zip.age
+        run: |
+          if (Test-Path -LiteralPath $env:MIRAGE_ARTIFACT) {
+            Remove-Item -LiteralPath $env:MIRAGE_ARTIFACT -Force
+          }
