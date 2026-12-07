@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
     sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock},
     time::{Duration, Instant},
@@ -91,11 +91,16 @@ fn redirects() -> Policy {
 }
 
 fn client() -> Result<Client> {
-    Ok(Client::builder()
-        .user_agent("mirage-launcher")
+    static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+    let mut cached = CLIENT.lock().map_err(|_| anyhow!("cliente HTTP indisponível"))?;
+    if let Some(client) = cached.as_ref() { return Ok(client.clone()); }
+    let client = Client::builder()
+        .user_agent(concat!("mirage-launcher/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .redirect(redirects())
-        .build()?)
+        .build()?;
+    *cached = Some(client.clone());
+    Ok(client)
 }
 
 pub fn check(beta: bool) -> Result<Option<Candidate>> {
@@ -684,13 +689,20 @@ fn unpack(
 
 const DOWNLOAD_IDLE: Duration = Duration::from_secs(25);
 
-async fn wait_for_io<F: std::future::Future>(task: F, cancel: &AtomicBool, idle: Duration, error: &str) -> Result<F::Output> {
+#[derive(Debug)]
+struct TransferIdle(&'static str);
+impl std::fmt::Display for TransferIdle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.0) }
+}
+impl std::error::Error for TransferIdle {}
+
+async fn wait_for_io<F: std::future::Future>(task: F, cancel: &AtomicBool, idle: Duration, error: &'static str) -> Result<F::Output> {
     let mut task = std::pin::pin!(task);
     let started = Instant::now();
     loop {
         ensure!(!cancel.load(Ordering::Relaxed), "operação cancelada");
         let remaining = idle.saturating_sub(started.elapsed());
-        ensure!(!remaining.is_zero(), "{error}");
+        if remaining.is_zero() { return Err(TransferIdle(error).into()); }
         if let Ok(out) = tokio::time::timeout(remaining.min(Duration::from_millis(150)), task.as_mut()).await {
             return Ok(out);
         }
@@ -703,21 +715,54 @@ fn download(
     cancel: &AtomicBool,
     mut progress: impl FnMut(f32, String),
 ) -> Result<()> {
+    ensure!(release.size > 0 && release.size <= MAX_PACKAGE, "tamanho de pacote inválido");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let client = reqwest::Client::builder()
-            .user_agent("mirage-launcher")
-            .connect_timeout(Duration::from_secs(10))
-            .redirect(redirects())
-            .build()?;
+        let client = download_client()?;
+        for attempt in 0..3 {
+            ensure!(!cancel.load(Ordering::Relaxed), "operação cancelada");
+            output.set_len(0)?;
+            output.seek(SeekFrom::Start(0))?;
+            match download_attempt(&client, release, output, cancel, &mut progress).await {
+                Ok(()) => { output.sync_all()?; return Ok(()); }
+                Err(error) => {
+                    if cancel.load(Ordering::Relaxed) || attempt == 2 || !retryable_download(&error) { return Err(error); }
+                    let wait = Duration::from_secs(1 << attempt);
+                    progress(0.0, format!("Conexão interrompida. Tentativa {}/3 em {}s…", attempt + 2, wait.as_secs()));
+                    wait_for_io(tokio::time::sleep(wait), cancel, wait + Duration::from_secs(1), "espera da nova tentativa excedida").await?;
+                }
+            }
+        }
+        unreachable!()
+    })
+}
+
+fn download_client() -> Result<reqwest::Client> {
+    // One pool for this operation and its retries; never retain live sockets after its Tokio runtime exits.
+    Ok(reqwest::Client::builder().user_agent(concat!("mirage-launcher/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10)).redirect(redirects()).build()?)
+}
+
+fn retryable_download(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<TransferIdle>().is_some() || cause.downcast_ref::<reqwest::Error>().is_some_and(|e|
+            e.is_timeout() || e.is_connect() || e.is_body() || e.is_decode() ||
+                e.status().is_some_and(|s| matches!(s.as_u16(), 408 | 500 | 502 | 503 | 504)))
+    })
+}
+
+async fn download_attempt(client: &reqwest::Client, release: &Candidate, output: &mut File,
+    cancel: &AtomicBool, progress: &mut impl FnMut(f32, String)) -> Result<()> {
         let request = client.get(release.url.clone()).send();
         let mut response = wait_for_io(request, cancel, DOWNLOAD_IDLE, "servidor não respondeu ao pedido de download").await??.error_for_status()?;
+        if let Some(length) = response.content_length() { ensure!(length == release.size, "tamanho HTTP não corresponde ao pacote"); }
         let mut h = Sha256::new();
         let mut received = 0u64;
         let started = Instant::now();
         let mut last = started;
+        let mut meter = crate::presentation::TransferMeter::default();
         while let Some(chunk) = wait_for_io(response.chunk(), cancel, DOWNLOAD_IDLE,
             "download sem receber dados por 25 segundos; tente novamente").await?? {
             received += chunk.len() as u64;
@@ -725,14 +770,9 @@ fn download(
             h.update(&chunk);
             output.write_all(&chunk)?;
             if last.elapsed() >= Duration::from_millis(150) {
-                let speed = received as f64 / 1e6 / started.elapsed().as_secs_f64().max(0.01);
                 progress(
                     0.77 * received as f32 / release.size as f32,
-                    format!(
-                        "{:.0} / {:.0} MB · {speed:.1} MB/s",
-                        received as f64 / 1e6,
-                        release.size as f64 / 1e6
-                    ),
+                    meter.sample(received, release.size, started.elapsed().as_secs_f64()),
                 );
                 last = Instant::now();
             }
@@ -742,7 +782,6 @@ fn download(
             "SHA-256 não corresponde ou download incompleto. A instalação atual foi preservada."
         );
         Ok(())
-    })
 }
 
 #[cfg(test)]
@@ -979,6 +1018,10 @@ mod tests {
     }
 
     fn served(bytes: Vec<u8>, id: u64) -> (Candidate, std::thread::JoinHandle<()>) {
+        served_attempts(bytes, id, vec![200])
+    }
+
+    fn served_attempts(bytes: Vec<u8>, id: u64, statuses: Vec<u16>) -> (Candidate, std::thread::JoinHandle<()>) {
         let socket = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = socket.local_addr().unwrap();
         let candidate = Candidate {
@@ -992,7 +1035,9 @@ mod tests {
         };
         let handle = std::thread::spawn(move || {
             use std::io::BufRead;
+            for status in statuses {
             let (mut stream, _) = socket.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut headers = io::BufReader::new(&mut stream);
             loop {
                 let mut line = String::new();
@@ -1001,14 +1046,50 @@ mod tests {
                 }
             }
             let body = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                bytes.len()
+                "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                if status == 200 { bytes.len() } else { 0 }
             );
             if stream.write_all(body.as_bytes()).is_ok() {
-                let _ = stream.write_all(&bytes);
+                if status == 200 { let _ = stream.write_all(&bytes); }
+            }
             }
         });
         (candidate, handle)
+    }
+
+    #[test]
+    fn transient_download_retries_and_only_publishes_verified_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let (candidate, server) = served_attempts(bundle(None, ""), 707, vec![503, 200]);
+        let mut retried = false;
+        let installed = install(dir.path(), &candidate, &AtomicBool::new(false), |_, status| {
+            retried |= status.contains("Tentativa");
+        }).unwrap();
+        server.join().unwrap();
+        assert!(retried);
+        verify(dir.path(), &installed, &AtomicBool::new(false)).unwrap();
+        assert_eq!(selected(dir.path()).unwrap().unwrap().id, 707);
+    }
+
+    #[test]
+    fn retries_are_bounded_and_cancellable_without_an_active_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let (candidate, server) = served_attempts(bundle(None, ""), 708, vec![503; 3]);
+        let mut retries = 0;
+        assert!(install(dir.path(), &candidate, &AtomicBool::new(false), |_, status| {
+            retries += usize::from(status.contains("Tentativa"));
+        }).is_err());
+        server.join().unwrap();
+        assert_eq!(retries, 2);
+        assert!(selected(dir.path()).unwrap().is_none());
+
+        let stop = AtomicBool::new(false);
+        let (candidate, server) = served_attempts(bundle(None, ""), 709, vec![503]);
+        assert!(install(dir.path(), &candidate, &stop, |_, status| {
+            if status.contains("Tentativa") { stop.store(true, Ordering::Release); }
+        }).is_err());
+        server.join().unwrap();
+        assert!(selected(dir.path()).unwrap().is_none());
     }
 
     #[test]

@@ -1,11 +1,13 @@
 #[cfg(windows)]
 use crate::launch::{self, MatchPool};
 use crate::store::{self, Candidate, Installed};
+use crate::presentation::{self, LaunchProfile};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Timer, TimerMode};
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     env, fs,
     path::{Component, Path, PathBuf},
     process::{Child, Command},
@@ -19,11 +21,16 @@ use std::{
 
 slint::include_modules!();
 
-#[derive(Debug, Default, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(default)]
 struct Prefs {
     beta: bool,
     folder: Option<PathBuf>,
+    auto_check: bool,
+    profile: i32,
+}
+impl Default for Prefs {
+    fn default() -> Self { Self { beta: false, folder: None, auto_check: true, profile: 0 } }
 }
 
 enum Event {
@@ -58,6 +65,9 @@ struct State {
     closing: bool,
     status: String,
     progress: f32,
+    history: VecDeque<String>,
+    next_catalog_check: Instant,
+    next_status_refresh: Instant,
     tx: mpsc::Sender<Event>,
 }
 
@@ -198,6 +208,14 @@ impl State {
         ui.set_can_cancel(!self.closing && self.operation.as_ref().is_some_and(|op| op.can_cancel()));
         ui.set_beta_enabled(self.prefs.beta);
         ui.set_progress_value(self.progress);
+        ui.set_profile_index(self.prefs.profile);
+        ui.set_auto_check(self.prefs.auto_check);
+        ui.set_stage_label(presentation::stage(self.progress, self.checking || self.operation.is_some()).into());
+        ui.set_activity_text(if self.history.is_empty() { "Nenhuma operação concluída nesta sessão.".into() }
+            else { self.history.iter().rev().cloned().collect::<Vec<_>>().join("\n\n").into() });
+        let storage = fs2::available_space(&self.folder).or_else(|_| fs2::available_space(&self.app_root))
+            .map(|n| format!("{:.1} GiB livres", n as f64 / 1_073_741_824.0)).unwrap_or_else(|_| "Espaço indisponível".into());
+        ui.set_storage_label(storage.into());
         ui.set_status_text(self.status.as_str().into());
         ui.set_has_install(local.game.is_some());
         ui.set_install_label(
@@ -246,7 +264,7 @@ impl State {
             return;
         }
         self.checking = true;
-        self.available = None;
+        self.next_catalog_check = Instant::now() + Duration::from_secs(15 * 60);
         self.status = "Consultando CsJoJoDownloads…".into();
         let beta = self.prefs.beta;
         let tx = self.tx.clone();
@@ -344,6 +362,7 @@ impl State {
         }
     }
     fn event(&mut self, event: Event) {
+        let record = !matches!(&event, Event::Progress(..));
         if matches!(&event, Event::Installed(_) | Event::Recovered(_)) {
             self.cleanup = None;
             *self.local_probe.borrow_mut() = None;
@@ -356,8 +375,8 @@ impl State {
                         self.available = Some(v);
                         "Catálogo atualizado.".into()
                     }
-                    Ok(None) => "Nenhum ZIP Windows publicado neste canal.".into(),
-                    Err(e) => format!("Falha ao consultar releases: {e:#}"),
+                    Ok(None) => { self.available = None; "Nenhum ZIP Windows publicado neste canal.".into() },
+                    Err(e) => format!("Catálogo indisponível: {e:#}. A instalação e o último catálogo em memória foram preservados."),
                 };
             }
             Event::Installed(result) => {
@@ -422,6 +441,12 @@ impl State {
                 }
             }
         }
+        if record {
+            if self.history.back() != Some(&self.status) {
+                if self.history.len() >= 8 { self.history.pop_front(); }
+                self.history.push_back(self.status.clone());
+            }
+        }
     }
     fn play(&mut self, protected: bool) {
         #[cfg(windows)]
@@ -459,7 +484,10 @@ impl State {
                 MatchPool::Open
             };
             match launch::prepare(&folder, pool)
-                .and_then(|mut cmd| cmd.spawn().map_err(|e| e.to_string()))
+                .and_then(|mut cmd| {
+                    LaunchProfile::from_index(self.prefs.profile).unwrap_or(LaunchProfile::Saved).apply(&mut cmd);
+                    cmd.spawn().map_err(|e| e.to_string())
+                })
             {
                 Ok(child) => {
                     self.child = Some(child);
@@ -579,6 +607,25 @@ impl State {
         }
         Ok(())
     }
+
+    fn export_diagnostics(&mut self) {
+        // Deliberately omit paths, usernames, environment variables, tokens, release URLs and raw errors.
+        let snapshot = serde_json::json!({
+            "launcher": env!("CARGO_PKG_VERSION"), "os": env::consts::OS,
+            "architecture": env::consts::ARCH, "installed": self.installed.as_ref().map(|v| &v.tag),
+            "available": self.available.as_ref().map(|v| &v.tag), "game_running": self.game_busy(),
+            "operation_active": self.operation.is_some(), "beta_channel": self.prefs.beta,
+            "graphics_profile": LaunchProfile::from_index(self.prefs.profile).and_then(LaunchProfile::argument),
+            "notice": "Local preflight does not attest Easy Anti-Cheat protection."
+        });
+        self.status = match store::save_json(&self.app_root, "diagnostics.json", &snapshot) {
+            Ok(()) => match open_link(self.app_root.as_os_str(), true) {
+                Ok(()) => "Diagnóstico sem credenciais exportado para diagnostics.json. Pasta aberta.".into(),
+                Err(e) => format!("Diagnóstico salvo; não consegui abrir a pasta: {e}"),
+            },
+            Err(e) => format!("Não consegui exportar o diagnóstico: {e:#}"),
+        };
+    }
 }
 
 fn app_root() -> Result<PathBuf> {
@@ -625,7 +672,7 @@ pub fn run() -> Result<()> {
         .open(app.join("launcher.lock"))?;
     fs2::FileExt::try_lock_exclusive(&lock).context("O Mirage Launcher já está aberto")?;
     let mut settings_warning = None;
-    let prefs = match fs::read(app.join("settings.json")) {
+    let mut prefs: Prefs = match fs::read(app.join("settings.json")) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(prefs) => prefs,
             Err(e) => {
@@ -635,6 +682,7 @@ pub fn run() -> Result<()> {
         },
         Err(_) => Prefs::default(),
     };
+    if LaunchProfile::from_index(prefs.profile).is_none() { prefs.profile = 0; }
     let folder = prefs
         .folder
         .clone()
@@ -674,6 +722,9 @@ pub fn run() -> Result<()> {
         closing: false,
         status: String::new(),
         progress: 0.,
+        history: VecDeque::with_capacity(8),
+        next_catalog_check: Instant::now() + Duration::from_secs(15 * 60),
+        next_status_refresh: Instant::now(),
         tx,
     }));
     let ui = MirageWindow::new()?;
@@ -706,6 +757,17 @@ pub fn run() -> Result<()> {
         m.verify();
     });
     bind!(on_refresh_preflight, |m| { m.refresh_preflight(); });
+    bind!(on_export_diagnostics, |m| { m.export_diagnostics(); });
+    bind!(on_set_profile, |m, index| {
+        if !m.busy() && LaunchProfile::from_index(index).is_some() {
+            let mut prefs = m.prefs.clone(); prefs.profile = index;
+            if m.prefs(prefs) { m.status = "Perfil salvo. Será aplicado apenas ao abrir uma build compatível do jogo.".into(); }
+        }
+    });
+    bind!(on_set_auto_check, |m, enabled| {
+        let mut prefs = m.prefs.clone(); prefs.auto_check = enabled;
+        if m.prefs(prefs) { m.status = "Preferência de busca automática salva.".into(); }
+    });
     bind!(on_open_eac_folder, |m| {
         *m.local_probe.borrow_mut() = None;
         if let Ok((folder, kit)) = m.inspect_local().protected {
@@ -727,6 +789,7 @@ pub fn run() -> Result<()> {
             let mut p = m.prefs.clone();
             p.beta = enabled;
             if m.prefs(p) {
+                m.available = None; // Never retain a beta candidate after switching back to stable.
                 m.check();
             }
         }
@@ -777,6 +840,10 @@ pub fn run() -> Result<()> {
         timer.start(TimerMode::Repeated, Duration::from_millis(125), move || {
             let mut model = sub.borrow_mut();
             let mut changed = model.poll_child();
+            if model.prefs.auto_check && !model.busy() && Instant::now() >= model.next_catalog_check { model.check(); changed = true; }
+            if model.operation.is_some() && Instant::now() >= model.next_status_refresh {
+                model.next_status_refresh = Instant::now() + Duration::from_secs(1); changed = true;
+            }
             while let Ok(event) = rx.try_recv() {
                 changed = true;
                 model.event(event);
@@ -792,7 +859,8 @@ pub fn run() -> Result<()> {
     }
     {
         let mut model = s.borrow_mut();
-        model.check();
+        if model.prefs.auto_check { model.check(); }
+        else { model.status = "Busca automática desativada. O jogo instalado pode ser aberto sem consultar releases.".into(); }
         if let Some(warning) = settings_warning {
             model.status = warning;
         }

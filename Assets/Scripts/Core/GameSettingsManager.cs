@@ -78,6 +78,15 @@ namespace CS2Prototype.Core
                 LeftHandedViewmodel = PlayerPrefs.GetInt("CS2_Set_LeftHand", 0) == 1;
                 ShowSpeedometer = PlayerPrefs.GetInt("CS2_Set_ShowSpeed", 1) == 1;
                 TouchControlsMode = ValidateIndex(PlayerPrefs.GetInt("CS2_Set_TouchMode", 0), TouchModeNames.Length);
+                // A launcher preset applies to this process only; saved in-game preferences are not overwritten.
+                var launchProfile=LauncherGraphicsProfiles.Read(Environment.GetCommandLineArgs(),Environment.GetEnvironmentVariable("MIRAGE_GRAPHICS_PROFILE"));
+                if(launchProfile!=LauncherGraphicsProfile.Saved)
+                {
+                    QualityLevel=launchProfile==LauncherGraphicsProfile.LowSpec?0:launchProfile==LauncherGraphicsProfile.Competitive?1:2;
+                    FpsCapIndex=launchProfile==LauncherGraphicsProfile.LowSpec?1:launchProfile==LauncherGraphicsProfile.Competitive?3:2;
+                    ShadowsEnabled=launchProfile!=LauncherGraphicsProfile.LowSpec;
+                    VSyncEnabled=false;
+                }
             }
 
             ApplyGraphics();

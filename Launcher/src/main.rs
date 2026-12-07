@@ -6,6 +6,8 @@ mod desktop;
 mod launch;
 #[cfg(any(feature = "desktop", test))]
 mod store;
+#[cfg(any(feature = "desktop", test))]
+mod presentation;
 
 #[cfg(feature = "desktop")]
 fn main() -> anyhow::Result<()> {
