@@ -145,6 +145,27 @@ def validate_player_settings(game):
     return data
 
 
+def apply_branding(eac_dir):
+    """Apply Mirage art to the packaged copy only, leaving the EOS SDK intact."""
+    branding = Path(__file__).with_name("Branding")
+    for name in ("SplashScreen.png", "BootstrapperIcon.ico"):
+        source = require_file(branding, name)
+        # Linux and Windows should package one canonical filename.
+        for existing in eac_dir.iterdir():
+            if existing.name.casefold() == name.casefold():
+                existing.unlink()
+        shutil.copyfile(source, eac_dir / name)
+
+    settings_path = eac_dir / "Settings.json"
+    settings = read_settings(settings_path)
+    settings = {key: value for key, value in settings.items()
+                if key.casefold() != "requested_splash"}
+    settings["requested_splash"] = "EasyAntiCheat/SplashScreen.png"
+    settings_path.write_text(json.dumps(settings, ensure_ascii=False, indent=2) + "\n",
+                             encoding="utf-8")
+    validate_settings(settings_path)
+
+
 def stage(game, launcher, output, official_dist=None, test_module_config=None):
     module_data = None
     if test_module_config is not None:
@@ -199,6 +220,7 @@ def stage(game, launcher, output, official_dist=None, test_module_config=None):
         if official_dist is not None:
             shutil.copy2(official_dist / "start_protected_game.exe", build / "start_protected_game.exe")
             shutil.copytree(official_dist / "EasyAntiCheat", build / "EasyAntiCheat")
+            apply_branding(build / "EasyAntiCheat")
             # Explicit first-run step; the launcher does not elevate or install services itself.
             shutil.copyfile(Path(__file__).with_name("Install-MirageEac.ps1"),
                             build / "Install-MirageEac.ps1")

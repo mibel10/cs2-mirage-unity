@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import stat
 import tempfile
@@ -47,7 +48,24 @@ class PackageTest(unittest.TestCase):
         stage(self.game, self.launcher, self.output, self.dist)
         self.assertTrue((self.output / "start_protected_game.exe").is_file())
         self.assertTrue((self.output / "Install-MirageEac.ps1").is_file())
-        self.assertEqual((self.output / "EasyAntiCheat/Settings.json").read_bytes(), self.settings.read_bytes())
+        original = self.settings.read_bytes()
+        expected = json.loads(original)
+        expected["requested_splash"] = "EasyAntiCheat/SplashScreen.png"
+        self.assertEqual(json.loads((self.output / "EasyAntiCheat/Settings.json").read_bytes()), expected)
+        self.assertEqual(self.settings.read_bytes(), original)
+        for name in ("SplashScreen.png", "BootstrapperIcon.ico"):
+            source = Path(__file__).with_name("Branding") / name
+            self.assertEqual((self.output / "EasyAntiCheat" / name).read_bytes(), source.read_bytes())
+
+    def test_branding_replaces_case_variant_of_splash_setting(self):
+        settings = json.loads(self.settings.read_text())
+        settings["Requested_Splash"] = "old.png"
+        self.settings.write_text(json.dumps(settings))
+        stage(self.game, self.launcher, self.output, self.dist)
+        packaged = json.loads((self.output / "EasyAntiCheat/Settings.json").read_bytes())
+        self.assertNotIn("Requested_Splash", packaged)
+        self.assertEqual(packaged["requested_splash"], "EasyAntiCheat/SplashScreen.png")
+        self.assertEqual(json.loads(self.settings.read_text()), settings)
 
     def test_invalid_config_does_not_produce_partial_output(self):
         self.settings.write_text('{"executable":"../evil.exe"}')
