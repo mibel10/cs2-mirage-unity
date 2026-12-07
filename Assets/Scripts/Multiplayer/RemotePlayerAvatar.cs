@@ -19,6 +19,16 @@ namespace CS2Prototype.Multiplayer
         private float _targetYaw;
         private bool _targetCrouch;
         private GameObject _visualRoot;
+        private Transform _upperBody;
+        private readonly Transform[] _thighs = new Transform[2];
+        private readonly Transform[] _shins = new Transform[2];
+        private readonly Transform[] _boots = new Transform[2];
+        private readonly Vector3[] _plantWorld = new Vector3[2];
+        private readonly Vector3[] _shownFoot = new Vector3[2];
+        private readonly bool[] _wasSwinging = new bool[2];
+        private Vector3 _planarMotion;
+        private float _stridePhase;
+        private bool _hadPose;
         private readonly System.Collections.Generic.List<Material> _ownedMaterials = new System.Collections.Generic.List<Material>(8);
 
         private void OnDestroy()
@@ -70,12 +80,24 @@ namespace CS2Prototype.Multiplayer
             bodyRh.isHead = false;
             bodyRh.damageMultiplier = 1f;
 
-            // Torso, Vest, Legs
-            MakePart(PrimitiveType.Cube, "Torso", _visualRoot.transform, new Vector3(0f, 1.12f, 0f), new Vector3(0.46f, 0.54f, 0.26f), matShirt);
-            MakePart(PrimitiveType.Cube, "Vest", _visualRoot.transform, new Vector3(0f, 1.15f, 0.01f), new Vector3(0.49f, 0.42f, 0.30f), matVest);
-            MakePart(PrimitiveType.Cube, "LegL", _visualRoot.transform, new Vector3(-0.13f, 0.45f, 0f), new Vector3(0.18f, 0.78f, 0.20f), matPants);
-            MakePart(PrimitiveType.Cube, "LegR", _visualRoot.transform, new Vector3(0.13f, 0.45f, 0f), new Vector3(0.18f, 0.78f, 0.20f), matPants);
-            MakePart(PrimitiveType.Cube, "Gun", _visualRoot.transform, new Vector3(0.22f, 1.16f, 0.38f), new Vector3(0.08f, 0.10f, 0.65f), matVest);
+            _upperBody = new GameObject("UpperBodyPose").transform;
+            _upperBody.SetParent(_visualRoot.transform,false);
+            _upperBody.localPosition = new Vector3(0f,.95f,0f);
+            MakePart(PrimitiveType.Capsule,"Torso",_upperBody,new Vector3(0f,.17f,0f),new Vector3(.43f,.29f,.27f),matShirt);
+            MakePart(PrimitiveType.Cube,"Vest",_upperBody,new Vector3(0f,.20f,.02f),new Vector3(.44f,.40f,.30f),matVest);
+            for (int i=0;i<2;i++)
+            {
+                float side = i==0 ? -1f : 1f;
+                _thighs[i]=MakePart(PrimitiveType.Capsule,"Thigh"+i,_visualRoot.transform,Vector3.zero,new Vector3(.17f,.20f,.18f),matPants);
+                _shins[i]=MakePart(PrimitiveType.Capsule,"Shin"+i,_visualRoot.transform,Vector3.zero,new Vector3(.14f,.20f,.16f),matPants);
+                _boots[i]=MakePart(PrimitiveType.Sphere,"Boot"+i,_visualRoot.transform,Vector3.zero,new Vector3(.16f,.12f,.25f),matVest);
+                var arm=MakePart(PrimitiveType.Capsule,"Sleeve"+i,_upperBody,new Vector3(side*.23f,.15f,.14f),
+                    new Vector3(.135f,.18f,.14f),matShirt);
+                arm.localRotation=Quaternion.Euler(65,0,side*25);
+                MakePart(PrimitiveType.Sphere,"Grip"+i,_upperBody,new Vector3(side*.16f,.19f,.30f),
+                    new Vector3(.105f,.10f,.105f),matVest);
+            }
+            MakePart(PrimitiveType.Cube,"Gun",_upperBody,new Vector3(.17f,.23f,.42f),new Vector3(.078f,.094f,.57f),matVest);
 
             // Head Hitbox (4x)
             GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
@@ -105,7 +127,7 @@ namespace CS2Prototype.Multiplayer
             return m;
         }
 
-        private void MakePart(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Material mat)
+        private Transform MakePart(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Material mat)
         {
             GameObject go = GameObject.CreatePrimitive(type);
             go.name = name;
@@ -114,6 +136,7 @@ namespace CS2Prototype.Multiplayer
             go.transform.localPosition = pos;
             go.transform.localScale = scale;
             go.GetComponent<Renderer>().sharedMaterial = mat;
+            return go.transform;
         }
 
         public void ApplyNetworkState(Vector3 pos, float yaw, bool crouch, float hp, bool alive, int k, int d)
@@ -134,17 +157,100 @@ namespace CS2Prototype.Multiplayer
 
         private void Update()
         {
-            transform.position = Vector3.Lerp(transform.position, _targetPos, 16f * Time.deltaTime);
-            Quaternion targetRot = Quaternion.Euler(0f, _targetYaw, 0f);
-            transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, 16f * Time.deltaTime);
+            float dt = Time.deltaTime;
+            if (dt < .0001f) return;
+            Vector3 before = transform.position;
+            bool snapped = (_targetPos-before).sqrMagnitude > 16f;
+            transform.position = snapped ? _targetPos : Vector3.Lerp(before,_targetPos,1f-Mathf.Exp(-16f*dt));
+            Quaternion targetRot = Quaternion.Euler(0f,_targetYaw,0f);
+            transform.rotation = snapped ? targetRot : Quaternion.Slerp(transform.rotation,targetRot,1f-Mathf.Exp(-16f*dt));
+            if (_visualRoot == null || !isAlive) { _hadPose=false; _planarMotion=Vector3.zero; return; }
 
-            if (_visualRoot != null)
+            float y = Mathf.Lerp(_visualRoot.transform.localScale.y,_targetCrouch?.70f:1f,1f-Mathf.Exp(-12f*dt));
+            _visualRoot.transform.localScale = new Vector3(1f,y,1f);
+            if (snapped) { _hadPose=false; _planarMotion=Vector3.zero; }
+            Vector3 moved = transform.position-before;
+            moved.y=0f;
+            Vector3 measured = snapped ? Vector3.zero : Vector3.ClampMagnitude(moved/dt,9f);
+            _planarMotion = Vector3.Lerp(_planarMotion,measured,1f-Mathf.Exp(-10f*dt));
+            AnimateStance(dt);
+        }
+
+        private void AnimateStance(float dt)
+        {
+            var rig = _visualRoot.transform;
+            Vector3 local = transform.InverseTransformDirection(_planarMotion);
+            float speed = local.magnitude;
+            bool striding = speed > .32f;
+            if (striding)
+                _stridePhase = Mathf.Repeat(_stridePhase + dt*Mathf.Clamp(speed*0.29f,.78f,2.65f),1f);
+            Vector3 heading = striding ? local/speed : Vector3.zero;
+            float extension = Mathf.Lerp(.12f,.30f,Mathf.Clamp01(speed/6f));
+            float blend = 1f-Mathf.Exp(-24f*dt);
+            for (int i=0;i<2;i++)
             {
-                float targetScaleY = _targetCrouch ? 0.70f : 1.0f;
-                Vector3 s = _visualRoot.transform.localScale;
-                s.y = Mathf.Lerp(s.y, targetScaleY, 12f * Time.deltaTime);
-                _visualRoot.transform.localScale = s;
+                float side = i==0 ? -1f : 1f;
+                Vector3 neutral = new Vector3(side*.13f,.072f,0f);
+                if (!_hadPose) { _plantWorld[i]=rig.TransformPoint(neutral); _shownFoot[i]=neutral; _wasSwinging[i]=false; }
+                float phase = Mathf.Repeat(_stridePhase+i*.5f,1f);
+                bool swing = striding && phase<.43f;
+                Vector3 foot;
+                if (swing)
+                {
+                    float arc = phase/.43f;
+                    var planted = rig.InverseTransformPoint(_plantWorld[i]);
+                    var next = neutral + heading*extension;
+                    foot=Vector3.Lerp(planted,next,Mathf.SmoothStep(0f,1f,arc));
+                    foot.y=neutral.y+Mathf.Sin(arc*Mathf.PI)*(_targetCrouch?.075f:.135f);
+                }
+                else if (striding)
+                {
+                    if (_wasSwinging[i]) _plantWorld[i]=rig.TransformPoint(_shownFoot[i]);
+                    var offset=rig.InverseTransformPoint(_plantWorld[i])-neutral;
+                    offset.y=0f;
+                    if (offset.sqrMagnitude>.15f)
+                    {
+                        offset=Vector3.ClampMagnitude(offset,.36f);
+                        _plantWorld[i]=rig.TransformPoint(neutral+offset);
+                    }
+                    foot=neutral+offset;
+                }
+                else
+                {
+                    foot=neutral;
+                    _plantWorld[i]=rig.TransformPoint(neutral);
+                }
+                _shownFoot[i]=Vector3.Lerp(_shownFoot[i],foot,blend);
+                _wasSwinging[i]=swing;
+
+                Vector3 hip=new Vector3(side*.128f,.88f,0f);
+                Vector3 ankle=_shownFoot[i]+Vector3.up*.03f;
+                Vector3 knee=(hip+ankle)*.5f+Vector3.forward*(.09f+(_targetCrouch?.05f:0f));
+                Bone(_thighs[i],hip,knee);
+                Bone(_shins[i],knee,ankle);
+                if (_boots[i]!=null)
+                {
+                    _boots[i].localPosition=_shownFoot[i]+Vector3.forward*.029f;
+                    _boots[i].localRotation=Quaternion.Euler(swing?-9f:0f,heading.x*16f,0f);
+                }
             }
+            _hadPose=true;
+            if (_upperBody != null)
+            {
+                Quaternion lean=Quaternion.Euler(Mathf.Clamp(local.z*1.2f,-8f,8f),0f,Mathf.Clamp(-local.x*1.85f,-11f,11f));
+                _upperBody.localRotation=Quaternion.Slerp(_upperBody.localRotation,lean,blend);
+            }
+        }
+
+        private static void Bone(Transform bone,Vector3 a,Vector3 b)
+        {
+            if (bone==null) return;
+            Vector3 d=b-a;
+            bone.localPosition=(a+b)*.5f;
+            bone.localRotation=Quaternion.FromToRotation(Vector3.up,d.normalized);
+            var size=bone.localScale;
+            size.y=d.magnitude*.57f;
+            bone.localScale=size;
         }
     }
 }

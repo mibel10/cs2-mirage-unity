@@ -33,7 +33,16 @@ namespace CS2Prototype.Audio
         WeaponDrop,
         WeaponPickup,
         WeaponEquip,
-        ReloadSeat
+        ReloadSeat,
+        ShotMechanism,
+        ObservatoryWarning,
+        ObservatoryDrive,
+        TideWarning,
+        TideSluice,
+        PrismArm,
+        PrismShift,
+        TrainWarning,
+        TrainRoll
     }
 
     /// <summary>
@@ -57,6 +66,7 @@ namespace CS2Prototype.Audio
         private int _nextLocalVoice;
         private readonly Dictionary<SoundType, AudioClip> _clips = new Dictionary<SoundType, AudioClip>();
         private AudioSource _globalSource;
+        private readonly Dictionary<SoundType, AudioClip> _distantShots = new Dictionary<SoundType, AudioClip>();
 
         private void Awake()
         {
@@ -84,6 +94,11 @@ namespace CS2Prototype.Audio
             {
                 yield return null;
                 if (!_clips.ContainsKey(sound)) GetClip(sound);
+                if (IsGunfire(sound))
+                {
+                    yield return null;
+                    GetDistantShot(sound);
+                }
             }
         }
 
@@ -119,6 +134,15 @@ namespace CS2Prototype.Audio
                 SoundType.BombBeep => CreateToneClip("SFX_BombBeep", 0.09f, 2950f, 2950f, 0.30f, false),
                 SoundType.BombExplode => CreateGunshotClip("SFX_BombExplode", 1.15f, 95f, 22f, 1.0f, 0.95f),
                 SoundType.BombDefuseStart => CreateToneClip("SFX_DefuseStart", 0.16f, 660f, 990f, 0.26f, false),
+                SoundType.ShotMechanism => CreateStepClip("SFX_MechanicalShot", .055f, 1280f, .50f, .33f),
+                SoundType.ObservatoryWarning => CreateArenaClip("SFX_ObservatoryWarning", .44f, 660f, .58f, .12f, 2),
+                SoundType.ObservatoryDrive => CreateArenaClip("SFX_ObservatoryDrive", .73f, 91f, .24f, .46f, 1),
+                SoundType.TideWarning => CreateArenaClip("SFX_TideWarning", .89f, 355f, 1.64f, .07f, 1),
+                SoundType.TideSluice => CreateArenaClip("SFX_TideSluice", 1.06f, 61f, .70f, .82f, 1),
+                SoundType.PrismArm => CreateArenaClip("SFX_PrismArm", .47f, 850f, 1.63f, .03f, 3),
+                SoundType.PrismShift => CreateArenaClip("SFX_PrismShift", .68f, 265f, .51f, .27f, 2),
+                SoundType.TrainWarning => CreateArenaClip("SFX_TrainBell", .82f, 980f, .98f, .05f, 2),
+                SoundType.TrainRoll => CreateArenaClip("SFX_TrainRoll", 1.34f, 78f, 1.40f, .72f, 4),
                 SoundType.WeaponDropPickup => CreateToneClip("SFX_DropPickup", 0.08f, 340f, 460f, 0.22f, true),
                 _ => null
             };
@@ -133,6 +157,9 @@ namespace CS2Prototype.Audio
             if (_listener != null && IsGunfire(type))
                 LocalNoise?.Invoke(_listener.transform.position, 30f);
             PlayVoice(type, Vector3.zero, volume, false);
+            // The short hand/receiver detail exists only at the local first-person camera.
+            if (IsGunfire(type) && type != SoundType.BotShot)
+                PlayVoice(SoundType.ShotMechanism, Vector3.zero, volume * .20f, false);
         }
 
         public void PlayFootstep(SurfaceType surface, Vector3 position, float volume, bool local = false)
@@ -216,7 +243,11 @@ namespace CS2Prototype.Audio
                 if (candidate < 0 || priority > weakest) return;
                 slot = candidate;
             }
-            AudioClip clip = GetClip(type);
+            bool gunshot = IsGunfire(type);
+            float sourceDistance = spatial && _listener != null
+                ? Vector3.Distance(position, _listener.transform.position) : 0f;
+            AudioClip clip = spatial && gunshot && sourceDistance >= 18f
+                ? GetDistantShot(type) : GetClip(type);
             if (clip == null) return;
 
             int filter = spatial ? slot : SpatialCapacity + slot;
@@ -251,11 +282,15 @@ namespace CS2Prototype.Audio
                 bool occluded = distance > 1.25f &&
                     Physics.Raycast(_listener.transform.position, toSource / distance,
                         distance - .45f, ~0, QueryTriggerInteraction.Ignore);
-                low.enabled = occluded;
+                low.enabled = occluded || (gunshot && distance >= 6f);
                 if (occluded)
                 {
                     low.cutoffFrequency = Mathf.Abs(toSource.y) >= 2.9f ? 1100f : 2350f;
                     volume *= .57f;
+                }
+                else if (low.enabled)
+                {
+                    low.cutoffFrequency = Mathf.Lerp(14500f, 2300f, Mathf.InverseLerp(6f, 36f, distance));
                 }
             }
             if (_tails[filter] != null)
@@ -267,12 +302,16 @@ namespace CS2Prototype.Audio
             voice.Play();
         }
 
-        private static bool IsGunfire(SoundType type) => (int)type >= (int)SoundType.GlockShot && (int)type <= (int)SoundType.AwpShot;
+        private static bool IsGunfire(SoundType type) => type == SoundType.BotShot ||
+            ((int)type >= (int)SoundType.GlockShot && (int)type <= (int)SoundType.AwpShot);
         private static bool IsStep(SoundType type) =>
             type is SoundType.Footstep or SoundType.StepMetal or SoundType.StepWood or SoundType.StepSand or SoundType.StepMud;
         internal static int SpatialPriority(SoundType type) => type switch
         {
             SoundType.BombBeep or SoundType.BombExplode or SoundType.BombDefuseStart => 20,
+            SoundType.ObservatoryWarning or SoundType.TideWarning or SoundType.TrainWarning or SoundType.PrismArm => 35,
+            SoundType.ObservatoryDrive or SoundType.TideSluice or SoundType.TrainRoll or SoundType.PrismShift => 80,
+            SoundType.ShotMechanism => 135,
             SoundType.Footstep or SoundType.StepMetal or SoundType.StepWood or SoundType.StepSand or SoundType.StepMud => 45,
             SoundType.Reload or SoundType.ReloadSeat or SoundType.WeaponEquip or SoundType.WeaponPickup or SoundType.WeaponDrop => 90,
             _ => 125
@@ -290,6 +329,59 @@ namespace CS2Prototype.Audio
             foreach (var source in _local) if (source != null && source != _globalSource) Destroy(source.gameObject);
             foreach (var clip in _clips.Values) if (clip != null) Destroy(clip);
             _clips.Clear();
+            foreach (var clip in _distantShots.Values) if (clip != null) Destroy(clip);
+            _distantShots.Clear();
+        }
+
+        private AudioClip GetDistantShot(SoundType type)
+        {
+            if (_distantShots.TryGetValue(type, out var cached)) return cached;
+            var source = GetClip(type);
+            if (source == null) return null;
+            var original = new float[source.samples];
+            if (!source.GetData(original, 0)) return source;
+            int echoA = SampleRate * 44 / 1000, echoB = SampleRate * 102 / 1000;
+            var data = new float[original.Length + echoB];
+            float filtered = 0, tail = 0;
+            for (int i = 0; i < data.Length; i++)
+            {
+                filtered = Mathf.Lerp(filtered, i < original.Length ? original[i] : 0, .13f);
+                int a = i - echoA, b = i - echoB;
+                float reflection = (a >= 0 && a < original.Length ? original[a] * .32f : 0f) -
+                    (b >= 0 && b < original.Length ? original[b] * .14f : 0f);
+                tail = Mathf.Lerp(tail, reflection, .07f);
+                data[i] = Mathf.Clamp(filtered * .92f + tail, -1f, 1f);
+            }
+            var clip = AudioClip.Create("SFX_Distant_" + type, data.Length, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            _distantShots.Add(type, clip);
+            return clip;
+        }
+
+        // Deterministic synthetic arena cues. Each has its own timing and spectral profile:
+        // bell harmonics, a rising warning, or a slower gritty mechanical movement.
+        private AudioClip CreateArenaClip(string name, float duration, float frequency, float endRatio, float grit, int beats)
+        {
+            int n = Mathf.CeilToInt(SampleRate * duration);
+            var data = new float[n];
+            var random = new System.Random(Mathf.RoundToInt(frequency));
+            float phase = 0f, filtered = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / SampleRate;
+                float progress = t / duration;
+                float pulse = progress * beats;
+                float within = pulse - Mathf.Floor(pulse);
+                float gate = Mathf.Min(1f, within * 27f) * Mathf.Exp(-within * (grit > .4f ? 2.6f : 4.8f));
+                float tail = Mathf.Min(1f, (1f - progress) * 12f);
+                phase += 2f * Mathf.PI * frequency * Mathf.Lerp(1f, endRatio, progress) / SampleRate;
+                filtered = Mathf.Lerp(filtered, (float)(random.NextDouble() * 2 - 1), .17f);
+                float tone = Mathf.Sin(phase) + .27f * Mathf.Sin(phase * 2.57f) + .15f * Mathf.Sin(phase * 4.09f);
+                data[i] = Mathf.Clamp((tone * (.52f - grit * .32f) + filtered * grit) * gate * tail, -.85f, .85f);
+            }
+            var clip = AudioClip.Create(name, data.Length, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
         }
 
         private AudioClip CreateStepClip(string name, float duration, float tone, float grit, float ring)

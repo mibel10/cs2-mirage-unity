@@ -1,3 +1,4 @@
+using CS2Prototype.Core;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -9,16 +10,19 @@ namespace CS2Prototype.UI
     [DisallowMultipleComponent]
     public sealed class MirageMenuDesign : MonoBehaviour
     {
-        private static readonly Color Ink = new Color32(14, 16, 22, 255);
-        private static readonly Color Deck = new Color32(22, 25, 34, 245);
-        private static readonly Color Tile = new Color32(35, 39, 50, 255);
-        private static readonly Color Gold = new Color32(240, 179, 78, 255);
-        private static readonly Color Chalk = new Color32(245, 239, 228, 255);
-        private static readonly Color Muted = new Color32(167, 180, 193, 255);
-        private static readonly Color Blue = new Color32(116, 190, 230, 255);
+        private static readonly Color Ink = MirageMenuPalette.Ink;
+        private static readonly Color Deck = MirageMenuPalette.Panel;
+        private static readonly Color Tile = MirageMenuPalette.Card;
+        private static readonly Color Gold = MirageMenuPalette.Gold;
+        private static readonly Color Chalk = MirageMenuPalette.Paper;
+        private static readonly Color Muted = MirageMenuPalette.Quiet;
+        private static readonly Color Blue = MirageMenuPalette.Teal;
 
         private RectTransform root, nav, footer;
-        private Text brand, sub, sceneTag;
+        private Text brand, sub, sceneTag, heroName;
+        private RectTransform hero, heroArt, heroBand;
+        private GameManager game;
+        private float nextHeroUpdate;
         private Button[] tabs;
         private RectTransform[] pages;
         private Vector2[] pageSizes;
@@ -39,6 +43,8 @@ namespace CS2Prototype.UI
             {
                 foreach (var menu in sceneRoot.GetComponentsInChildren<MainMenuController>(true))
                 {
+                    if (menu.pauseMenuRoot != null && menu.pauseMenuRoot.GetComponent<MiragePauseDesign>() == null)
+                        menu.pauseMenuRoot.AddComponent<MiragePauseDesign>().Setup(menu);
                     var surface = menu.mainMenuRoot;
                     if (surface == null || surface.GetComponent<MirageMenuDesign>() != null ||
                         surface.transform.Find("TopNavBar") == null)
@@ -55,6 +61,7 @@ namespace CS2Prototype.UI
             footer = transform.Find("BottomStatusBar") as RectTransform;
             if (root == null || nav == null) { enabled = false; return; }
 
+            game=FindFirstObjectByType<GameManager>();
             tabs = new[] { menu.tabPlayBtn, menu.tabOnlineBtn, menu.tabSkinsBtn, menu.tabSettingsBtn, menu.tabControlsBtn };
             GameObject[] panels = { menu.playTabPanel, menu.onlineTabPanel, menu.skinsTabPanel, menu.settingsTabPanel, menu.controlsTabPanel };
             pages = new RectTransform[panels.Length];
@@ -76,12 +83,12 @@ namespace CS2Prototype.UI
                     ButtonStyle(button, null, Tile);
             }
 
-            Paint(root, new Color32(11, 13, 20, 102));
+            Paint(root, new Color32(6, 11, 19, 129));
             Paint(nav, Ink);
             Paint(nav.Find("TopAmberLine"), Gold);
             Paint(nav.Find("LogoAccent"), Gold);
-            brand = Label(nav, "BrandTitle", "MIRAGE", 38, Chalk);
-            sub = Label(nav, "BrandSub", "UNITY  /  OPERAÇÕES TÁTICAS", 15, Gold);
+            brand = Label(nav, "BrandTitle", "MIRAGE", 42, Chalk);
+            sub = Label(nav, "BrandSub", "UNITY   /   OPERAÇÕES TÁTICAS", 14, Gold);
             if (footer != null)
             {
                 Paint(footer, Ink);
@@ -94,28 +101,33 @@ namespace CS2Prototype.UI
             Transform side = transform.Find("NewsFeatureCard");
             if (side != null)
             {
-                Paint(side, new Color32(15, 18, 25, 220));
-                Paint(side.Find("NewsTopBar"), Gold);
-                Label(side, "NewsTitle", "CAMPO DE OPERAÇÕES", 19, Gold);
-                sceneTag = Label(side, "NewsBody", "MIRAGE  /  PARTIDAS LOCAIS E ONLINE", 16, Chalk);
-                if (side is RectTransform card)
-                {
-                    card.anchorMin = card.anchorMax = new Vector2(1, 0);
-                    card.pivot = new Vector2(1, 0);
-                    card.sizeDelta = new Vector2(400, 102);
-                    card.anchoredPosition = new Vector2(-48, 70);
-                }
+                foreach (Transform child in side) child.gameObject.SetActive(false);
+                hero=side as RectTransform;
+                Paint(side,Deck);
+                var art=new GameObject("ArenaArt",typeof(RectTransform),typeof(RawImage));
+                art.transform.SetParent(side,false);
+                var raw=art.GetComponent<RawImage>();
+                raw.texture=Resources.Load<Texture2D>("MirageMenuBackdrop");
+                raw.enabled=raw.texture!=null;
+                raw.raycastTarget=false;
+                heroArt=(RectTransform)art.transform;
+                heroBand=MirageMenuPalette.Box(side,"ArenaCaptionBand",Ink);
+                var font=brand!=null?brand.font:menu.playMapNameText?.font;
+                sceneTag=MirageMenuPalette.TextAt(side,"LiveMapLabel",font,"MAPA SELECIONADO",14,Gold,24,306,420,24);
+                sceneTag.fontStyle=FontStyle.Bold;
+                heroName=MirageMenuPalette.TextAt(side,"LiveMapName",font,"MIRAGE",34,Chalk,24,336,420,42);
+                heroName.fontStyle=FontStyle.Bold;
             }
 
             string[] keys = { "JOGAR", "ONLINE", "EQUIPAMENTO", "AJUSTES", "CONTROLES" };
             for (int i = 0; i < tabs.Length; i++) ButtonStyle(tabs[i], keys[i], Tile);
 
-            Label(pages[0], "PlayHeader", "PARTIDA LOCAL", 34, Chalk);
-            Label(pages[0], "PlaySub", "DEFUSE  /  SEM CONEXÃO", 15, Gold);
+            Label(pages[0], "PlayHeader", "PARTIDA LOCAL", 39, Chalk);
+            Label(pages[0], "PlaySub", "01  /  OPERAÇÃO OFFLINE", 15, Gold);
             Label(pages[0], "DiffLabel", "DIFICULDADE DOS BOTS", 15, Muted);
             Paint(pages[0]?.Find("MapCard"), Ink);
-            ButtonStyle(menu.startMatchBtn, "INICIAR PARTIDA", new Color32(119, 78, 25, 255));
-            ButtonStyle(menu.trainingArenaBtn, "ABRIR ARENA DE TREINO", new Color32(29, 56, 77, 255));
+            MirageMenuPalette.Style(menu.startMatchBtn, "INICIAR PARTIDA", Gold, Ink);
+            MirageMenuPalette.Style(menu.trainingArenaBtn, "ARENA DE TREINO", Tile, Chalk);
             ButtonStyle(menu.quitGameBtn, "SAIR DO JOGO", Tile);
 
             Label(pages[1], "OnlineHeader", "JOGAR ONLINE", 32, Chalk);
@@ -139,6 +151,11 @@ namespace CS2Prototype.UI
         {
             if (root == null || pages == null) return;
             if (root.rect != lastRect) Layout();
+            if (heroName != null && Time.unscaledTime>=nextHeroUpdate)
+            {
+                nextHeroUpdate=Time.unscaledTime+.25f;
+                heroName.text=game?.ActiveMap?.displayName ?? "MIRAGE";
+            }
 
             int next = -1;
             for (int i = 0; i < pages.Length; i++)
@@ -147,6 +164,7 @@ namespace CS2Prototype.UI
             {
                 ResetFade();
                 activePage = next;
+                Layout();
                 if (activePage >= 0 && fades[activePage] != null) fades[activePage].alpha = 0.72f;
             }
             if (activePage >= 0 && fades[activePage] != null && fades[activePage].alpha < 1f)
@@ -182,8 +200,32 @@ namespace CS2Prototype.UI
                 button.sizeDelta = new Vector2(Mathf.Max(40, tabWidth), 47);
                 button.anchoredPosition = new Vector2(-32 - tabWidth * 0.5f - (4 - i) * (tabWidth + 9), narrow ? -36 : 0);
             }
-            if (sceneTag != null)
-                sceneTag.transform.parent.gameObject.SetActive(w >= 1340f && h >= 710f);
+            if (hero!=null)
+            {
+                bool show=w>=1260 && h>=650 && (activePage==0 || activePage==1);
+                hero.gameObject.SetActive(show);
+                if(show)
+                {
+                    float hw=Mathf.Min(700,w-770);
+                    float ah=Mathf.Min(hw*.5625f,h-300);
+                    hero.anchorMin=hero.anchorMax=new Vector2(1,.5f);
+                    hero.pivot=new Vector2(1,.5f);
+                    hero.sizeDelta=new Vector2(hw,ah+112);
+                    hero.anchoredPosition=new Vector2(-48,-20);
+                    MirageMenuPalette.Position(heroArt,0,0,hw,ah);
+                    if(heroArt.TryGetComponent<RawImage>(out var cover))
+                    {
+                        float v=Mathf.Clamp01(ah*(16f/9f)/hw);
+                        cover.uvRect=new Rect(0,(1-v)*.5f,1,v);
+                    }
+                    MirageMenuPalette.Position(heroBand,0,ah,hw,112);
+                    MirageMenuPalette.Position(sceneTag.rectTransform,24,ah+15,hw-48,24);
+                    MirageMenuPalette.Position(heroName.rectTransform,24,ah+44,hw-48,49);
+                    heroName.resizeTextForBestFit=true;
+                    heroName.resizeTextMinSize=17;
+                    heroName.resizeTextMaxSize=34;
+                }
+            }
 
             for (int i = 0; i < pages.Length; i++)
             {

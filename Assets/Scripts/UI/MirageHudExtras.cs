@@ -30,6 +30,10 @@ namespace CS2Prototype.UI
         private Canvas _canvas;
         private RectTransform _layer;
         private Text _recap, _utilities;
+        private CanvasGroup _recapPanel;
+        private float _utilityAccentUntil;
+        private int _lastUtilityCount = -1;
+        private static readonly Color UtilityBase=new Color(.76f,.81f,.9f,1f);
         private float _taken, _given, _recapUntil, _nextProbe;
         private int _takenHits, _givenHits;
         private float _confirmedGiven;
@@ -48,8 +52,20 @@ namespace CS2Prototype.UI
             _layer.offsetMin = _layer.offsetMax = Vector2.zero;
             Font font = hud.healthText != null ? hud.healthText.font : null;
             _utilities = AddLabel(_layer, "UtilitySlots", font, 15, new Vector2(1, 0), new Vector2(-300, 110), new Vector2(560, 63), TextAnchor.MiddleRight);
-            _recap = AddLabel(_layer, "DeathRecap", font, 21, new Vector2(.5f, 0), new Vector2(0, 185), new Vector2(650, 115), TextAnchor.MiddleCenter);
-            _recap.gameObject.SetActive(false);
+            _utilities.color=UtilityBase;
+            _recapPanel=new GameObject("Painel de eliminação",typeof(RectTransform),typeof(Image),typeof(CanvasGroup)).GetComponent<CanvasGroup>();
+            var rect=(RectTransform)_recapPanel.transform;
+            rect.SetParent(_layer,false);
+            rect.anchorMin=rect.anchorMax=new Vector2(0f,0f);
+            rect.pivot=new Vector2(0f,0f);
+            rect.anchoredPosition=new Vector2(30f,148f);
+            rect.sizeDelta=new Vector2(510f,126f);
+            rect.GetComponent<Image>().color=new Color(.033f,.048f,.064f,.93f);
+            rect.GetComponent<Image>().raycastTarget=false;
+            _recapPanel.interactable=false;
+            _recapPanel.blocksRaycasts=false;
+            _recap = AddLabel(rect,"DeathRecap",font,18,new Vector2(.5f,.5f),Vector2.zero,new Vector2(476f,106f),TextAnchor.MiddleLeft);
+            _recapPanel.gameObject.SetActive(false);
             for (int i = 0; i < _friends.Length; i++)
             {
                 _friends[i] = AddLabel(_layer, "Teammate", font, 16, new Vector2(.5f, .5f), Vector2.zero, new Vector2(190, 30), TextAnchor.MiddleCenter);
@@ -90,6 +106,9 @@ namespace CS2Prototype.UI
             if (ReferenceEquals(inventory, _inventory)) return;
             if (_inventory != null) _inventory.OnInventoryChanged -= RefreshUtilities;
             _inventory = inventory;
+            _lastUtilityCount=-1;
+            _utilityAccentUntil=0f;
+            if (_utilities != null) _utilities.color=UtilityBase;
             if (_inventory != null) _inventory.OnInventoryChanged += RefreshUtilities;
             RefreshUtilities();
         }
@@ -99,6 +118,9 @@ namespace CS2Prototype.UI
             if (_utilities == null) return;
             _utilities.gameObject.SetActive(_inventory != null);
             if (_inventory == null) return;
+            if (_lastUtilityCount >= 0 && _inventory.Count > _lastUtilityCount && isActiveAndEnabled)
+                _utilityAccentUntil=Time.unscaledTime+.55f;
+            _lastUtilityCount=_inventory.Count;
             _utilityText.Clear();
             for (int i = 0; i < UtilityOrder.Length; i++)
             {
@@ -128,7 +150,7 @@ namespace CS2Prototype.UI
             _confirmedGiven += appliedHealth;
             _confirmedHits++;
             // The reliable receipt can arrive after the local death but before the recap expires.
-            if (_recap != null && _recap.gameObject.activeSelf && _recapSummary != null) RefreshDeathRecap();
+            if (_recapPanel != null && _recapPanel.gameObject.activeSelf && _recapSummary != null) RefreshDeathRecap();
         }
 
         private void OnDied(HealthSystem target, string attacker, string weapon, bool headshot)
@@ -138,7 +160,8 @@ namespace CS2Prototype.UI
             _recapSummary = $"ELIMINADO POR {Plain(attacker, 24)}  ·  {Plain(weapon, 22)}\n" +
                             $"DANO RECEBIDO  {_taken:F0} PV  /  {_takenHits} acertos\n";
             RefreshDeathRecap();
-            _recap.gameObject.SetActive(true);
+            _recapPanel.alpha=0f;
+            _recapPanel.gameObject.SetActive(true);
         }
 
         private void RefreshDeathRecap()
@@ -158,10 +181,15 @@ namespace CS2Prototype.UI
             _given = _taken = _confirmedGiven = 0f;
             _givenHits = _takenHits = _confirmedHits = 0;
             _recapSummary = null;
-            if (_recap != null) _recap.gameObject.SetActive(false);
+            if (_recapPanel != null) _recapPanel.gameObject.SetActive(false);
         }
 
-        private void OnDisable() => ClearRecap();
+        private void OnDisable()
+        {
+            ClearRecap();
+            _utilityAccentUntil=0f;
+            if (_utilities != null) _utilities.color=UtilityBase;
+        }
 
         private void LateUpdate()
         {

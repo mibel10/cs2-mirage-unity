@@ -21,10 +21,14 @@ namespace CS2Prototype.Player
         private int _targetIndex;
         private string _allowedTeam = "CT";
         private HUDController _hud;
+        private RemotePlayerAvatar _lastTarget;
+        private float _shade;
+        private string _lastPrompt;
+        private readonly RaycastHit[] _obstructions=new RaycastHit[16];
 
         private void Awake()
         {
-            _hud = FindFirstObjectByType<HUDController>();
+            _hud = FindFirstObjectByType<HUDController>(FindObjectsInactive.Include);
             if (spectatorCamera == null)
             {
                 spectatorCamera = GetComponentInChildren<Camera>();
@@ -36,6 +40,10 @@ namespace CS2Prototype.Player
             _allowedTeam = allowedTeam == "T" ? "T" : "CT";
             IsSpectating = true;
             _targetIndex = 0;
+            _lastTarget = null;
+            _lastPrompt = null;
+            _shade = 1;
+            _hud?.SetSpectatorShade(1);
             RefreshEligibleTargets();
             UpdateSpectatorHud();
         }
@@ -46,12 +54,21 @@ namespace CS2Prototype.Player
             IsSpectating = false;
             ObservedPlayerName = "";
             ObservedPlayerHealth = 0f;
+            _lastTarget = null;
+            _lastPrompt = null;
+            _shade=0;
+            _hud?.SetSpectatorShade(0);
             _hud?.SetInteractionPrompt("");
         }
 
         private void LateUpdate()
         {
-            if (!IsSpectating || spectatorCamera == null) return;
+            if (!IsSpectating) return;
+            if (spectatorCamera == null)
+            {
+                _hud?.SetSpectatorShade(1f);
+                return;
+            }
 
             RefreshEligibleTargets();
 
@@ -76,7 +93,10 @@ namespace CS2Prototype.Player
 
             if (_eligibleTargets.Count == 0)
             {
-                ObservedPlayerName = "Câmera Tática";
+                _lastTarget = null;
+                _shade=1f;
+                _hud?.SetSpectatorShade(1f);
+                ObservedPlayerName = "";
                 ObservedPlayerHealth = 0f;
                 UpdateSpectatorHud();
                 return;
@@ -86,32 +106,54 @@ namespace CS2Prototype.Player
             RemotePlayerAvatar target = _eligibleTargets[_targetIndex];
             if (target == null) return;
 
-            ObservedPlayerName = target.playerName;
+            bool switched = _lastTarget != target;
+            _lastTarget=target;
+            ObservedPlayerName = MirageHudExtras.Plain(target.playerName,25);
             ObservedPlayerHealth = target.health;
 
             Transform t = target.transform;
             Vector3 eyePos = t.position + Vector3.up * 1.58f;
             Quaternion lookRot = Quaternion.Euler(8f, t.eulerAngles.y, 0f);
 
+            Vector3 desiredPos;
             if (IsThirdPerson)
             {
-                Vector3 desiredPos = eyePos - (t.forward * 3.4f) + Vector3.up * 0.65f;
-                // Prevent camera clipping through walls
+                desiredPos = eyePos - (t.forward * 3.4f) + Vector3.up * .65f;
                 Vector3 dir = desiredPos - eyePos;
                 float dist = dir.magnitude;
-                if (dist > 0.1f && Physics.SphereCast(eyePos, 0.22f, dir.normalized, out RaycastHit hit, dist, ~0, QueryTriggerInteraction.Ignore))
+                if (dist > .1f)
                 {
-                    desiredPos = eyePos + dir.normalized * Mathf.Max(0.5f, hit.distance - 0.15f);
+                    int hits = Physics.SphereCastNonAlloc(eyePos,.22f,dir.normalized,_obstructions,dist,~0,QueryTriggerInteraction.Ignore);
+                    float nearest = dist;
+                    bool blocked=hits == _obstructions.Length;
+                    for(int i=0;i<hits;i++)
+                    {
+                        var hit=_obstructions[i];
+                        if(hit.collider == null || hit.collider.transform.IsChildOf(t)) continue;
+                        nearest=Mathf.Min(nearest,hit.distance);
+                        blocked=true;
+                    }
+                    if (blocked) desiredPos=eyePos+dir.normalized*Mathf.Max(.04f,nearest-.16f);
                 }
+                Vector3 forward=eyePos+t.forward*4f-desiredPos;
+                if (forward.sqrMagnitude > .001f) lookRot=Quaternion.LookRotation(forward);
+            }
+            else desiredPos=eyePos+t.forward*.25f;
 
-                spectatorCamera.transform.position = Vector3.Lerp(spectatorCamera.transform.position, desiredPos, 12f * Time.deltaTime);
-                spectatorCamera.transform.rotation = Quaternion.Slerp(spectatorCamera.transform.rotation, Quaternion.LookRotation((eyePos + t.forward * 4f) - spectatorCamera.transform.position), 12f * Time.deltaTime);
+            if (switched)
+            {
+                // Never fly across the level (and through unrelated rooms) when changing teammate.
+                _shade = 1f;
+                spectatorCamera.transform.SetPositionAndRotation(desiredPos,lookRot);
             }
             else
             {
-                spectatorCamera.transform.position = Vector3.Lerp(spectatorCamera.transform.position, eyePos + t.forward * 0.25f, 18f * Time.deltaTime);
-                spectatorCamera.transform.rotation = Quaternion.Slerp(spectatorCamera.transform.rotation, lookRot, 18f * Time.deltaTime);
+                float smooth=1f-Mathf.Exp(-(IsThirdPerson?15f:21f)*Time.unscaledDeltaTime);
+                spectatorCamera.transform.position=Vector3.Lerp(spectatorCamera.transform.position,desiredPos,smooth);
+                spectatorCamera.transform.rotation=Quaternion.Slerp(spectatorCamera.transform.rotation,lookRot,smooth);
             }
+            _shade=Mathf.MoveTowards(_shade,0f,4.6f*Time.unscaledDeltaTime);
+            _hud?.SetSpectatorShade(_shade);
 
             UpdateSpectatorHud();
         }
@@ -131,20 +173,21 @@ namespace CS2Prototype.Player
                     _eligibleTargets.Add(av);
                 }
             }
+            _eligibleTargets.Sort((a,b) => a.peerId.CompareTo(b.peerId));
         }
+
+        private void OnDisable() => StopSpectating();
 
         private void UpdateSpectatorHud()
         {
             if (_hud == null) return;
             string camMode = IsThirdPerson ? "3ª PESSOA" : "1ª PESSOA";
-            if (_eligibleTargets.Count > 0)
-            {
-                _hud.SetInteractionPrompt($"ESPECTANDO: {ObservedPlayerName}  ({Mathf.CeilToInt(ObservedPlayerHealth)} HP)  |  [{camMode} — ESPAÇO]  |  [CLIQUE] Trocar");
-            }
-            else
-            {
-                _hud.SetInteractionPrompt("MODO ESPECTADOR — AGUARDANDO PRÓXIMO ROUND...");
-            }
+            string prompt = _eligibleTargets.Count > 0 && _lastTarget != null
+                ? $"ESPECTANDO: {ObservedPlayerName}  ({Mathf.CeilToInt(ObservedPlayerHealth)} HP)  |  [{camMode} — ESPAÇO]  |  [CLIQUE] Trocar"
+                : "ESPECTADOR  /  AGUARDANDO A PRÓXIMA RODADA";
+            if (_lastPrompt == prompt) return;
+            _lastPrompt=prompt;
+            _hud.SetInteractionPrompt(prompt);
         }
     }
 }

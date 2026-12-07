@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
 using CS2Prototype.Core;
@@ -32,7 +33,13 @@ namespace CS2Prototype.UI
         private HealthSystem _playerHealth;
         private ProceduralAudio _audio;
         private MainMenuController _mainMenu;
-        private Text _categoryLabel, _windowLabel, _refundLabel;
+        private Text _windowLabel, _refundLabel;
+        private Button[] _categoryTabs;
+        private CanvasGroup _shopFade;
+        private Rect _shopViewport;
+        private bool _hadCursor;
+        private CursorLockMode _oldCursorLock;
+        private bool _oldCursorVisible;
         private Button _refundButton, _armorPageBody;
         private Button[] _baseCards, _extraCards;
         private int _category;
@@ -63,6 +70,7 @@ namespace CS2Prototype.UI
             if (closeBtn != null) closeBtn.onClick.AddListener(() => SetOpen(false));
 
             BuildCategoryControls();
+            ApplyArsenalDesign();
             if (panelRoot != null) panelRoot.SetActive(false);
         }
 
@@ -77,6 +85,9 @@ namespace CS2Prototype.UI
 
             if (IsOpen)
             {
+                FitArsenal();
+                if (_shopFade != null && _shopFade.alpha < 1)
+                    _shopFade.alpha = Mathf.MoveTowards(_shopFade.alpha,1,Time.unscaledDeltaTime*3.5f);
                 if (Time.unscaledTime >= _nextRefresh)
                 {
                     _nextRefresh = Time.unscaledTime + .2f;
@@ -103,13 +114,36 @@ namespace CS2Prototype.UI
         {
             if (panelRoot == null || panelRoot.activeSelf == open) return;
             panelRoot.SetActive(open);
+            if(open)
+            {
+                _oldCursorLock=Cursor.lockState;
+                _oldCursorVisible=Cursor.visible;
+                _hadCursor=true;
+                Cursor.lockState=CursorLockMode.None;
+                Cursor.visible=true;
+                if(_shopFade!=null) _shopFade.alpha=.72f;
+                if(EventSystem.current!=null && _categoryTabs!=null && _categoryTabs[0]!=null)
+                    EventSystem.current.SetSelectedGameObject(_categoryTabs[0].gameObject);
+            }
+            else if(_hadCursor)
+            {
+                _hadCursor=false;
+                if(_mainMenu==null || !_mainMenu.IsInMenuOrPaused)
+                {
+                    Cursor.lockState=_oldCursorLock;
+                    Cursor.visible=_oldCursorVisible;
+                }
+                if(EventSystem.current!=null && EventSystem.current.currentSelectedGameObject!=null &&
+                    EventSystem.current.currentSelectedGameObject.transform.IsChildOf(panelRoot.transform))
+                    EventSystem.current.SetSelectedGameObject(null);
+            }
 
             _playerMovement?.SetInputEnabled(!open);
             _weaponController?.SetCanShoot(!open && (_gameManager == null || _gameManager.CanPlayerFire));
 
             if (open)
             {
-                if (statusText != null) statusText.text = "Escolha uma categoria ou use a tecla indicada no item.";
+                if (statusText != null) statusText.text = "Selecione um item. Os atalhos estão nos cartões.";
                 _category = 0;
                 ShowCategory();
                 RefreshUI();
@@ -185,8 +219,16 @@ namespace CS2Prototype.UI
             Font font = balanceText != null ? balanceText.font : null;
             var bottom = new Vector2(.5f, 0);
             _baseCards = new[] { buyDeagleBtn, buyM4a4Btn, buyAk47Btn, buyScoutBtn, buyAwpBtn, buyArmorBtn };
-            _categoryLabel = MirageHudSettings.Button(panel, "BuyCategory", font, new Vector2(-280, 62),
-                new Vector2(228, 42), () => { _category = (_category + 1) % 3; ShowCategory(); RefreshUI(); }, bottom);
+            _categoryTabs = new Button[3];
+            string[] tabs={"PRINCIPAIS","ARSENAL","PROTEÇÃO"};
+            for(int i=0;i<tabs.Length;i++)
+            {
+                int slot=i;
+                var label=MirageHudSettings.Button(panel,"ArsenalTab"+i,font,Vector2.zero,new Vector2(155,43),
+                    () => { _category=slot; ShowCategory(); RefreshUI(); },bottom);
+                label.text=tabs[i];
+                _categoryTabs[i]=label.GetComponentInParent<Button>();
+            }
             _refundLabel = MirageHudSettings.Button(panel, "BuyRefund", font, new Vector2(280, 62),
                 new Vector2(228, 42), TryRefund, bottom);
             _refundLabel.text = "REEMBOLSAR COMPRA";
@@ -213,6 +255,88 @@ namespace CS2Prototype.UI
                     "[8] COLETE + CAPACETE", TryBuyFullArmor);
         }
 
+        private void ApplyArsenalDesign()
+        {
+            if (panelRoot == null) return;
+            Transform root=panelRoot.transform;
+            var font=balanceText!=null?balanceText.font:null;
+            MirageMenuPalette.ColorSurface(root,MirageMenuPalette.Panel);
+            MirageMenuPalette.ColorSurface(root.Find("BuyTopAmber"),MirageMenuPalette.Gold);
+            MirageMenuPalette.TextAt(root,"ArsenalEyebrow",font,"MIRAGE  /  SUPRIMENTOS",14,MirageMenuPalette.Gold,34,21,515,22)
+                .fontStyle=FontStyle.Bold;
+            PlaceLabel(root.Find("BuyTitle")?.GetComponent<Text>(),34,48,450,56,42,MirageMenuPalette.Paper,"ARSENAL");
+            PlaceLabel(balanceText,654,36,185,48,32,MirageMenuPalette.Teal);
+            PlaceLabel(_windowLabel,610,86,229,26,15,MirageMenuPalette.Gold);
+            PlaceLabel(loadoutSummaryText,34,113,805,24,17,MirageMenuPalette.Quiet);
+            var line=MirageMenuPalette.Box(root,"BuyRule",MirageMenuPalette.Line);
+            MirageMenuPalette.Position(line,34,146,805,1);
+            for(int i=0;i<_categoryTabs.Length;i++)
+            {
+                MirageMenuPalette.Position(_categoryTabs[i].transform as RectTransform,34+i*176,163,164,42);
+                MirageMenuPalette.Style(_categoryTabs[i],null,MirageMenuPalette.Card,MirageMenuPalette.Paper);
+            }
+            PlaceLabel(root.Find("CatLeft")?.GetComponent<Text>(),34,220,384,24,14,MirageMenuPalette.Gold);
+            PlaceLabel(root.Find("CatRight")?.GetComponent<Text>(),444,220,384,24,14,MirageMenuPalette.Gold);
+            LayoutCards(_baseCards);
+            LayoutCards(_extraCards);
+            LayoutCards(new[]{_armorPageBody,buyFullArmorBtn,null,buyHelmetBtn});
+            MirageMenuPalette.Position(closeBtn?.transform as RectTransform,34,530,232,44);
+            MirageMenuPalette.Style(closeBtn,"FECHAR  [B / ESC]",MirageMenuPalette.Card,MirageMenuPalette.Paper);
+            MirageMenuPalette.Position(_refundButton?.transform as RectTransform,606,530,233,44);
+            MirageMenuPalette.Style(_refundButton,"REEMBOLSAR COMPRA",MirageMenuPalette.Card,MirageMenuPalette.Teal);
+            PlaceLabel(statusText,34,585,805,30,16,MirageMenuPalette.Quiet);
+            _shopFade=root.GetComponent<CanvasGroup>();
+            if(_shopFade==null) _shopFade=root.gameObject.AddComponent<CanvasGroup>();
+            FitArsenal();
+            ShowCategory();
+        }
+
+        private static void LayoutCards(Button[] items)
+        {
+            if(items==null)return;
+            for(int i=0;i<items.Length;i++)
+            {
+                Button b=items[i];
+                if(b==null)continue;
+                MirageMenuPalette.Position(b.transform as RectTransform,i<3?34:444,249+(i%3)*86,395,76);
+                MirageMenuPalette.Style(b,null,MirageMenuPalette.Card,MirageMenuPalette.Paper);
+                var title=b.transform.Find("CardTitle")?.GetComponent<Text>();
+                var price=b.transform.Find("CardPrice")?.GetComponent<Text>();
+                var stats=b.transform.Find("CardStats")?.GetComponent<Text>();
+                MirageMenuPalette.ColorSurface(b.transform.Find("Accent"),MirageMenuPalette.Line);
+                if(title!=null)
+                {
+                    title.fontStyle=FontStyle.Bold;
+                    PlaceLabel(title,17,11,259,28,19,MirageMenuPalette.Paper);
+                }
+                PlaceLabel(price,298,12,81,30,18,MirageMenuPalette.Teal);
+                PlaceLabel(stats,17,45,364,22,13,MirageMenuPalette.Quiet);
+            }
+        }
+
+        private static void PlaceLabel(Text label,float x,float y,float w,float h,int fontSize,Color color,string caption=null)
+        {
+            if(label==null)return;
+            MirageMenuPalette.Position(label.rectTransform,x,y,w,h);
+            label.color=color;
+            label.fontSize=fontSize;
+            label.raycastTarget=false;
+            if(caption!=null)label.text=caption;
+        }
+
+        private void FitArsenal()
+        {
+            if(!(panelRoot?.transform is RectTransform rect) || !(rect.parent is RectTransform parent)) return;
+            var viewport=parent.rect;
+            if(viewport==_shopViewport || viewport.width<1 || viewport.height<1) return;
+            _shopViewport=viewport;
+            rect.anchorMin=rect.anchorMax=rect.pivot=new Vector2(.5f,.5f);
+            rect.anchoredPosition=Vector2.zero;
+            rect.sizeDelta=new Vector2(874,630);
+            float scale=Mathf.Clamp(Mathf.Min((viewport.width-34)/874f,(viewport.height-34)/630f),.05f,1);
+            rect.localScale=new Vector3(scale,scale,1);
+        }
+
         private static Button ExtraCard(Transform panel, Font font, string name, int slot, string caption, UnityEngine.Events.UnityAction click)
         {
             var text = MirageHudSettings.Button(panel, name, font, new Vector2(slot < 3 ? -195 : 195, 72 - 90 * (slot % 3)),
@@ -223,8 +347,10 @@ namespace CS2Prototype.UI
 
         private void ShowCategory()
         {
-            if (_categoryLabel == null) return;
-            _categoryLabel.text = "CATEGORIA: " + (_category == 0 ? "PRINCIPAL" : _category == 1 ? "ARSENAL" : "PROTEÇÃO");
+            if (_categoryTabs == null) return;
+            for(int i=0;i<_categoryTabs.Length;i++)
+                MirageMenuPalette.Style(_categoryTabs[i],null,i==_category?MirageMenuPalette.Gold:MirageMenuPalette.Card,
+                    i==_category?MirageMenuPalette.Ink:MirageMenuPalette.Paper);
             MatchVisibility(_baseCards, _category == 0);
             MatchVisibility(_extraCards, _category == 1);
             MatchVisibility(new[] { _armorPageBody, buyHelmetBtn, buyFullArmorBtn }, _category == 2);
@@ -258,12 +384,14 @@ namespace CS2Prototype.UI
         {
             if (btn == null) return;
             btn.interactable = affordable;
+            var price=btn.transform.Find("CardPrice")?.GetComponent<Text>();
+            if(price!=null) price.color=affordable?MirageMenuPalette.Teal:MirageMenuPalette.Quiet;
             Image img = btn.GetComponent<Image>();
             if (img != null)
             {
                 img.color = affordable
-                    ? new Color(0.14f, 0.18f, 0.24f, 0.98f)
-                    : new Color(0.09f, 0.10f, 0.12f, 0.72f);
+                    ? MirageMenuPalette.Card
+                    : new Color32(23,31,43,255);
             }
         }
 

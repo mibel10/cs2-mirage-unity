@@ -1,6 +1,8 @@
 using System;
 using System.Globalization;
 using CS2Prototype.Multiplayer;
+using CS2Prototype.Audio;
+using CS2Prototype.UI;
 using UnityEngine;
 
 namespace CS2Prototype.Core
@@ -28,6 +30,9 @@ namespace CS2Prototype.Core
         private float guestWaterOffset, guestTrainOffset;
         private bool gotSnapshot;
         private GameManager gameManager;
+        private string visualPrismDiagonal;
+        private ProceduralAudio arenaAudio;
+        private MainMenuController localMenu;
 
         private void Start()
         {
@@ -39,16 +44,20 @@ namespace CS2Prototype.Core
             if (Water != null) waterBase = Water.localPosition;
             if (Wagon != null) wagonBase = Wagon.position;
             gameManager = FindFirstObjectByType<GameManager>();
+            arenaAudio = FindFirstObjectByType<ProceduralAudio>();
+            localMenu = FindFirstObjectByType<MainMenuController>(FindObjectsInactive.Include);
             Restart();
         }
 
         internal void Restart()
         {
-            clock = nextCheck = targetAt = padUntil = 0;
+            clock = nextCheck = padUntil = 0;
+            targetAt = Wagon != null ? 1.5f : 0f;
             pendingPad = previousPad = -1;
             alternate = pending = waitingAtStation = false;
             direction = 1;
             previousCaption = null;
+            visualPrismDiagonal = null;
             seenSeconds = -1;
             if (Wagon != null && !Occupied(wagonBase, new Vector3(3.75f,1.8f,1.45f), Quaternion.identity))
                 Wagon.position = wagonBase;
@@ -133,8 +142,9 @@ namespace CS2Prototype.Core
             target.guestGateOffset[3]=gate3;
             target.guestWaterOffset=water;
             target.guestTrainOffset=train;
+            bool hadSnapshot = target.gotSnapshot;
             target.gotSnapshot=true;
-            if (SafeCaption(parts[9])) target.Say(parts[9]);
+            if (SafeCaption(parts[9])) target.Say(parts[9], hadSnapshot);
         }
 
         private static bool SafeCaption(string label)
@@ -329,11 +339,50 @@ namespace CS2Prototype.Core
             return false;
         }
 
-        private void Say(string text)
+        private void Say(string text, bool playCue = true)
         {
             if (Caption == null || previousCaption == text) return;
+            string previous = previousCaption;
             previousCaption=text;
             Caption.text=text;
+
+            // Guests consume the same authoritative caption transition; the first state
+            // after joining is only a baseline, not a replay of an old warning.
+            bool diagonalChanged = At(text, "PRISMA") && visualPrismDiagonal != null && text != visualPrismDiagonal;
+            if (At(text, "PRISMA")) visualPrismDiagonal = text;
+            if (!playCue || arenaAudio == null || (localMenu != null && localMenu.IsInMenuOrPaused)) return;
+            if (!TryCue(previous, text, diagonalChanged, out var cue)) return;
+            Vector3 origin = Caption.transform.position;
+            if ((cue == SoundType.TrainWarning || cue == SoundType.TrainRoll) && Wagon != null)
+                origin = Wagon.position;
+            arenaAudio.PlaySoundAtPoint(cue, origin, .72f);
         }
+
+        private static bool TryCue(string before, string current, bool diagonalChanged, out SoundType cue)
+        {
+            cue = default;
+            if (current.IndexOf("TROCANDO PARA", StringComparison.Ordinal) >= 0)
+                cue = SoundType.ObservatoryWarning;
+            else if (before != null && before.IndexOf("TROCANDO PARA", StringComparison.Ordinal) >= 0 && At(current, "FASE "))
+                cue = SoundType.ObservatoryDrive;
+            else if (At(current, "AVISO"))
+                cue = SoundType.TideWarning;
+            else if ((At(current, "MARÉ ALTA") && !At(before, "MARÉ ALTA")) || At(current, "DRENAGEM"))
+                cue = SoundType.TideSluice;
+            else if (At(current, "OUTRA PLACA") && !At(before, "OUTRA PLACA"))
+                cue = SoundType.PrismArm;
+            else if (diagonalChanged)
+                cue = SoundType.PrismShift;
+            else if (At(current, "SINAL"))
+                cue = SoundType.TrainWarning;
+            else if (current.EndsWith("COBERTURA EM MOVIMENTO", StringComparison.Ordinal) &&
+                (before == null || !before.EndsWith("COBERTURA EM MOVIMENTO", StringComparison.Ordinal)))
+                cue = SoundType.TrainRoll;
+            else return false;
+            return true;
+        }
+
+        private static bool At(string value, string prefix) =>
+            value != null && value.StartsWith(prefix, StringComparison.Ordinal);
     }
 }

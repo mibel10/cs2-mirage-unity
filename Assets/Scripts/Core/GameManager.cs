@@ -130,6 +130,7 @@ namespace CS2Prototype.Core
         private TrainingArenaController _trainingArena;
         private string _onlineTeam = "CT";
         private string _playerTeam = "CT";
+        public string LocalPlayerTeam => _playerTeam;
         private float _playerPlantProgress;
         private bool _onlineIsWarmup;
         private bool _onlineIsFreeze;
@@ -1619,12 +1620,7 @@ namespace CS2Prototype.Core
             _playerMovement?.SetInputEnabled(false);
             _playerMovement?.SetMovementFrozen(true);
             _weaponController?.SetCanShoot(false);
-            if (_playerMovement != null && _playerMovement.cameraTransform != null)
-            {
-                _playerMovement.cameraTransform.localPosition = new Vector3(0f, 0.35f, 0f);
-                _playerMovement.cameraTransform.localRotation = Quaternion.Euler(0f, 0f, 38f);
-            }
-            _hud?.TriggerDamageFlash();
+            // HUD receives the health transition; avoid a second flash or rolling the spectator camera.
 
             if (!_roundActive) return;
 

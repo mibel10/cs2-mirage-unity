@@ -48,7 +48,14 @@ namespace CS2Prototype.Weapons
         private bool _isReloading;
         private int _scopeLevel;
         private bool _canShoot = true;
+        private const float InspectDuration = 1.25f;
         private float _inspectTimer;
+        private GameManager _presentationGame;
+        private string _presentationTeam;
+        private float _nextPresentationLookup;
+        private GameObject _visualModel;
+        private ViewModelReloadRig _reloadRig;
+        private Material _matCuff, _matStitch, _matGrip;
 
         private PlayerMovement _movement;
         private HUDController _hud;
@@ -149,6 +156,9 @@ namespace CS2Prototype.Weapons
         private void OnDestroy()
         {
             ResetHitStop();
+            if (_matCuff != null) Destroy(_matCuff);
+            if (_matStitch != null) Destroy(_matStitch);
+            if (_matGrip != null) Destroy(_matGrip);
             WeaponSkinManager.OnSkinChanged -= HandleSkinChanged;
             GameSettingsManager.OnSettingsChanged -= ApplyViewModelHand;
         }
@@ -178,7 +188,6 @@ namespace CS2Prototype.Weapons
         private void Update()
         {
             RecoverRecoil();
-            AnimateViewModel();
             UpdateTracerPool();
 
             if (_muzzleFlashObj != null && _muzzleFlashObj.activeSelf && Time.time >= _muzzleFlashHideTime)
@@ -193,9 +202,16 @@ namespace CS2Prototype.Weapons
             AdvanceReload();
             HandleInspectInput();
             HandleScope();
+            if (_scopeLevel > 0 || CrossPlatformInput.GetFireDown() || CrossPlatformInput.GetFireHeld() || CrossPlatformInput.GetAltFireDown()) _inspectTimer = 0f;
             HandleReloadInput();
             HandleFiring();
             UpdateDynamicCrosshair();
+        }
+
+        private void LateUpdate()
+        {
+            SyncSleeveTeam();
+            AnimateViewModel();
         }
 
         public void SetCanShoot(bool allowed)
@@ -205,6 +221,7 @@ namespace CS2Prototype.Weapons
             if (!allowed)
             {
                 _burstRemaining = 0;
+                _inspectTimer = 0f;
                 CancelReload();
                 if (_scopeLevel > 0) SetScopeLevel(0);
             }
@@ -312,7 +329,7 @@ namespace CS2Prototype.Weapons
             // Signature Karambit equip twirl!
             if (ActiveWeapon.def.id == WeaponId.Knife)
             {
-                _inspectTimer = 0.65f;
+                _inspectTimer = 0f;
             }
 
             _movement?.SetWeaponSpeedMultiplier(ActiveWeapon.def.moveSpeedMultiplier);
@@ -364,9 +381,10 @@ namespace CS2Prototype.Weapons
 
         private void HandleInspectInput()
         {
-            if (CrossPlatformInput.GetInspectDown() && !_isReloading && _scopeLevel == 0)
+            if (CrossPlatformInput.GetInspectDown() && ActiveWeapon != null && !_isReloading && _scopeLevel == 0 &&
+                Time.time >= _equipReadyTime && !CrossPlatformInput.GetFireHeld() && !CrossPlatformInput.GetFireDown())
             {
-                _inspectTimer = 2.4f;
+                _inspectTimer = InspectDuration;
             }
         }
 
@@ -563,6 +581,7 @@ namespace CS2Prototype.Weapons
 
         private void CancelReload()
         {
+            if (_reloadRig != null) _reloadRig.Apply(0f,0f,false,false);
             _reloadOwner = null;
             _reloadCommitted = false;
             if (!_isReloading) return;
@@ -647,7 +666,7 @@ namespace CS2Prototype.Weapons
                 }
                 else
                 {
-                    BulletImpact.Spawn(hit.point, hit.normal, false);
+                    BulletImpact.Spawn(hit.point, hit.normal, false, hit.collider);
                 }
             }
         }
@@ -740,12 +759,12 @@ namespace CS2Prototype.Weapons
                     if (glass != null)
                     {
                         glass.OnHit(effectiveBaseDmg, hit.point);
-                        BulletImpact.Spawn(hit.point, hit.normal, false);
+                        BulletImpact.Spawn(hit.point, hit.normal, false, hit.collider);
                         _audio?.PlaySound(SoundType.BodyHit, 0.5f);
                     }
                     else
                     {
-                        BulletImpact.Spawn(hit.point, hit.normal, false);
+                        BulletImpact.Spawn(hit.point, hit.normal, false, hit.collider);
                     }
                 }
             }
@@ -852,7 +871,7 @@ namespace CS2Prototype.Weapons
 
         private Vector3 ApplyWallbang(WeaponDefinition def, Ray ray, RaycastHit wallHit, float wallThicknessEstimate, float baseDamage)
         {
-            BulletImpact.Spawn(wallHit.point, wallHit.normal, false);
+            BulletImpact.Spawn(wallHit.point, wallHit.normal, false, wallHit.collider);
 
             if (!Ballistics.CanWallbang(def.armorPenetration, wallThicknessEstimate))
             {
@@ -888,7 +907,7 @@ namespace CS2Prototype.Weapons
                 }
                 else
                 {
-                    BulletImpact.Spawn(hit2.point, hit2.normal, false);
+                    BulletImpact.Spawn(hit2.point, hit2.normal, false, hit2.collider);
                 }
 
                 return hit2.point;
@@ -981,10 +1000,15 @@ namespace CS2Prototype.Weapons
             if (_isReloading)
             {
                 float progress = ReloadProgress;
-                float dip = Mathf.Sin(progress * Mathf.PI);
+                float seat = Mathf.InverseLerp(_reloadStarted, _reloadEnd, _reloadCommitAt);
+                float dip = PoseEnvelope(progress, 0f, 0.24f, seat, 1f);
+                float latch = PoseEnvelope(progress, seat, Mathf.Lerp(seat, 1f, 0.38f), Mathf.Lerp(seat, 1f, 0.53f), 1f);
                 bool pistol = _reloadOwner.def.slot == WeaponSlot.Secondary;
-                targetPos += new Vector3(0f, -(pistol ? 0.16f : 0.22f) * dip, 0.05f * dip);
-                targetRot *= Quaternion.Euler((pistol ? 24f : 15f) * dip, -10f * dip, (pistol ? 16f : -9f) * dip);
+                bool scoped = _reloadOwner.def.hasScope;
+                targetPos += new Vector3((pistol ? -0.04f : 0.025f) * dip,
+                    -(pistol ? 0.115f : scoped ? 0.235f : 0.195f) * dip, (scoped ? -0.055f : 0.05f) * dip);
+                targetRot *= Quaternion.Euler((pistol ? 31f : scoped ? 11f : 17f) * dip + latch * 5f,
+                    (scoped ? 19f : -14f) * dip, (pistol ? 28f : scoped ? -17f : -9f) * dip);
             }
             else if (EquipProgress < 1f)
             {
@@ -999,26 +1023,38 @@ namespace CS2Prototype.Weapons
                 targetPos.z -= visual.x * 0.005f;
                 targetRot *= Quaternion.Euler(-visual.x, visual.y * 0.55f, -visual.y * 0.18f);
             }
-            if (_inspectTimer > 0f)
+            if (_inspectTimer > 0f && ActiveWeapon != null)
             {
-                _inspectTimer -= Time.deltaTime;
-                if (ActiveWeapon != null && ActiveWeapon.def.id == WeaponId.Knife)
-                {
-                    // Karambit finger-ring spin!
-                    targetPos += new Vector3(-0.05f, 0.04f, 0.03f);
-                    float spinAngle = _inspectTimer * 720f;
-                    targetRot = _holderBaseRot * Quaternion.Euler(0f, -20f, spinAngle);
-                }
-                else
-                {
-                    targetPos += new Vector3(-0.08f, 0.03f, 0.04f);
-                    targetRot = _holderBaseRot * Quaternion.Euler(-12f, -48f, 26f);
-                }
+                float progress = 1f - Mathf.Clamp01(_inspectTimer / InspectDuration);
+                _inspectTimer = Mathf.Max(0f, _inspectTimer - Time.deltaTime);
+                float shape = PoseEnvelope(progress, 0f, 0.19f, 0.64f, 1f);
+                bool knife = ActiveWeapon.def.isMelee;
+                targetPos += new Vector3(-0.074f, 0.045f, 0.027f) * shape;
+                targetRot *= Quaternion.Euler(-11f * shape, (knife ? -32f : -43f) * shape,
+                    (knife ? 62f : 25f) * shape);
             }
 
-            weaponHolder.localPosition = Vector3.Lerp(weaponHolder.localPosition, targetPos, 12f * Time.deltaTime);
-            weaponHolder.localRotation = Quaternion.Slerp(weaponHolder.localRotation, targetRot, 14f * Time.deltaTime);
+            var current = ActiveWeapon;
+            if (current != null && current.viewModel != null)
+            {
+                if (_visualModel != current.viewModel)
+                {
+                    _visualModel = current.viewModel;
+                    _reloadRig = _visualModel.GetComponent<ViewModelReloadRig>();
+                }
+                if (_reloadRig != null)
+                {
+                    float seat = _isReloading ? Mathf.InverseLerp(_reloadStarted, _reloadEnd, _reloadCommitAt) : 0f;
+                    _reloadRig.Apply(_isReloading ? ReloadProgress : 0f, seat, current.def.slot == WeaponSlot.Secondary, current.def.hasScope);
+                }
+            }
+            weaponHolder.localPosition = Vector3.Lerp(weaponHolder.localPosition, targetPos, 1f - Mathf.Exp(-16f * Time.deltaTime));
+            weaponHolder.localRotation = Quaternion.Slerp(weaponHolder.localRotation, targetRot, 1f - Mathf.Exp(-18f * Time.deltaTime));
         }
+
+        private static float PoseEnvelope(float x, float start, float up, float down, float end) =>
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start, up, x)) *
+            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(down, end, x)));
 
         private void TriggerMuzzleFlash(float forwardOffset)
         {
@@ -1158,10 +1194,70 @@ namespace CS2Prototype.Weapons
             return go;
         }
 
+        private void SyncSleeveTeam()
+        {
+            if (_matSleeve == null) return;
+            if (_presentationGame == null && Time.unscaledTime >= _nextPresentationLookup)
+            {
+                _nextPresentationLookup = Time.unscaledTime + 1f;
+                _presentationGame = FindFirstObjectByType<GameManager>();
+            }
+            var net = OnlineMultiplayerManager.Instance;
+            string team = net != null && net.IsOnlineActive ? net.LocalTeam : (_presentationGame != null ? _presentationGame.LocalPlayerTeam : "CT");
+            if (_presentationTeam == team) return;
+            _presentationTeam = team;
+            bool isT = team == "T";
+            _matSleeve.color = isT ? new Color(.36f,.26f,.16f) : new Color(.15f,.20f,.29f);
+            _matGlove.color = isT ? new Color(.18f,.13f,.09f) : new Color(.10f,.12f,.15f);
+            if (_matCuff != null) _matCuff.color = isT ? new Color(.24f,.18f,.13f) : new Color(.09f,.14f,.20f);
+            if (_matStitch != null) _matStitch.color = isT ? new Color(.76f,.60f,.38f) : new Color(.42f,.59f,.73f);
+        }
+
+        private void EnsureHandDetailMaterials()
+        {
+            if (_matCuff != null) return;
+            Shader shader = _matSleeve.shader;
+            _matCuff = MakeMat(shader, new Color(.09f,.14f,.20f), .08f);
+            _matStitch = MakeMat(shader, new Color(.42f,.59f,.73f), .08f);
+            _matGrip = MakeMat(shader, new Color(.23f,.24f,.26f), .25f);
+            _presentationTeam = null;
+        }
+
+        private void CreateLayeredSleeve(Transform root, string side, Vector3 p, Vector3 size, Quaternion rot)
+        {
+            var sleeve = CreateVMPart(PrimitiveType.Capsule,"MirageSleeve"+side,root,p,
+                new Vector3(size.x,size.z*.52f,size.y),rot * Quaternion.Euler(90,0,0),_matSleeve);
+            CreateVMPart(PrimitiveType.Cylinder,"RibbedCuff",sleeve.transform,new Vector3(0,.71f,0),
+                new Vector3(1.04f,.095f,1.04f),Quaternion.identity,_matCuff);
+            for (int i=0; i<4; ++i)
+                CreateVMPart(PrimitiveType.Sphere,"CuffThread",sleeve.transform,new Vector3(.45f,.57f+i*.10f,.17f),
+                    new Vector3(.07f,.043f,.055f),Quaternion.identity,_matStitch);
+        }
+
+        private void CreateGripGlove(Transform root, string side, Vector3 p, Vector3 size, Quaternion rot)
+        {
+            var grip = new GameObject("MirageHand"+side).transform;
+            grip.SetParent(root,false);
+            grip.localPosition = p;
+            grip.localRotation = rot;
+            CreateVMPart(PrimitiveType.Sphere,"PaddedPalm",grip,Vector3.zero,size,Quaternion.identity,_matGlove);
+            CreateVMPart(PrimitiveType.Sphere,"Thumb",grip,new Vector3(-.025f,.004f,.013f),
+                new Vector3(.021f,.032f,.038f),Quaternion.Euler(0,0,-24),_matGlove);
+            for(int i=0;i<4;++i)
+            {
+                float x = -.021f + i*.014f;
+                CreateVMPart(PrimitiveType.Capsule,"CurledFinger",grip,new Vector3(x,-.007f,.032f),
+                    new Vector3(.013f,.018f,.016f),Quaternion.Euler(41,0,0),_matGlove);
+                CreateVMPart(PrimitiveType.Sphere,"KnucklePad",grip,new Vector3(x,.019f,.017f),
+                    new Vector3(.012f,.009f,.015f),Quaternion.identity,_matGrip);
+            }
+        }
+
         private GameObject CreateProceduralViewModel(WeaponDefinition def)
         {
             if (weaponHolder == null) return null;
             EnsureViewModelMaterials();
+            EnsureHandDetailMaterials();
 
             Material skinMat = WeaponSkinManager.GetSkinMaterial(WeaponSkinManager.ActiveSkin);
             Material glockSlideMat = skinMat != null ? skinMat : _matSteel;
@@ -1174,8 +1270,8 @@ namespace CS2Prototype.Weapons
             GameObject root = new GameObject("VM_" + def.id);
             root.transform.SetParent(weaponHolder, false);
 
-            CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_R", root.transform, new Vector3(0.07f, -0.14f, -0.22f), new Vector3(0.075f, 0.075f, 0.34f), Quaternion.Euler(22f, -16f, 0f), _matSleeve);
-            CreateVMPart(PrimitiveType.Cube, "CT_Glove_R", root.transform, new Vector3(0.01f, -0.06f, -0.01f), new Vector3(0.065f, 0.065f, 0.09f), Quaternion.Euler(14f, 0f, 0f), _matGlove);
+            CreateLayeredSleeve(root.transform, "R", new Vector3(0.07f, -0.14f, -0.22f), new Vector3(0.075f, 0.075f, 0.34f), Quaternion.Euler(22f, -16f, 0f));
+            CreateGripGlove(root.transform, "R", new Vector3(0.01f, -0.06f, -0.01f), new Vector3(0.065f, 0.065f, 0.09f), Quaternion.Euler(14f, 0f, 0f));
 
             if (def.id == WeaponId.Knife)
             {
@@ -1226,8 +1322,8 @@ namespace CS2Prototype.Weapons
             }
             else if (def.id == WeaponId.M4A4)
             {
-                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f), _matSleeve);
-                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity, _matGlove);
+                CreateLayeredSleeve(root.transform, "L", new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f));
+                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
 
                 CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.008f, 0.08f), new Vector3(0.058f, 0.085f, 0.28f), Quaternion.identity, m4BodyMat);
                 CreateVMPart(PrimitiveType.Cube, "QuadRail", root.transform, new Vector3(0f, 0.015f, 0.33f), new Vector3(0.054f, 0.060f, 0.24f), Quaternion.identity, m4BodyMat);
@@ -1239,8 +1335,8 @@ namespace CS2Prototype.Weapons
             }
             else if (def.id == WeaponId.AK47)
             {
-                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f), _matSleeve);
-                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.23f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity, _matGlove);
+                CreateLayeredSleeve(root.transform, "L", new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f));
+                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.23f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
 
                 CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.005f, 0.08f), new Vector3(0.058f, 0.082f, 0.30f), Quaternion.identity, akBodyMat);
                 CreateVMPart(PrimitiveType.Cube, "DustCover", root.transform, new Vector3(0f, 0.052f, 0.07f), new Vector3(0.050f, 0.022f, 0.26f), Quaternion.identity, akBodyMat);
@@ -1270,8 +1366,8 @@ namespace CS2Prototype.Weapons
             }
             else if (def.id == WeaponId.AWP)
             {
-                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f), _matSleeve);
-                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.25f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity, _matGlove);
+                CreateLayeredSleeve(root.transform, "L", new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f));
+                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.25f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
 
                 CreateVMPart(PrimitiveType.Cube, "Chassis", root.transform, new Vector3(0f, -0.005f, 0.16f), new Vector3(0.062f, 0.078f, 0.46f), Quaternion.identity, awpChassisMat);
                 CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.02f, -0.18f), new Vector3(0.054f, 0.088f, 0.26f), Quaternion.identity, awpChassisMat);
@@ -1316,8 +1412,8 @@ namespace CS2Prototype.Weapons
             else if (def.id == WeaponId.SilencedSMG)
             {
                 Material smgMat = skinMat != null ? skinMat : _matPolymer;
-                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.13f, -0.12f, 0.04f), new Vector3(0.070f, 0.070f, 0.30f), Quaternion.Euler(18f, 30f, 0f), _matSleeve);
-                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.22f), new Vector3(0.066f, 0.060f, 0.085f), Quaternion.identity, _matGlove);
+                CreateLayeredSleeve(root.transform, "L", new Vector3(-0.13f, -0.12f, 0.04f), new Vector3(0.070f, 0.070f, 0.30f), Quaternion.Euler(18f, 30f, 0f));
+                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.22f), new Vector3(0.066f, 0.060f, 0.085f), Quaternion.identity);
                 CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.006f, 0.10f), new Vector3(0.054f, 0.078f, 0.30f), Quaternion.identity, smgMat);
                 CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.005f, -0.13f), new Vector3(0.044f, 0.070f, 0.16f), Quaternion.identity, smgMat);
                 CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.018f, 0.34f), new Vector3(0.022f, 0.10f, 0.022f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
@@ -1327,8 +1423,8 @@ namespace CS2Prototype.Weapons
             else if (def.id == WeaponId.Shotgun)
             {
                 Material shotMat = skinMat != null ? skinMat : _matSteel;
-                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.14f, -0.13f, 0.03f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 32f, 0f), _matSleeve);
-                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity, _matGlove);
+                CreateLayeredSleeve(root.transform, "L", new Vector3(-0.14f, -0.13f, 0.03f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 32f, 0f));
+                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
                 CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.004f, 0.10f), new Vector3(0.060f, 0.076f, 0.30f), Quaternion.identity, shotMat);
                 CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.015f, -0.16f), new Vector3(0.050f, 0.082f, 0.24f), Quaternion.identity, _matWood);
                 CreateVMPart(PrimitiveType.Cylinder, "WideBarrel", root.transform, new Vector3(0f, 0.022f, 0.44f), new Vector3(0.038f, 0.22f, 0.038f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
@@ -1338,8 +1434,8 @@ namespace CS2Prototype.Weapons
             else if (def.id == WeaponId.LMG)
             {
                 Material lmgMat = skinMat != null ? skinMat : _matSteel;
-                CreateVMPart(PrimitiveType.Cube, "CT_Sleeve_L", root.transform, new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f), _matSleeve);
-                CreateVMPart(PrimitiveType.Cube, "CT_Glove_L", root.transform, new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity, _matGlove);
+                CreateLayeredSleeve(root.transform, "L", new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f));
+                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
                 CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.010f, 0.10f), new Vector3(0.064f, 0.090f, 0.34f), Quaternion.identity, lmgMat);
                 CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, 0.000f, -0.18f), new Vector3(0.050f, 0.090f, 0.22f), Quaternion.identity, _matPolymer);
                 CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.020f, 0.50f), new Vector3(0.026f, 0.20f, 0.026f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
@@ -1348,6 +1444,10 @@ namespace CS2Prototype.Weapons
                 CreateVMPart(PrimitiveType.Cube, "Bipod", root.transform, new Vector3(0f, -0.035f, 0.46f), new Vector3(0.070f, 0.012f, 0.020f), Quaternion.identity, _matSteel);
             }
 
+            if (!def.isMelee && root.transform.Find("MirageHandL") == null)
+                CreateGripGlove(root.transform,"L",new Vector3(-.045f,-.069f,.039f),
+                    new Vector3(.055f,.052f,.075f),Quaternion.Euler(13f,24f,-8f));
+            if (!def.isMelee) root.AddComponent<ViewModelReloadRig>().Bind();
             return root;
         }
 

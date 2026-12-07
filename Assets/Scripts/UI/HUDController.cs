@@ -292,9 +292,61 @@ namespace CS2Prototype.UI
             MirageHudExtras.ApplyOutline(rt);
         }
 
+        private int _lastPulseMoney = int.MinValue;
+        private bool _previousBombPlanted;
+        private float _moneyAccentUntil, _objectiveAccentUntil;
+        private Color _moneyAccentBase;
+        private Image _spectatorShade;
+
+        internal void SetSpectatorShade(float alpha)
+        {
+            if (_spectatorShade == null)
+            {
+                if (alpha <= 0f) return;
+                _spectatorShade = new GameObject("SpectatorTransition", typeof(RectTransform),typeof(Image)).GetComponent<Image>();
+                var rect = _spectatorShade.rectTransform;
+                rect.SetParent(transform,false);
+                rect.SetAsFirstSibling();
+                rect.anchorMin=Vector2.zero;
+                rect.anchorMax=Vector2.one;
+                rect.offsetMin=rect.offsetMax=Vector2.zero;
+                _spectatorShade.raycastTarget=false;
+            }
+            _spectatorShade.color = new Color(.024f,.031f,.042f,Mathf.Clamp01(alpha));
+            if (_spectatorShade.gameObject.activeSelf != (alpha > .005f))
+                _spectatorShade.gameObject.SetActive(alpha > .005f);
+        }
+
+        private void UpdateVisualAccents()
+        {
+            float now=Time.unscaledTime;
+            if (moneyText != null && _moneyAccentUntil > 0f)
+            {
+                float weight=Mathf.Clamp01((_moneyAccentUntil-now)/.42f);
+                moneyText.color=Color.Lerp(_moneyAccentBase,new Color(.98f,.77f,.43f,_moneyAccentBase.a),weight);
+                if (weight <= 0f) _moneyAccentUntil=0f;
+            }
+            if (timerText != null)
+            {
+                Color basis = _previousBombPlanted ? new Color(1f,.36f,.31f) : Color.white;
+                float w = Mathf.Clamp01((_objectiveAccentUntil-now)/.65f);
+                timerText.color = Color.Lerp(basis,new Color(1f,.84f,.6f),w);
+            }
+        }
+
+        private void OnDisable()
+        {
+            if (moneyText != null && _moneyAccentUntil > 0f) moneyText.color=_moneyAccentBase;
+            _moneyAccentUntil=_objectiveAccentUntil=0f;
+            _lastPulseMoney=int.MinValue;
+            _previousBombPlanted=false;
+            SetSpectatorShade(0f);
+        }
+
         private void Update()
         {
             ApplyHudLayout();
+            UpdateVisualAccents();
             if (_killfeed.Count > 0)
             {
                 bool changed = false;
@@ -396,7 +448,11 @@ namespace CS2Prototype.UI
             if (ctAliveText != null) ctAliveText.text = $"{ctAlive} ALIVE";
             if (tAliveText != null) tAliveText.text = $"{tAlive} ALIVE";
             if (bombPlantedBadge != null) bombPlantedBadge.SetActive(bombPlanted);
-            if (timerText != null) timerText.color = bombPlanted ? new Color(1f, 0.25f, 0.22f) : Color.white;
+            if (bombPlanted != _previousBombPlanted)
+            {
+                _previousBombPlanted=bombPlanted;
+                _objectiveAccentUntil=Time.unscaledTime+.65f;
+            }
         }
 
         public void UpdateTabScoreboard(int ctScore, int tScore, string ctRows, string tRows, string mapDisplayName = "DE_MIRAGE")
@@ -475,7 +531,14 @@ namespace CS2Prototype.UI
 
         public void UpdateMoney(int money)
         {
-            if (moneyText != null) moneyText.text = $"${money}";
+            if (moneyText == null || money == _lastPulseMoney) return;
+            if (_lastPulseMoney != int.MinValue && isActiveAndEnabled)
+            {
+                if (_moneyAccentUntil <= 0f) _moneyAccentBase=moneyText.color;
+                _moneyAccentUntil=Time.unscaledTime+.42f;
+            }
+            _lastPulseMoney=money;
+            moneyText.text = $"${money}";
         }
 
         public void UpdateWeaponInfo(string weaponName, int mag, int reserve, bool isMelee = false)
