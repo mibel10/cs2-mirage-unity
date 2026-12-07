@@ -3,19 +3,41 @@
 ![Unity](https://img.shields.io/badge/Unity-6000.3.29f1-000000?logo=unity)
 ![Platform](https://img.shields.io/badge/Plataformas-Windows%20x64%20%7C%20Android%20%7C%20Xbox%20UWP-blue)
 ![Mode](https://img.shields.io/badge/Modo-Defuse%20MR12%20%2B%20Online%20por%20C%C3%B3digo-orange)
-![Tests](https://img.shields.io/badge/Testes%20Automatizados-50%2F50%20Passing-brightgreen)
+![Tests](https://img.shields.io/badge/Testes-Competitive%20%2B%20Operation%20Reactor-blue)
 
-Um **FPS tático competitivo 3D** inspirado em **Counter-Strike 2**, construído 100% de forma procedural na **Unity 6** (sem assets pagos externos), com **4 mapas**, **multiplayer online por código de sala sem VPN/port forwarding**, **gunplay competitiva**, **ranking Elo/MMR**, **modo espectador**, **arena de treinamento** e **controles mobile com joystick dinâmico e HUD modificável**.
+Um **FPS tático competitivo 3D** inspirado em **Counter-Strike 2**, construído de forma procedural na **Unity 6** (sem assets pagos externos), com **9 mapas e arenas**, **multiplayer online por código de sala**, **gunplay competitiva**, **ranking Elo/MMR**, **modo espectador**, **arena de treinamento** e **controles mobile com joystick dinâmico e HUD modificável**.
+
+## Operação Reator
+
+- **Butterfly, Stiletto e Classic** selecionáveis em **Coleção**, além da Karambit. Malhas originais com UVs, cabos/charneiras articulados e poses de saque/inspeção. Todas continuam usando as mesmas regras de combate da faca.
+- **Vanguard CT e Ember T**: personagens refeitos com malhas facetadas, equipamento, capacete/headset ou máscara/cachecol, membros articulados, marcha, respiração e recuo. O mesmo rig atende bots e avatares online.
+- **IA tática**: rotas A* por pontos autorados com verificação de chão/obstáculos, distância pessoal, contato compartilhado por observação, busca por cobertura durante recarga, carregadores e rajadas, além de plantio temporizado e prioridade de desarme urgente. Sem visão através de paredes ou fumaça.
+- **14 acabamentos**: os seis antigos permanecem liberados; oito novos entram em caixas gratuitas. A roleta desacelera até o prêmio real; o resultado é salvo antes da animação e pode ser pulado sem perder o item.
+- **Menu principal redesenhado** com navegação lateral e catálogo de arenas; **compra redesenhada** com categorias, comparação de atributos, saldo após a compra e foco por controle.
+- **C4**: plantio de 3,2s, desarme de 5s, leitura de andar/alcance e oclusão, interrupção ao soltar, movimento/tiro bloqueados durante a ação e sinais visuais/sonoros. Online, o anfitrião conta o tempo e valida pulsos de continuidade; um cliente não declara a própria vitória.
+- **REATOR**: instalação nuclear original inspirada nos princípios de Nuke, com A sobre B, exterior, lobby/hut, rampa, Secreto, Heaven e ventilação agachada. Geometria e sinalização originais, sem assets extraídos da Valve. Disponível no catálogo local e online.
+- **Launcher 0.3**: navegação lateral, arte industrial original, perfis de abertura, espaço livre, histórico da sessão, diagnóstico sem credenciais, busca periódica opcional, ETA e tentativas limitadas de download.
+
+Caixas são **gratuitas e exclusivamente cosméticas**, sem chaves pagas, comércio, dinheiro real ou prêmios resgatáveis. Probabilidades exibidas: Arctic 28%, Copper 24%, Verdant 16%, Monochrome 12%, Neon 8%, Solar 6%, Violet 4%, Reactor 2%. A coleção é local; não é inventário comercial autenticado.
+
+Referências, decisões e evidências: [docs/OPERATION_REACTOR.md](docs/OPERATION_REACTOR.md). Para os testes de integração sem regenerar a cena:
+
+```powershell
+unity run . -- -nographics -executeMethod OperationReactorTests.RunAll
+cargo test --locked --jobs 1 --manifest-path Launcher/Cargo.toml
+```
 
 ---
 
 ## Principais Recursos
 
-### 4 Mapas Jogáveis (Single Player & Online)
+### Mapas e arenas
 - **`DE_MIRAGE`** — A Site (Triple, Firebox, Default, Tetris, Stairs, Jungle, Palace), Mid (Window, Connector, Short), B Site (B Apps, Van, Market).
 - **`DE_VERTIGO`** — Arranha-céu em construção com Rampa A, andaime/gerador no Site A, núcleo de elevador no Mid, Escadas B, guindaste e horizonte urbano.
 - **`DE_CACHE`** — Complexo industrial com A Main coberta, Container Vermelho, Quad e Forklift no Site A, Garage e White Box no Mid, B Main e Heaven elevado no Site B.
 - **`ARENA DE TREINO`** — Estande de reflexo e precisão, circuito cronometrado de movimento/bhop com checkpoints, paredes de counter-strafe, 3 dificuldades, tempo de reação em `ms`, recordes pessoais e tutorial interativo.
+- **ASTROLÁBIO, DOCA NOVE, PRISMA, ESTAÇÃO HORIZONTE** — arenas originais com rotas e mecanismos próprios, construídas ao selecionar.
+- **REATOR** — objetivos sobrepostos, duas escadarias, galeria Heaven, exterior e ventilação. O radar acompanha o andar.
 
 ### Gunplay & Arsenal Estilo CS2
 - **Spray patterns determinísticos** distintos para AK-47 ("7/T") e M4A4, **cone circular de spread** com peso central e **queda de dano por distância**.
@@ -30,7 +52,7 @@ Um **FPS tático competitivo 3D** inspirado em **Counter-Strike 2**, construído
 | **AK-47** | Primária | `$2700` | 36 | 77.5% | 1-tap no capacete, spray clássico T |
 | **M4A4** | Primária | `$3100` | 33 | 70% | Alta cadência (666 RPM), spray fechado CT |
 | **AWP** | Primária | `$4750` | 115 | 97.5% | Sniper pesada com mira 2x, 1 tiro no tronco/cabeça |
-| **Karambit** | Corpo a corpo | Grátis | 45 / 100 | 85% | Lâmina curva procedural com giro no anel (`3` / `F`) + 6 skins |
+| **Karambit / Butterfly / Stiletto / Classic** | Corpo a corpo | Grátis | 45 / 100 | 85% | Modelo selecionável na Coleção (`3` / `F`), sem alterar dano ou alcance |
 
 ### Modo Competitivo MR12, Ranking & Espectador
 - **MR12 Completo**: 12 rounds por metade, **Halftime com troca automática de lados**, **Prorrogação (Overtime MR3)** em empate 12–12, economia CS2, C4 (plant `[E]`, fuse 40s, defuse 5s), cálculo de **MVP** e tela de resultado.
