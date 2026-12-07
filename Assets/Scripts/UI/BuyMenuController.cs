@@ -44,6 +44,9 @@ namespace CS2Prototype.UI
         private Button[] _baseCards, _extraCards;
         private int _category;
         private float _nextRefresh;
+        private Text _detailTitle, _detailPrice, _detailDescription, _budgetAfter;
+        private WeaponDefinition _previewWeapon;
+        private readonly Image[] _statBars = new Image[4];
         private readonly WeaponId[] _extraWeapons = { WeaponId.AutoPistol, WeaponId.Revolver, WeaponId.SilencedPistol,
             WeaponId.SilencedSMG, WeaponId.Shotgun, WeaponId.LMG };
         private readonly string[] _extraKeys = { "9", "0", "U", "I", "O", "P" };
@@ -205,6 +208,7 @@ namespace CS2Prototype.UI
             if (_extraCards != null)
                 for (int i = 0; i < _extraCards.Length; i++)
                     SetCardAffordable(_extraCards[i], canBuy && money >= WeaponDatabase.GetDefinition(_extraWeapons[i]).price);
+            RefreshWeaponDetail();
         }
 
         private bool ValidateBuyWindow()
@@ -264,29 +268,35 @@ namespace CS2Prototype.UI
             var font=balanceText!=null?balanceText.font:null;
             MirageMenuPalette.ColorSurface(root,MirageMenuPalette.Panel);
             MirageMenuPalette.ColorSurface(root.Find("BuyTopAmber"),MirageMenuPalette.Gold);
-            MirageMenuPalette.TextAt(root,"ArsenalEyebrow",font,"MIRAGE  /  SUPRIMENTOS",14,MirageMenuPalette.Gold,34,21,515,22)
+            MirageMenuPalette.TextAt(root,"ArsenalEyebrow",font,"OPERAÇÃO REATOR  /  PREPARAÇÃO TÁTICA",13,MirageMenuPalette.Gold,28,20,700,22)
                 .fontStyle=FontStyle.Bold;
-            PlaceLabel(root.Find("BuyTitle")?.GetComponent<Text>(),34,48,450,56,42,MirageMenuPalette.Paper,"ARSENAL");
-            PlaceLabel(balanceText,654,36,185,48,32,MirageMenuPalette.Teal);
-            PlaceLabel(_windowLabel,610,86,229,26,15,MirageMenuPalette.Gold);
-            PlaceLabel(loadoutSummaryText,34,113,805,24,17,MirageMenuPalette.Quiet);
+            PlaceLabel(root.Find("BuyTitle")?.GetComponent<Text>(),28,48,700,52,39,MirageMenuPalette.Paper,"MONTE SEU EQUIPAMENTO");
+            PlaceLabel(balanceText,900,35,214,48,32,MirageMenuPalette.Teal);
+            PlaceLabel(_windowLabel,827,86,287,26,14,MirageMenuPalette.Gold);
+            PlaceLabel(loadoutSummaryText,28,113,1086,24,15,MirageMenuPalette.Quiet);
             var line=MirageMenuPalette.Box(root,"BuyRule",MirageMenuPalette.Line);
-            MirageMenuPalette.Position(line,34,146,805,1);
+            MirageMenuPalette.Position(line,28,149,1086,1);
             for(int i=0;i<_categoryTabs.Length;i++)
             {
-                MirageMenuPalette.Position(_categoryTabs[i].transform as RectTransform,34+i*176,163,164,42);
+                MirageMenuPalette.Position(_categoryTabs[i].transform as RectTransform,28,198+i*80,170,63);
                 MirageMenuPalette.Style(_categoryTabs[i],null,MirageMenuPalette.Card,MirageMenuPalette.Paper);
             }
-            PlaceLabel(root.Find("CatLeft")?.GetComponent<Text>(),34,220,384,24,14,MirageMenuPalette.Gold);
-            PlaceLabel(root.Find("CatRight")?.GetComponent<Text>(),444,220,384,24,14,MirageMenuPalette.Gold);
+            PlaceLabel(root.Find("CatLeft")?.GetComponent<Text>(),220,166,330,24,12,MirageMenuPalette.Gold);
+            PlaceLabel(root.Find("CatRight")?.GetComponent<Text>(),526,166,280,24,12,MirageMenuPalette.Gold);
             LayoutCards(_baseCards);
             LayoutCards(_extraCards);
             LayoutCards(new[]{_armorPageBody,buyFullArmorBtn,null,buyHelmetBtn});
-            MirageMenuPalette.Position(closeBtn?.transform as RectTransform,34,530,232,44);
+            BuildWeaponDetail(root,font);
+            var baseIds=new[]{WeaponId.Deagle,WeaponId.M4A4,WeaponId.AK47,WeaponId.Scout,WeaponId.AWP};
+            for(int i=0;i<baseIds.Length;i++)BindPreview(_baseCards[i],baseIds[i],font);
+            for(int i=0;i<_extraCards.Length;i++)BindPreview(_extraCards[i],_extraWeapons[i],font);
+            MirageMenuPalette.TextAt(root,"CategoryHint",font,"SELECIONE UMA\nCATEGORIA\n\nPasse sobre um item\nou use o controle\npara comparar.",12,
+                MirageMenuPalette.Quiet,28,455,170,102);
+            MirageMenuPalette.Position(closeBtn?.transform as RectTransform,28,610,240,44);
             MirageMenuPalette.Style(closeBtn,"FECHAR  [B / ESC]",MirageMenuPalette.Card,MirageMenuPalette.Paper);
-            MirageMenuPalette.Position(_refundButton?.transform as RectTransform,606,530,233,44);
+            MirageMenuPalette.Position(_refundButton?.transform as RectTransform,842,610,272,44);
             MirageMenuPalette.Style(_refundButton,"REEMBOLSAR COMPRA",MirageMenuPalette.Card,MirageMenuPalette.Teal);
-            PlaceLabel(statusText,34,585,805,30,16,MirageMenuPalette.Quiet);
+            PlaceLabel(statusText,288,610,530,44,14,MirageMenuPalette.Quiet);
             _shopFade=root.GetComponent<CanvasGroup>();
             if(_shopFade==null) _shopFade=root.gameObject.AddComponent<CanvasGroup>();
             FitArsenal();
@@ -300,7 +310,7 @@ namespace CS2Prototype.UI
             {
                 Button b=items[i];
                 if(b==null)continue;
-                MirageMenuPalette.Position(b.transform as RectTransform,i<3?34:444,249+(i%3)*86,395,76);
+                MirageMenuPalette.Position(b.transform as RectTransform,i<3?220:526,202+(i%3)*124,288,110);
                 MirageMenuPalette.Style(b,null,MirageMenuPalette.Card,MirageMenuPalette.Paper);
                 var title=b.transform.Find("CardTitle")?.GetComponent<Text>();
                 var price=b.transform.Find("CardPrice")?.GetComponent<Text>();
@@ -309,10 +319,10 @@ namespace CS2Prototype.UI
                 if(title!=null)
                 {
                     title.fontStyle=FontStyle.Bold;
-                    PlaceLabel(title,17,11,259,28,19,MirageMenuPalette.Paper);
+                    PlaceLabel(title,13,10,261,28,18,MirageMenuPalette.Paper);
                 }
-                PlaceLabel(price,298,12,81,30,18,MirageMenuPalette.Teal);
-                PlaceLabel(stats,17,45,364,22,13,MirageMenuPalette.Quiet);
+                PlaceLabel(price,183,72,91,25,17,MirageMenuPalette.Teal);
+                PlaceLabel(stats,13,42,261,26,11,MirageMenuPalette.Quiet);
             }
         }
 
@@ -334,8 +344,8 @@ namespace CS2Prototype.UI
             _shopViewport=viewport;
             rect.anchorMin=rect.anchorMax=rect.pivot=new Vector2(.5f,.5f);
             rect.anchoredPosition=Vector2.zero;
-            rect.sizeDelta=new Vector2(874,630);
-            float scale=Mathf.Clamp(Mathf.Min((viewport.width-34)/874f,(viewport.height-34)/630f),.05f,1);
+            rect.sizeDelta=new Vector2(1142,682);
+            float scale=Mathf.Clamp(Mathf.Min((viewport.width-34)/1142f,(viewport.height-34)/682f),.05f,1);
             rect.localScale=new Vector3(scale,scale,1);
         }
 
@@ -345,6 +355,68 @@ namespace CS2Prototype.UI
                 new Vector2(368, 78), click, new Vector2(.5f, .5f));
             text.text = caption;
             return text.GetComponentInParent<Button>();
+        }
+
+        private void BuildWeaponDetail(Transform root,Font font)
+        {
+            var panel=MirageMenuPalette.Box(root,"WeaponComparison",MirageMenuPalette.Ink);
+            MirageMenuPalette.Position(panel,842,166,272,410);
+            _detailTitle=MirageMenuPalette.TextAt(panel,"WeaponName",font,"",25,MirageMenuPalette.Paper,18,18,236,54);
+            _detailTitle.fontStyle=FontStyle.Bold;
+            _detailPrice=MirageMenuPalette.TextAt(panel,"WeaponPrice",font,"",22,MirageMenuPalette.Teal,18,78,236,34);
+            _detailDescription=MirageMenuPalette.TextAt(panel,"WeaponDetails",font,"",13,MirageMenuPalette.Quiet,18,120,236,67);
+            string[] labels={"DANO BASE","CADÊNCIA","MOBILIDADE","PENETRAÇÃO"};
+            for(int i=0;i<labels.Length;i++)
+            {
+                MirageMenuPalette.TextAt(panel,"StatName"+i,font,labels[i],11,MirageMenuPalette.Quiet,18,200+i*39,236,18);
+                var track=MirageMenuPalette.Box(panel,"StatTrack"+i,MirageMenuPalette.Card);
+                MirageMenuPalette.Position(track,18,223+i*39,236,5);
+                var fill=MirageMenuPalette.Box(track,"Value",MirageMenuPalette.Teal);
+                _statBars[i]=fill.GetComponent<Image>();
+                MirageMenuPalette.Position(fill,0,0,236,5);
+            }
+            _budgetAfter=MirageMenuPalette.TextAt(panel,"BudgetAfter",font,"",13,MirageMenuPalette.Gold,18,365,236,34);
+            SelectWeaponPreview(WeaponId.AK47);
+        }
+
+        private void BindPreview(Button button,WeaponId id,Font font)
+        {
+            if(button==null)return;
+            var handler=button.GetComponent<BuyWeaponCard>()??button.gameObject.AddComponent<BuyWeaponCard>();
+            handler.Bind(()=>SelectWeaponPreview(id));
+            var def=WeaponDatabase.GetDefinition(id);
+            var title=button.transform.Find("CardTitle")?.GetComponent<Text>();
+            if(title==null)
+            {
+                var old=button.GetComponentInChildren<Text>();if(old!=null)old.gameObject.SetActive(false);
+                title=MirageMenuPalette.TextAt(button.transform,"CardTitle",font,def.displayName,18,MirageMenuPalette.Paper,13,10,261,28);
+                MirageMenuPalette.TextAt(button.transform,"CardPrice",font,"$"+def.price,17,MirageMenuPalette.Teal,183,72,91,25).alignment=TextAnchor.MiddleRight;
+                MirageMenuPalette.TextAt(button.transform,"CardStats",font,"",11,MirageMenuPalette.Quiet,13,42,261,26);
+            }
+            var stat=button.transform.Find("CardStats")?.GetComponent<Text>();
+            if(stat!=null)stat.text=$"{def.baseDamage:0} DANO   /   {def.magazineSize} MUNIÇÕES   /   {def.reloadTime:0.0}s";
+            var accent=MirageMenuPalette.Box(button.transform,"WeaponClassLine",def.hasScope?MirageMenuPalette.Gold:MirageMenuPalette.Teal);
+            MirageMenuPalette.Position(accent,13,84,70,3);
+        }
+
+        private void SelectWeaponPreview(WeaponId id)
+        {
+            _previewWeapon=WeaponDatabase.GetDefinition(id);
+            RefreshWeaponDetail();
+        }
+        private void RefreshWeaponDetail()
+        {
+            if(_previewWeapon==null||_detailTitle==null)return;
+            var d=_previewWeapon;
+            _detailTitle.text=d.displayName;
+            _detailPrice.text="$"+d.price;
+            _detailDescription.text=$"{(d.hasScope?"PRECISÃO":d.isAutomatic?"AUTOMÁTICA":"SEMIAUTOMÁTICA")}\n{d.magazineSize} / {d.maxReserveAmmo} munições\n{d.range:0}m alcance · {d.reloadTime:0.0}s recarga";
+            float[] values={d.baseDamage/115f,d.fireRate/16f,d.moveSpeedMultiplier/1.14f,d.armorPenetration};
+            for(int i=0;i<_statBars.Length;i++)
+                if(_statBars[i]!=null)_statBars[i].rectTransform.sizeDelta=new Vector2(236*Mathf.Clamp01(values[i]),5);
+            int remaining=(_gameManager!=null?_gameManager.PlayerMoney:0)-d.price;
+            _budgetAfter.text=remaining>=0?$"SALDO APÓS COMPRA: ${remaining}":$"FALTAM ${-remaining}";
+            _budgetAfter.color=remaining>=0?MirageMenuPalette.Teal:MirageMenuPalette.Danger;
         }
 
         private void ShowCategory()

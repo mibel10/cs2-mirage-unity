@@ -173,6 +173,7 @@ namespace CS2Prototype.UI
             WeaponSkinManager.LoadSavedSkin();
             GameSettingsManager.LoadAndApply();
             BindEvents();
+            MirageCosmeticsPanel.Install(this);
             BuildExpansionMapPicker();
             BuildRelayMapPicker();
             InitSettingsDefaults();
@@ -563,6 +564,16 @@ namespace CS2Prototype.UI
                     }
                 }
             }
+        }
+
+        internal void PreviewArena(string mapId)
+        {
+            if (_gameManager == null || _gameManager.IsOnlineMatch || _gameManager.maps == null) return;
+            for (int i=0;i<_gameManager.maps.Length;i++)
+                if (_gameManager.maps[i] != null && _gameManager.maps[i].mapId == mapId)
+                {
+                    SelectMap(i); ShowTab(0); PlayClick(); return;
+                }
         }
 
         private void RefreshKeybindsUI()

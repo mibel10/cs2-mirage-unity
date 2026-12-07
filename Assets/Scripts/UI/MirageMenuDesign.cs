@@ -35,6 +35,9 @@ namespace CS2Prototype.UI
         private CanvasGroup[] fades;
         private Rect lastRect;
         private int activePage = -1;
+        private RectTransform operationHeader;
+        private Text operationTitle, operationSub;
+        private Button featuredButton, collectionButton;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Register()
@@ -69,6 +72,7 @@ namespace CS2Prototype.UI
             if (root == null || nav == null) { enabled = false; return; }
 
             game=FindFirstObjectByType<GameManager>();
+            MirageCosmeticsPanel.Install(menu);
             tabs = new[] { menu.tabPlayBtn, menu.tabOnlineBtn, menu.tabSkinsBtn, menu.tabSettingsBtn, menu.tabControlsBtn };
             GameObject[] panels = { menu.playTabPanel, menu.onlineTabPanel, menu.skinsTabPanel, menu.settingsTabPanel, menu.controlsTabPanel };
             pages = new RectTransform[panels.Length];
@@ -95,7 +99,18 @@ namespace CS2Prototype.UI
             Paint(nav.Find("TopAmberLine"), Gold);
             Paint(nav.Find("LogoAccent"), Gold);
             brand = Label(nav, "BrandTitle", "MIRAGE", 42, Chalk);
-            sub = Label(nav, "BrandSub", "UNITY   /   OPERAÇÕES TÁTICAS", 14, Gold);
+            sub = Label(nav, "BrandSub", "CENTRAL DE OPERAÇÕES", 12, Gold);
+            operationHeader = MirageMenuPalette.Box(root,"OperationHeader",new Color32(10,15,22,228));
+            var headerFont = brand != null ? brand.font : menu.playMapNameText?.font;
+            operationSub = MirageMenuPalette.TextAt(operationHeader,"OperationEyebrow",headerFont,
+                "ATUALIZAÇÃO DE CONTEÚDO   /   01",12,Gold,22,12,900,22);
+            operationTitle = MirageMenuPalette.TextAt(operationHeader,"OperationTitle",headerFont,
+                "OPERAÇÃO REATOR",29,Chalk,22,33,900,40);
+            operationTitle.fontStyle=FontStyle.Bold;
+            var navNote=MirageMenuPalette.TextAt(nav,"OperationNavigationNote",headerFont,
+                "03 NOVAS FACAS\n08 ACABAMENTOS ORIGINAIS\n01 INSTALAÇÃO NUCLEAR",11,Muted,26,600,190,74);
+            navNote.rectTransform.anchorMin=navNote.rectTransform.anchorMax=navNote.rectTransform.pivot=new Vector2(0,0);
+            navNote.rectTransform.anchoredPosition=new Vector2(26,30);
             if (footer != null)
             {
                 Paint(footer, Ink);
@@ -124,9 +139,13 @@ namespace CS2Prototype.UI
                 sceneTag.fontStyle=FontStyle.Bold;
                 heroName=MirageMenuPalette.TextAt(side,"LiveMapName",font,"MIRAGE",34,Chalk,24,336,420,42);
                 heroName.fontStyle=FontStyle.Bold;
+                featuredButton=ActionButton(side,"FeaturedReactor","EXPLORAR REATOR",font,
+                    () => controller.PreviewArena(MirageReactorMap.MapId));
+                collectionButton=ActionButton(side,"OpenCollection","FACAS & CAIXAS",font,
+                    () => controller.tabSkinsBtn?.onClick.Invoke());
             }
 
-            string[] keys = { "JOGAR", "ONLINE", "EQUIPAMENTO", "AJUSTES", "CONTROLES" };
+            string[] keys = { "01  /  OPERAÇÕES", "02  /  SALAS ONLINE", "03  /  COLEÇÃO", "04  /  AJUSTES", "05  /  CONTROLES" };
             for (int i = 0; i < tabs.Length; i++) ButtonStyle(tabs[i], keys[i], Tile);
 
             Label(pages[0], "PlayHeader", "JOGAR", 39, Chalk);
@@ -175,6 +194,8 @@ namespace CS2Prototype.UI
             {
                 ResetFade();
                 activePage = next;
+                for(int i=0;i<tabs.Length;i++)
+                    MirageMenuPalette.Style(tabs[i],null,i==next?Gold:Tile,i==next?Ink:Chalk);
                 Layout();
                 if (activePage >= 0 && fades[activePage] != null) fades[activePage].alpha = 0.72f;
             }
@@ -231,7 +252,8 @@ namespace CS2Prototype.UI
             {
                 raw.texture = arenaCapture;
                 raw.enabled = arenaCapture != null;
-                sceneTag.text = activePage == 1 ? "ARENA SELECIONADA   /   ONLINE" : "CAPTURA DA ARENA   /   LOCAL";
+                sceneTag.text = map.mapId == MirageReactorMap.MapId ? "NOVO   /   OBJETIVOS EM DOIS ANDARES" :
+                    activePage == 1 ? "ARENA SELECIONADA   /   ONLINE" : "CAPTURA DA ARENA   /   LOCAL";
             }
         }
 
@@ -260,47 +282,53 @@ namespace CS2Prototype.UI
             lastRect = root.rect;
             float w = lastRect.width, h = lastRect.height;
             if (w < 1f || h < 1f) return;
-            bool narrow = w < 1190f;
-            nav.offsetMin = new Vector2(0f, narrow ? -130f : -86f);
-            if (brand != null) brand.rectTransform.anchoredPosition = new Vector2(52, narrow ? 31 : 10);
-            if (sub != null) sub.rectTransform.anchoredPosition = new Vector2(54, narrow ? 2 : -17);
+            float navWidth=w<1150?198:238;
+            nav.anchorMin=new Vector2(0,0);nav.anchorMax=new Vector2(0,1);nav.pivot=new Vector2(0,1);
+            nav.offsetMin=new Vector2(0,38);nav.offsetMax=new Vector2(navWidth,0);
+            if (brand != null) MirageMenuPalette.Position(brand.rectTransform,26,36,navWidth-48,53);
+            if (sub != null) MirageMenuPalette.Position(sub.rectTransform,28,91,navWidth-48,22);
             if (nav.Find("LogoAccent") is RectTransform accent)
             {
-                accent.offsetMin = new Vector2(28, narrow ? 0 : -22);
-                accent.offsetMax = new Vector2(36, narrow ? 44 : 22);
+                MirageMenuPalette.Position(accent,13,43,4,62);
             }
-            float tabWidth = Mathf.Min(152f, (w - (narrow ? 64f : 445f)) / 5f - 9f);
+            if(nav.Find("TopAmberLine") is RectTransform oldLine)
+                MirageMenuPalette.Position(oldLine,navWidth-1,0,1,h);
             for (int i = 0; i < tabs.Length; i++)
             {
                 if (tabs[i] == null || !(tabs[i].transform is RectTransform button)) continue;
-                button.anchorMin = button.anchorMax = new Vector2(1, 0.5f);
-                button.sizeDelta = new Vector2(Mathf.Max(40, tabWidth), 47);
-                button.anchoredPosition = new Vector2(-32 - tabWidth * 0.5f - (4 - i) * (tabWidth + 9), narrow ? -36 : 0);
+                MirageMenuPalette.Position(button,20,165+i*72,navWidth-40,58);
+                var caption=tabs[i].GetComponentInChildren<Text>(true);
+                if(caption!=null){caption.fontSize=14;caption.fontStyle=FontStyle.Bold;}
             }
+            float contentWidth=Mathf.Max(60,w-navWidth-64);
+            MirageMenuPalette.Position(operationHeader,navWidth+32,26,contentWidth,88);
+            MirageMenuPalette.Position(operationTitle.rectTransform,22,33,contentWidth-44,40);
+            MirageMenuPalette.Position(operationSub.rectTransform,22,12,contentWidth-44,22);
+            operationTitle.resizeTextForBestFit=true;operationTitle.resizeTextMinSize=17;operationTitle.resizeTextMaxSize=29;
+            bool showHero=contentWidth>=1120 && h>=710 && (activePage==0 || activePage==1);
             if (hero!=null)
             {
-                bool show=w>=1260 && h>=650 && (activePage==0 || activePage==1);
-                hero.gameObject.SetActive(show);
-                if(show)
+                hero.gameObject.SetActive(showHero);
+                if(showHero)
                 {
-                    float hw=Mathf.Min(700,w-770);
-                    float ah=Mathf.Min(hw*.5625f,h-300);
-                    hero.anchorMin=hero.anchorMax=new Vector2(1,.5f);
-                    hero.pivot=new Vector2(1,.5f);
-                    hero.sizeDelta=new Vector2(hw,ah+112);
-                    hero.anchoredPosition=new Vector2(-48,-20);
+                    float hw=Mathf.Min(610,contentWidth*.45f);
+                    float ah=Mathf.Min(hw*.5625f,h-365);
+                    MirageMenuPalette.Position(hero,w-hw-32,148,hw,ah+170);
                     MirageMenuPalette.Position(heroArt,0,0,hw,ah);
                     if(heroArt.TryGetComponent<RawImage>(out var cover))
                     {
                         float v=Mathf.Clamp01(ah*(16f/9f)/hw);
                         cover.uvRect=new Rect(0,(1-v)*.5f,1,v);
                     }
-                    MirageMenuPalette.Position(heroBand,0,ah,hw,112);
-                    MirageMenuPalette.Position(sceneTag.rectTransform,24,ah+15,hw-48,24);
-                    MirageMenuPalette.Position(heroName.rectTransform,24,ah+44,hw-48,49);
+                    MirageMenuPalette.Position(heroBand,0,ah,hw,170);
+                    MirageMenuPalette.Position(sceneTag.rectTransform,24,ah+14,hw-48,24);
+                    MirageMenuPalette.Position(heroName.rectTransform,24,ah+43,hw-48,49);
                     heroName.resizeTextForBestFit=true;
                     heroName.resizeTextMinSize=17;
                     heroName.resizeTextMaxSize=34;
+                    MirageMenuPalette.Position(featuredButton.transform as RectTransform,24,ah+110,(hw-60)*.5f,42);
+                    MirageMenuPalette.Position(collectionButton.transform as RectTransform,36+(hw-60)*.5f,ah+110,(hw-60)*.5f,42);
+                    featuredButton.interactable=game!=null&&!game.IsOnlineMatch;
                 }
             }
 
@@ -309,15 +337,26 @@ namespace CS2Prototype.UI
                 var page = pages[i];
                 var size = pageSizes[i];
                 if (page == null || page.parent != root || size.x < 1 || size.y < 1) continue;
-                float availableHeight = Mathf.Max(40f, h - (narrow ? 205f : 152f));
-                float scale = Mathf.Min(1f, Mathf.Min((w - 64f) / size.x, availableHeight / size.y));
+                float availableHeight = Mathf.Max(40f, h - 191f);
+                float pageWidth=showHero?contentWidth*.52f:contentWidth;
+                float scale = Mathf.Min(1f, Mathf.Min(pageWidth / size.x, availableHeight / size.y));
                 scale = Mathf.Max(0.05f, scale);
-                page.anchorMin = page.anchorMax = new Vector2(0.5f, 0.5f);
+                page.anchorMin = page.anchorMax = page.pivot = new Vector2(0,1);
                 page.sizeDelta = size;
                 page.localScale = new Vector3(scale, scale, 1);
-                float left = w >= 1120f && i != 3 ? -w * 0.5f + 48f + size.x * scale * 0.5f : 0f;
-                page.anchoredPosition = new Vector2(left, narrow ? -44f : -20f);
+                page.anchoredPosition = new Vector2(navWidth+32,-140);
             }
+        }
+
+        private static Button ActionButton(Transform parent,string name,string title,Font font,UnityEngine.Events.UnityAction action)
+        {
+            var rect=MirageMenuPalette.Box(parent,name,Tile);
+            rect.GetComponent<Image>().raycastTarget=true;
+            var button=rect.gameObject.AddComponent<Button>();button.onClick.AddListener(action);
+            var label=MirageMenuPalette.TextAt(rect,"Caption",font,title,12,Chalk,5,0,240,42,TextAnchor.MiddleCenter);
+            label.rectTransform.anchorMin=Vector2.zero;label.rectTransform.anchorMax=Vector2.one;
+            label.rectTransform.offsetMin=new Vector2(5,0);label.rectTransform.offsetMax=new Vector2(-5,0);
+            MirageMenuPalette.Style(button,null,Tile,Chalk);return button;
         }
 
         private static void Hide(Transform parent, string name)
