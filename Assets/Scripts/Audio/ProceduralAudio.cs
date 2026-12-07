@@ -66,6 +66,8 @@ namespace CS2Prototype.Audio
         private int _nextLocalVoice;
         private readonly Dictionary<SoundType, AudioClip> _clips = new Dictionary<SoundType, AudioClip>();
         private AudioSource _globalSource;
+        internal MapSoundscape MapAmbience { private get; set; }
+        internal UnityEngine.Audio.AudioMixerGroup EffectsMixer => _globalSource != null ? _globalSource.outputAudioMixerGroup : null;
         private readonly Dictionary<SoundType, AudioClip> _distantShots = new Dictionary<SoundType, AudioClip>();
 
         private void Awake()
@@ -299,6 +301,9 @@ namespace CS2Prototype.Audio
             voice.pitch = IsStep(type) ? Random.Range(.94f, 1.07f) : 1f;
             voice.volume = Mathf.Clamp01(volume);
             voice.priority = priority;
+            if (MapAmbience != null && (IsStep(type) && sourceDistance <= 28f ||
+                priority == 20 || priority == 35))
+                MapAmbience.DuckForCue();
             voice.Play();
         }
 

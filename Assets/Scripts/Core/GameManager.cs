@@ -166,6 +166,14 @@ namespace CS2Prototype.Core
         private WeaponController _weaponController;
         private HUDController _hud;
         private ProceduralAudio _audio;
+        private MapSoundscape _mapAmbience;
+        private bool _mapAmbienceInMatch;
+
+        private void SyncMapSoundscape()
+        {
+            if (_mapAmbience != null)
+                _mapAmbience.Select(_mapAmbienceInMatch && ActiveMap != null ? ActiveMap.mapId : null);
+        }
 
         private void Start()
         {
@@ -174,6 +182,12 @@ namespace CS2Prototype.Core
             _hud = FindFirstObjectByType<HUDController>();
             _hud?.BindRadar(this);
             _audio = FindFirstObjectByType<ProceduralAudio>();
+            if (_audio != null)
+            {
+                _mapAmbience = gameObject.AddComponent<MapSoundscape>();
+                _mapAmbience.SetMixer(_audio.EffectsMixer);
+                _audio.MapAmbience = _mapAmbience;
+            }
             _spectator = FindFirstObjectByType<SpectatorController>();
             _trainingArena = FindFirstObjectByType<TrainingArenaController>();
 
@@ -299,6 +313,7 @@ namespace CS2Prototype.Core
                 if (maps[i] != null) maps[i].gameObject.SetActive(i == ActiveMapIndex);
             }
 
+            SyncMapSoundscape();
             MapDefinition active = ActiveMap;
             if (active == null) return;
 
@@ -356,6 +371,7 @@ namespace CS2Prototype.Core
             OnlineMultiplayerManager.Instance?.Disconnect();
             ClearRoundEntities();
 
+            _mapAmbienceInMatch = true;
             SelectMapById("training");
             _playerTeam = "CT";
             PlayerMoney = 16000;
@@ -380,6 +396,8 @@ namespace CS2Prototype.Core
 
         public void StartMatch(int botCount, float botInaccuracyDeg, float botFireInterval, string playerTeam = "CT")
         {
+            _mapAmbienceInMatch = true;
+            SyncMapSoundscape();
             StopAllCoroutines();
             IsOnlineMatch = false;
             IsTrainingMode = false;
@@ -415,6 +433,8 @@ namespace CS2Prototype.Core
 
         public void StartOnlineMatch(string team)
         {
+            _mapAmbienceInMatch = true;
+            SyncMapSoundscape();
             StopAllCoroutines();
             IsOnlineMatch = true;
             IsTrainingMode = false;
@@ -928,6 +948,8 @@ namespace CS2Prototype.Core
 
         public void ReturnToMainMenu()
         {
+            _mapAmbienceInMatch = false;
+            SyncMapSoundscape();
             StopAllCoroutines();
             _roundActive = false;
             IsOnlineMatch = false;
