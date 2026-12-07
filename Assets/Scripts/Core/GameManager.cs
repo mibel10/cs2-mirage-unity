@@ -516,6 +516,9 @@ namespace CS2Prototype.Core
 
         private void ApplyOnlineRoundStart(int roundNum, int ctScore, int tScore, float freezeSecs, float roundSecs, int carrierId, bool isWarmup)
         {
+            if (OnlineMultiplayerManager.Instance?.IsHost == true &&
+                ActiveMap != null && ActiveMap.TryGetComponent<MirageArenaMechanism>(out var arena))
+                arena.Restart();
             StopAllCoroutines();
             RoundNumber = roundNum;
             CtScore = ctScore;
@@ -848,7 +851,12 @@ namespace CS2Prototype.Core
 
         private IEnumerator HostNextOnlineRoundRoutine()
         {
-            yield return new WaitForSeconds(3.5f);
+            float remaining = 3.5f;
+            while (remaining > 0f)
+            {
+                yield return null;
+                if (!HoldForProtectedReconnect) remaining -= Time.deltaTime;
+            }
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
             if (!IsOnlineMatch || net == null || !net.IsHost) yield break;
 
@@ -980,9 +988,43 @@ namespace CS2Prototype.Core
             }
         }
 
+        private bool _protectedReconnectHold;
+        private bool HoldForProtectedReconnect => IsOnlineMatch &&
+            OnlineMultiplayerManager.Instance?.IsProtectedReconnectGrace == true;
+
+        private bool UpdateProtectedReconnectHold()
+        {
+            bool waiting = HoldForProtectedReconnect;
+            if (_plantedBomb != null) _plantedBomb.IsPausedForReconnect = waiting;
+            if (waiting)
+            {
+                // Preserve the existing buy budget, not just the displayed round clock.
+                if (!float.IsNegativeInfinity(_buyEndsAt)) _buyEndsAt += Time.deltaTime;
+                if (!_protectedReconnectHold)
+                {
+                    _protectedReconnectHold = true;
+                    _playerMovement?.SetMovementFrozen(true);
+                    _weaponController?.SetCanShoot(false);
+                    _hud?.SetInteractionPrompt("");
+                    _hud?.SetDefuseProgress(false, 0f);
+                    _hud?.ShowWarningToast("Aguardando reconexão protegida.", new Color(.95f, .72f, .22f), 4f);
+                }
+                return true;
+            }
+
+            if (_protectedReconnectHold)
+            {
+                _protectedReconnectHold = false;
+                _playerMovement?.SetMovementFrozen(_onlineIsFreeze || (_playerHealth != null && _playerHealth.IsDead));
+                var menu = FindFirstObjectByType<MainMenuController>();
+                if (menu == null || !menu.IsInMenuOrPaused) ResumeWeaponInputAfterFreeze();
+            }
+            return false;
+        }
+
         private void Update()
         {
-            if (!_roundActive) return;
+            if (UpdateProtectedReconnectHold() || !_roundActive) return;
 
             if (CurrentGameMode == GameMode.Deathmatch)
             {

@@ -22,6 +22,7 @@ namespace CS2Prototype.UI
             { "4  FUMAÇA", "5  FLASH", "6  HE", "INCENDIÁRIA", "7  MOLOTOV", "ISCA" };
 
         private PlayerMovement _pawn;
+        private GameManager _game;
         private HealthSystem _health;
         private GrenadeThrowController _thrower;
         private UtilityInventory _inventory;
@@ -31,11 +32,15 @@ namespace CS2Prototype.UI
         private Text _recap, _utilities;
         private float _taken, _given, _recapUntil, _nextProbe;
         private int _takenHits, _givenHits;
+        private float _confirmedGiven;
+        private int _confirmedHits;
+        private string _recapSummary;
 
         public void Bind(HUDController hud)
         {
             if (_layer != null) return;
             _canvas = GetComponentInParent<Canvas>();
+            _game = FindFirstObjectByType<GameManager>();
             _layer = new GameObject("MirageHudExtrasLayer", typeof(RectTransform)).GetComponent<RectTransform>();
             _layer.SetParent(transform, false);
             _layer.anchorMin = Vector2.zero;
@@ -52,11 +57,13 @@ namespace CS2Prototype.UI
             }
             SetPawn(FindFirstObjectByType<PlayerMovement>());
             HealthSystem.DamageApplied += OnDamage;
+            MirageOnlineDamageRecap.Confirmed += OnConfirmedNetworkDamage;
         }
 
         private void OnDestroy()
         {
             HealthSystem.DamageApplied -= OnDamage;
+            MirageOnlineDamageRecap.Confirmed -= OnConfirmedNetworkDamage;
             SetPawn(null);
         }
 
@@ -114,23 +121,43 @@ namespace CS2Prototype.UI
             }
         }
 
+        private void OnConfirmedNetworkDamage(float appliedHealth, int roundNumber)
+        {
+            if (!isActiveAndEnabled || _health == null || _game == null ||
+                !_game.IsOnlineMatch || _game.RoundNumber != roundNumber) return;
+            _confirmedGiven += appliedHealth;
+            _confirmedHits++;
+            // The reliable receipt can arrive after the local death but before the recap expires.
+            if (_recap != null && _recap.gameObject.activeSelf && _recapSummary != null) RefreshDeathRecap();
+        }
+
         private void OnDied(HealthSystem target, string attacker, string weapon, bool headshot)
         {
             if (_recap == null) return;
             _recapUntil = Time.unscaledTime + 8f;
-            var net = OnlineMultiplayerManager.Instance;
-            string outgoing = net != null && net.IsOnlineActive
-                ? "DANO CAUSADO · NÃO CONFIRMADO PELA REDE"
-                : $"DANO CAUSADO  {_given:F0} PV  /  {_givenHits} acertos";
-            _recap.text = $"ELIMINADO POR {Plain(attacker, 24)}  ·  {Plain(weapon, 22)}\n" +
-                          $"DANO RECEBIDO  {_taken:F0} PV  /  {_takenHits} acertos\n" + outgoing;
+            _recapSummary = $"ELIMINADO POR {Plain(attacker, 24)}  ·  {Plain(weapon, 22)}\n" +
+                            $"DANO RECEBIDO  {_taken:F0} PV  /  {_takenHits} acertos\n";
+            RefreshDeathRecap();
             _recap.gameObject.SetActive(true);
+        }
+
+        private void RefreshDeathRecap()
+        {
+            var net = OnlineMultiplayerManager.Instance;
+            bool online = (_game != null && _game.IsOnlineMatch) || (net != null && net.IsOnlineActive);
+            string outgoing = online
+                ? (_confirmedHits > 0
+                    ? $"DANO CAUSADO CONFIRMADO  {_confirmedGiven:F1} PV  /  {_confirmedHits} acertos"
+                    : "DANO CAUSADO · NÃO CONFIRMADO PELA REDE")
+                : $"DANO CAUSADO  {_given:F0} PV  /  {_givenHits} acertos";
+            _recap.text = _recapSummary + outgoing;
         }
 
         private void ClearRecap()
         {
-            _given = _taken = 0f;
-            _givenHits = _takenHits = 0;
+            _given = _taken = _confirmedGiven = 0f;
+            _givenHits = _takenHits = _confirmedHits = 0;
+            _recapSummary = null;
             if (_recap != null) _recap.gameObject.SetActive(false);
         }
 

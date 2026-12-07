@@ -302,8 +302,6 @@ namespace CS2Prototype.Multiplayer
                     _endpointToPeerId.Remove(peer.Endpoint.ToString());
                     _hostPeers.Remove(id);
                 }
-                foreach (int seq in _pendingReliable.Where(x => x.Value.target.Equals(peer.Endpoint)).Select(x => x.Key).ToArray())
-                    _pendingReliable.Remove(seq);
             }
             SendReliableToEndpoint(peer.Endpoint, "REJECT|A conexão não foi validada pelo Easy Anti-Cheat.");
             if (id != 0)

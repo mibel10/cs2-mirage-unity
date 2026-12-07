@@ -1,8 +1,11 @@
+using System;
+using System.Globalization;
+using CS2Prototype.Multiplayer;
 using UnityEngine;
 
 namespace CS2Prototype.Core
 {
-    /// <summary>All four mechanisms are intentionally local. Physics is never client-authoritative in Relay.</summary>
+    /// <summary>Local simulation or host-owned Relay simulation, with position snapshots on the guest.</summary>
     public sealed class MirageArenaMechanism : MonoBehaviour
     {
         internal MirageArenaCatalog Owner { get; set; }
@@ -19,6 +22,12 @@ namespace CS2Prototype.Core
         private int previousPad = -1, pendingPad = -1, direction = 1, seenSeconds = -1;
         private bool alternate, pending, waitingAtStation;
         private string previousCaption;
+        private int generation = -1, sent, received;
+        private float sendAfter;
+        private readonly float[] guestGateOffset = new float[4];
+        private float guestWaterOffset, guestTrainOffset;
+        private bool gotSnapshot;
+        private GameManager gameManager;
 
         private void Start()
         {
@@ -29,6 +38,7 @@ namespace CS2Prototype.Core
             }
             if (Water != null) waterBase = Water.localPosition;
             if (Wagon != null) wagonBase = Wagon.position;
+            gameManager = FindFirstObjectByType<GameManager>();
             Restart();
         }
 
@@ -48,6 +58,18 @@ namespace CS2Prototype.Core
         {
             if (Owner == null) return;
             float step = Time.fixedDeltaTime;
+            var net = OnlineMultiplayerManager.Instance;
+            bool online = gameManager != null && gameManager.IsOnlineMatch;
+            if (online)
+            {
+                if (net == null || net.IsProtectedReconnectGrace) return;
+                SetGeneration(net.HostGameplayGeneration);
+                if (!net.IsHost)
+                {
+                    if (gotSnapshot) InterpolateGuest(step);
+                    return;
+                }
+            }
             clock += step;
             switch (Owner.Kind)
             {
@@ -55,6 +77,88 @@ namespace CS2Prototype.Core
                 case MirageArenaCatalog.Arena.DocaNove: Tide(step); break;
                 case MirageArenaCatalog.Arena.Prisma: Prism(step); break;
                 case MirageArenaCatalog.Arena.Horizonte: Railway(step); break;
+            }
+            if (online && net != null && net.SupportsHostGameplaySync && Time.unscaledTime >= sendAfter)
+                Publish(net);
+        }
+
+        private void SetGeneration(int next)
+        {
+            if (generation == next) return;
+            generation=next;
+            sent=received=0;
+            sendAfter=0;
+            gotSnapshot=false;
+        }
+
+        private void Publish(OnlineMultiplayerManager net)
+        {
+            if (gameManager.ActiveMap == null) return;
+            sendAfter=Time.unscaledTime+.12f;
+            var builder=new System.Text.StringBuilder(180);
+            builder.Append("ARENA_STATE|").Append(gameManager.ActiveMap.mapId).Append('|').Append(++sent);
+            for (int i=0;i<4;i++)
+                Append(builder,shut != null && i<shut.Length ? Gates[i].localPosition.y-shut[i].y : 0);
+            Append(builder, Water != null ? Water.localPosition.y-waterBase.y : 0);
+            Append(builder, Wagon != null ? Vector3.Dot(Wagon.position-wagonBase,Owner.transform.right) : 0);
+            var label=previousCaption ?? "";
+            if (label.Length > 96 || label.IndexOf('|') >= 0) label="";
+            builder.Append('|').Append(label);
+            net.SendArenaSnapshot(builder.ToString());
+        }
+
+        private static void Append(System.Text.StringBuilder builder,float value) =>
+            builder.Append('|').Append(value.ToString("F3",CultureInfo.InvariantCulture));
+
+        internal static void ReadSnapshot(OnlineMultiplayerManager net,string[] parts)
+        {
+            if (parts.Length != 10 || parts[1].Length > 20 || parts[9].Length > 96 ||
+                !int.TryParse(parts[2],NumberStyles.None,CultureInfo.InvariantCulture,out int sequence) || sequence <= 0 ||
+                !OnlineMultiplayerManager.Number(parts,3,-.001f,3.501f,out float gate0) ||
+                !OnlineMultiplayerManager.Number(parts,4,-.001f,3.501f,out float gate1) ||
+                !OnlineMultiplayerManager.Number(parts,5,-.001f,3.501f,out float gate2) ||
+                !OnlineMultiplayerManager.Number(parts,6,-.001f,3.501f,out float gate3) ||
+                !OnlineMultiplayerManager.Number(parts,7,-.001f,.921f,out float water) ||
+                !OnlineMultiplayerManager.Number(parts,8,-.05f,32.05f,out float train)) return;
+            var gm = FindFirstObjectByType<GameManager>();
+            if (gm == null || !gm.IsOnlineMatch || gm.ActiveMap == null ||
+                !string.Equals(gm.ActiveMap.mapId,parts[1],StringComparison.Ordinal) ||
+                !gm.ActiveMap.TryGetComponent<MirageArenaMechanism>(out var target)) return;
+            target.SetGeneration(net.HostGameplayGeneration);
+            if (sequence <= target.received) return;
+            target.received=sequence;
+            target.guestGateOffset[0]=gate0;
+            target.guestGateOffset[1]=gate1;
+            target.guestGateOffset[2]=gate2;
+            target.guestGateOffset[3]=gate3;
+            target.guestWaterOffset=water;
+            target.guestTrainOffset=train;
+            target.gotSnapshot=true;
+            if (SafeCaption(parts[9])) target.Say(parts[9]);
+        }
+
+        private static bool SafeCaption(string label)
+        {
+            foreach(char c in label)
+                if (!char.IsLetterOrDigit(c) && c!=' ' && c!='/' && c!='←' && c!='→') return false;
+            return true;
+        }
+
+        private void InterpolateGuest(float step)
+        {
+            if (Gates != null && shut != null)
+                for(int i=0;i<Gates.Length;i++)
+                {
+                    Vector3 target=shut[i]+Vector3.up*guestGateOffset[i];
+                    Gates[i].localPosition=Vector3.MoveTowards(Gates[i].localPosition,target,7.2f*step);
+                }
+            if (Water != null)
+                Water.localPosition=Vector3.MoveTowards(Water.localPosition,waterBase+Vector3.up*guestWaterOffset,1.5f*step);
+            if (Wagon != null)
+            {
+                Vector3 target=wagonBase+Owner.transform.right*guestTrainOffset;
+                if ((target-Wagon.position).sqrMagnitude > 12) Wagon.position=target;
+                else Wagon.MovePosition(Vector3.MoveTowards(Wagon.position,target,6.6f*step));
             }
         }
 
@@ -208,6 +312,19 @@ namespace CS2Prototype.Core
                 if (near[n] is CharacterController controller &&
                     (!playersOnly || controller.GetComponent<CS2Prototype.Player.PlayerMovement>() != null))
                     return true;
+            }
+            var net=OnlineMultiplayerManager.Instance;
+            if (gameManager != null && gameManager.IsOnlineMatch && net != null && net.IsHost)
+            {
+                Quaternion inv=Quaternion.Inverse(rotation);
+                foreach(var pair in net.RemotePlayers)
+                {
+                    var avatar=pair.Value;
+                    if (avatar == null || !avatar.isAlive) continue;
+                    Vector3 p=inv*(avatar.transform.position+Vector3.up*.8f-center);
+                    if (Mathf.Abs(p.x)<=half.x+.27f && Mathf.Abs(p.y)<=half.y+.64f &&
+                        Mathf.Abs(p.z)<=half.z+.27f) return true;
+                }
             }
             return false;
         }

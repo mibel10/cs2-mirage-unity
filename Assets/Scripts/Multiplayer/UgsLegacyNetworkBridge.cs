@@ -10,7 +10,7 @@ namespace CS2Prototype.Multiplayer
     /// This class intentionally does not reference UGS packages so it can compile in projects
     /// that have not installed them yet. UGS integration code can subscribe to hooks, provide
     /// feature-flag checks, and push status/join-code updates through this bridge while the
-    /// legacy Noray-based manager remains the active transport.
+    /// in-game Unity Relay bridge remains the active transport.
     /// </summary>
     public class UgsLegacyNetworkBridge : MonoBehaviour
     {

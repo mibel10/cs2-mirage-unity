@@ -2,8 +2,9 @@
 
 Em **Jogar → 4 novos mapas**, clique em **Próximo** para percorrer as arenas.
 Os três mapas de partida existentes e a arena de treino continuam disponíveis.
-As novas arenas são locais enquanto os mecanismos não tiverem simulação e
-sincronização de host no Relay. O menu Online volta para um mapa compatível.
+As novas arenas também ficam disponíveis em **Online → Arenas novas** no Unity
+Relay em ambos os modos, entre versões compatíveis.
+Veja o [roteiro online](MIRAGE-RELAY-ARENAS.md).
 
 | Arena | Elemento visual | Mecânica |
 | --- | --- | --- |
@@ -29,7 +30,6 @@ compartilhados dentro de cada arena. Os mapas inativos não simulam física.
    Conferir que uma placa mantida pressionada não alterna repetidamente.
 6. No Horizonte, observar duas viagens do vagão e cruzar o trilho durante a
    saída. Conferir parada, retomada e ausência de aprisionamento.
-7. A partir de um mapa novo, abrir **Online**. Conferir que somente os mapas
-   compatíveis aparecem para criar salas abertas/protegidas.
+7. A partir de um mapa novo, abrir **Online**. Conferir que as quatro arenas também estão disponíveis nos dois modos do Unity Relay.
 8. Medir tempo de quadro nos quatro mapas no dispositivo alvo. Compilação
    estática não substitui esse teste, nem valida a composição visual da cena.

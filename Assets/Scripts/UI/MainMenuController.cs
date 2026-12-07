@@ -176,6 +176,7 @@ namespace CS2Prototype.UI
             GameSettingsManager.LoadAndApply();
             BindEvents();
             BuildExpansionMapPicker();
+            BuildRelayMapPicker();
             InitSettingsDefaults();
             MirageHudSettings.Bind(this, RefreshSettingsUI);
             RefreshSkinsUI();
@@ -665,6 +666,48 @@ namespace CS2Prototype.UI
             });
         }
 
+        private void BuildRelayMapPicker()
+        {
+            if (onlineTabPanel == null || playMapNameText == null) return;
+            var node = new GameObject("RelayArenaPicker",typeof(RectTransform),typeof(Image),typeof(Button));
+            node.transform.SetParent(onlineTabPanel.transform,false);
+            var rect=(RectTransform)node.transform;
+            rect.anchorMin=rect.anchorMax=rect.pivot=new Vector2(1,1);
+            rect.anchoredPosition=new Vector2(-21,-16);
+            rect.sizeDelta=new Vector2(207,40);
+            var surface=node.GetComponent<Image>();
+            surface.color=new Color32(49,75,91,255);
+            var control=node.GetComponent<Button>();
+            control.targetGraphic=surface;
+            var text=new GameObject("Label",typeof(RectTransform),typeof(Text)).GetComponent<Text>();
+            text.transform.SetParent(node.transform,false);
+            text.rectTransform.anchorMin=Vector2.zero;
+            text.rectTransform.anchorMax=Vector2.one;
+            text.rectTransform.offsetMin=text.rectTransform.offsetMax=Vector2.zero;
+            text.font=playMapNameText.font;
+            text.fontSize=15;
+            text.alignment=TextAnchor.MiddleCenter;
+            text.color=Color.white;
+            text.raycastTarget=false;
+            text.text="ARENAS NOVAS ›";
+            control.onClick.AddListener(() =>
+            {
+                var available=_gameManager != null ? _gameManager.maps : null;
+                var net=OnlineMultiplayerManager.Instance;
+                if (net != null && (net.IsConnecting || net.IsOnlineActive)) return;
+                if (available == null || available.Length <= MirageArenaCatalog.Count) return;
+                int first=available.Length-MirageArenaCatalog.Count;
+                int i=(_expansionMapCursor+1)%MirageArenaCatalog.Count;
+                if (available[first+i] == null || !MirageArenaCatalog.IsLocalArena(available[first+i].mapId)) return;
+                _expansionMapCursor=i;
+                PlayClick();
+                SelectMap(first+i);
+            });
+            _relayArenaLabel=text;
+        }
+
+        private Text _relayArenaLabel;
+
         private void SelectMap(int index)
         {
             _selectedMapIndex = index;
@@ -674,6 +717,9 @@ namespace CS2Prototype.UI
             if (playMapNameText != null && active != null) playMapNameText.text = active.displayName;
             if (playMapInfoText != null && active != null) playMapInfoText.text = active.subtitle;
 
+            if (_relayArenaLabel != null)
+                _relayArenaLabel.text = active != null && MirageArenaCatalog.IsLocalArena(active.mapId)
+                    ? active.displayName + " ›" : "ARENAS NOVAS ›";
             UpdateMapButtonHighlights(playMapButtons, index);
             UpdateMapButtonHighlights(onlineMapButtons, index);
         }
@@ -702,7 +748,6 @@ namespace CS2Prototype.UI
             if (settingsTabPanel != null) settingsTabPanel.SetActive(idx == 2);
             if (controlsTabPanel != null) controlsTabPanel.SetActive(idx == 3);
             if (onlineTabPanel != null) onlineTabPanel.SetActive(idx == 4);
-            if (idx == 4 && MirageArenaCatalog.IsLocalArena(_gameManager?.ActiveMap?.mapId)) SelectMap(0);
             if (idx == 4 && MirageMatchPoolSelection.Current == MirageMatchPool.Protected)
             {
                 HideUgsLobbyPanels();
@@ -840,7 +885,7 @@ namespace CS2Prototype.UI
             }
             else
             {
-                if (onlineStatusText != null) onlineStatusText.text = "Texto colado não parece um código CS2-... válido.";
+                if (onlineStatusText != null) onlineStatusText.text = "Use o convite AB-XXXXXX de uma sala aberta no Unity Relay.";
             }
         }
 
@@ -911,7 +956,7 @@ namespace CS2Prototype.UI
 
             _playerMovement?.SetInputEnabled(true);
             _weaponController?.SetCanShoot(true);
-            _gameManager?.StartOnlineMatch(_selectedOnlineTeam);
+            _gameManager?.StartOnlineMatch(OnlineMultiplayerManager.Instance?.LocalTeam ?? _selectedOnlineTeam);
         }
 
         #region UGS Lobby Integration
@@ -1030,7 +1075,7 @@ namespace CS2Prototype.UI
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
             if (net == null) return;
             if (onlineStatusText != null) onlineStatusText.text = "Criando sala online (aguarde)...";
-            net.StartHostAsync(playerName, team, MirageArenaCatalog.IsLocalArena(mapId) ? "mirage" : mapId);
+            net.StartHostAsync(playerName, team, mapId);
         }
 
         public void UgsJoinFallback(string joinCode, string playerName, string team)

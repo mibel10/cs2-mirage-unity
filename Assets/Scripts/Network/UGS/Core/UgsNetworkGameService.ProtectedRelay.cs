@@ -19,11 +19,13 @@ namespace CS2Prototype.Network.UGS.Core
         private string _eacFailure, _pendingProtectedHello;
         internal event Action<string> ProtectedGamePacket;
 
-        internal static UgsNetworkGameService GetProtectedService()
+        private bool _pendingProtectedCapability;
+
+        internal static UgsNetworkGameService GetMatchRelayService()
         {
             if (Instance != null && Instance.IsAvailable) return Instance;
             if (Instance != null || NetworkManager.Singleton != null) return null;
-            var node = new GameObject("Mirage Protected Relay");
+            var node = new GameObject("Mirage Unity Relay");
             DontDestroyOnLoad(node);
             var manager = node.AddComponent<NetworkManager>();
             var transport = node.AddComponent<Unity.Netcode.Transports.UTP.UnityTransport>();
@@ -70,8 +72,13 @@ namespace CS2Prototype.Network.UGS.Core
 
         private void AbortRelaySetup(string error)
         {
-            if (_protectedRelay) Disconnect();
-            FailConnection(error);
+            bool interrupted = _protectedRelay && _retryableRelayDisconnect;
+#if MIRAGE_EOS_EAC && UNITY_STANDALONE_WIN
+            interrupted = interrupted && _relayEac?.ClientReady == true && _relayEac.ClientFailureMessage == null;
+#endif
+            if (_protectedRelay || IsOpenMatchBridge) Disconnect();
+            if (interrupted) ProtectedTransportInterrupted?.Invoke();
+            else FailConnection(error);
         }
 
         private void ConnectProtectedRemote(ulong id)
@@ -115,6 +122,7 @@ namespace CS2Prototype.Network.UGS.Core
                 case "HELLO" when parts.Length == 4 && !_eacHello:
                     _eacHello = _relayEac.RegisterRelayPeer(EacConnectionKey, parts[2], parts[3]);
                     if (!_eacHello) _eacFailure = "Identidade EOS do outro jogador recusada.";
+                    else _claimedRelayProductUser = parts[2];
                     break;
                 case "DATA" when parts.Length == 3 && _eacHello && parts[2].Length <= 684:
                     try
@@ -155,6 +163,11 @@ namespace CS2Prototype.Network.UGS.Core
                 _eacFailure = "Easy Anti-Cheat recusou ou removeu o outro jogador.";
                 return;
             }
+            if (!AcceptRevalidatedPeer())
+            {
+                _eacFailure = "A conta protegida apresentada não corresponde à reserva da sala.";
+                return;
+            }
             _eacVerified = true;
             SendToClient(_eacRemote.Value, EacPrefix + "READY");
             if (networkManager.IsServer)
@@ -174,7 +187,7 @@ namespace CS2Prototype.Network.UGS.Core
                 _eacFailure = "O Easy Anti-Cheat não validou a sala a tempo.";
             if (_eacFailure != null)
             {
-                AbortRelaySetup(_eacFailure);
+                if (!TryRejectProtectedRejoinCandidate()) AbortRelaySetup(_eacFailure);
                 return;
             }
             // Never enter from just a remote READY message; require the local native SDK callback too.
@@ -189,6 +202,11 @@ namespace CS2Prototype.Network.UGS.Core
             _peerIdToClientId[peerId] = remote;
             SetStatus("Sala Relay validada pelo Easy Anti-Cheat.");
             OnClientJoined?.Invoke();
+            if (_pendingProtectedCapability)
+            {
+                _pendingProtectedCapability=false;
+                ProtectedGamePacket?.Invoke("SYNC_CAPS|1");
+            }
             if (_pendingProtectedHello != null)
             {
                 string hello = _pendingProtectedHello;
@@ -212,7 +230,9 @@ namespace CS2Prototype.Network.UGS.Core
             _protectedRelay = _eacHello = _eacVerified = _eacRemoteReady = _eacMapReceived = false;
             _eacRemote = null;
             _eacFailure = _pendingProtectedHello = null;
+            _pendingProtectedCapability=false;
             _eacDeadline = 0;
+            ClearProtectionReconnectState();
         }
     }
 }

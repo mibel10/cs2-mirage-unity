@@ -12,10 +12,10 @@ namespace CS2Prototype.Core
         private static readonly string[] Ids = { "astrolabio", "doca9", "prisma", "horizonte" };
         private static readonly string[] Titles = { "ASTROLÁBIO", "DOCA NOVE", "PRISMA", "ESTAÇÃO HORIZONTE" };
         private static readonly string[] Details = {
-            "LOCAL • Placas trocam os três atalhos do observatório.",
-            "LOCAL • A maré fecha o túnel. As duas docas ficam abertas.",
-            "LOCAL • Sincronize duas placas para girar o labirinto.",
-            "LOCAL • A composição ferroviária alterna a cobertura no pátio."
+            "Placas trocam os três atalhos do observatório.",
+            "A maré fecha o túnel. As duas docas ficam abertas.",
+            "Sincronize duas placas para girar o labirinto.",
+            "A composição ferroviária alterna a cobertura no pátio."
         };
 
         internal Arena Kind { get; private set; }
@@ -392,7 +392,7 @@ namespace CS2Prototype.Core
         {
             var node=Marker("Placa: " + text,p,decor,yaw);
             var mesh=node.gameObject.AddComponent<TextMesh>();
-            mesh.text=text; mesh.color=color; mesh.characterSize=scale; mesh.fontSize=39;
+            mesh.richText=false; mesh.text=text; mesh.color=color; mesh.characterSize=scale; mesh.fontSize=39;
             mesh.anchor=TextAnchor.MiddleCenter; mesh.alignment=TextAlignment.Center;
             return mesh;
         }

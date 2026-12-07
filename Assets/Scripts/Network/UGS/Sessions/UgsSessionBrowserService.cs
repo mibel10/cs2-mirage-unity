@@ -39,6 +39,8 @@ namespace CS2Prototype.Network.UGS.Sessions
         public string SessionId { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
         public string HostId { get; set; } = string.Empty;
+        public string QuickPlayInvite { get; set; } = string.Empty;
+        public string QuickPlayHostTeam { get; set; } = string.Empty;
         public string Mode { get; set; } = string.Empty;
         public string Map { get; set; } = string.Empty;
         public int MaxPlayers { get; set; }
@@ -197,7 +199,9 @@ namespace CS2Prototype.Network.UGS.Sessions
                 LastUpdated = session.LastUpdated,
                 Created = session.Created,
                 Mode = TryGetSessionStringProperty(session, "mode", "Mode", "gameMode", "GameMode"),
-                Map = TryGetSessionStringProperty(session, "map", "Map", "mapId", "MapId")
+                Map = TryGetSessionStringProperty(session, "map", "Map", "mapId", "MapId"),
+                QuickPlayInvite = TryGetSessionStringProperty(session, "mirageQuickInvite"),
+                QuickPlayHostTeam = TryGetSessionStringProperty(session, "mirageQuickHostTeam")
             };
 
             return dto;

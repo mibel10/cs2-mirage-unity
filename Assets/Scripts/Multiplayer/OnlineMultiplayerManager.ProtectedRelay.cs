@@ -11,9 +11,13 @@ namespace CS2Prototype.Multiplayer
         private static readonly IPEndPoint RelayRemoteEndpoint = new IPEndPoint(IPAddress.Loopback, 1);
         private UgsNetworkGameService _matchRelay;
 
-        private async void StartProtectedRelayMatch(bool hosting, string code, string name, string team, string map)
+        private async void StartProtectedRelayMatch(bool hosting, string code, string name, string team, string map,
+            string expectedHost = null, int previousKills = 0, int previousDeaths = 0)
         {
             Disconnect();
+            _protectedTryingResume = _protectedResumeUsed = expectedHost != null;
+            _protectedResumeKills = previousKills;
+            _protectedResumeDeaths = previousDeaths;
             RefreshSceneRefs();
             _sessionPool = MirageMatchPool.Protected;
             if (!hosting && (string.IsNullOrWhiteSpace(code) || code.Trim().Length > 24))
@@ -21,7 +25,7 @@ namespace CS2Prototype.Multiplayer
                 ConnectionError("Cole o código Relay enviado por quem criou a sala EAC.");
                 return;
             }
-            _matchRelay = UgsNetworkGameService.GetProtectedService();
+            _matchRelay = UgsNetworkGameService.GetMatchRelayService();
             if (_matchRelay == null)
             {
                 ConnectionError("O serviço Unity Relay não está disponível nesta build.");
@@ -42,11 +46,13 @@ namespace CS2Prototype.Multiplayer
             relay.OnClientJoined += OnRelayValidated;
             relay.OnConnectionFailed += OnRelayMatchFailed;
             relay.ProtectedGamePacket += ReceiveRelayMatchPacket;
+            relay.ProtectedGuestSuspended += OnProtectedGuestSuspended;
+            relay.ProtectedTransportInterrupted += OnProtectedTransportInterrupted;
             try
             {
                 bool connected = hosting
                     ? await relay.StartHostInternalAsync(LocalPlayerName, LocalTeam, CurrentMapId)
-                    : await relay.JoinByCodeInternalAsync(code.Trim(), LocalPlayerName, LocalTeam);
+                    : await relay.JoinByCodeInternalAsync(code.Trim(), LocalPlayerName, LocalTeam, expectedHost);
                 if (generation == _sessionGeneration && !connected)
                     OnRelayMatchFailed("Não foi possível iniciar a sala protegida via Relay.");
             }
@@ -71,7 +77,9 @@ namespace CS2Prototype.Multiplayer
             RoomCode = _matchRelay.RoomCode;
             if (_matchRelay.IsHost) return; // The protected guest requests admission once validated.
             IsClient = true;
+            _protectedHostIdentity = _matchRelay.VerifiedRelayProductUser;
             _hostEndPoint = RelayRemoteEndpoint;
+            SendReliableToEndpoint(_hostEndPoint, "SYNC_CAPS|1");
             SendReliableToEndpoint(_hostEndPoint, $"HELLO|{RoomCode}|{LocalPlayerName}|{LocalTeam}");
         }
 
@@ -92,6 +100,7 @@ namespace CS2Prototype.Multiplayer
                 return;
             }
             TouchPeerHeartbeat(RelayRemoteEndpoint);
+            if (TryAdmitReservedProtectedGuest(text)) return;
             int count = _hostPeers.Count;
             ProcessPacket(RelayRemoteEndpoint, text);
             if (IsHost && _hostPeers.Count > count)
@@ -104,12 +113,15 @@ namespace CS2Prototype.Multiplayer
         private bool AllowRelayMatchPacket(IPEndPoint sender, string[] parts, string cmd)
         {
             if (!sender.Equals(RelayRemoteEndpoint) || _matchRelay?.IsJoined != true) return false;
+            if (cmd == "SYNC_CAPS") return !IsJoined && parts.Length == 2 && parts[1] == "1" && (IsHost || IsClient);
             if (!IsHost)
                 return IsClient && (IsJoined ? cmd != "WELCOME" && !cmd.StartsWith("EAC_", StringComparison.Ordinal) : cmd is "WELCOME" or "REJECT");
             if (!IsJoined)
                 return cmd == "HELLO" && parts.Length == 4 && string.Equals(parts[1], RoomCode, StringComparison.OrdinalIgnoreCase) && parts[2].Length <= 48;
             switch (cmd)
             {
+                case "UTIL_REQ":
+                    return _relayGameplayPeerCapable && GetPeerIdByEndpoint(sender) > 1;
                 case "STATE":
                 case "SHOOT":
                 case "HIT":
@@ -137,10 +149,13 @@ namespace CS2Prototype.Multiplayer
             _matchRelay = null;
             if (relay == null) return;
             relay.OnStatusChanged -= SetStatus;
+            DetachOpenRelayListeners(relay);
             relay.OnHostReady -= OnRelayRoomReady;
             relay.OnClientJoined -= OnRelayValidated;
             relay.OnConnectionFailed -= OnRelayMatchFailed;
             relay.ProtectedGamePacket -= ReceiveRelayMatchPacket;
+            relay.ProtectedGuestSuspended -= OnProtectedGuestSuspended;
+            relay.ProtectedTransportInterrupted -= OnProtectedTransportInterrupted;
             relay.Disconnect();
         }
     }

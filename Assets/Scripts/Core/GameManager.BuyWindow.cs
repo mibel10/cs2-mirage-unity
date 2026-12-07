@@ -3,6 +3,7 @@ using System.Collections;
 using UnityEngine;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
+using CS2Prototype.Multiplayer;
 using CS2Prototype.Weapons;
 
 namespace CS2Prototype.Core
@@ -43,9 +44,26 @@ namespace CS2Prototype.Core
         private bool IsFreeBuyMode => IsTrainingMode || (_roundActive &&
             (IsOnlineMatch ? _onlineIsWarmup : CurrentGameMode == GameMode.Deathmatch));
 
-        public bool CanPlayerFire => Alive && (IsTrainingMode ||
+        internal bool IsUtilityRoundCurrent(int round) => IsOnlineMatch && _roundActive &&
+            !_onlineRoundEnded && RoundNumber == round;
+        internal bool IsUtilityRoundLive(int round) => IsUtilityRoundCurrent(round) && !_onlineIsFreeze && !HoldForProtectedReconnect;
+
+        // The current economy is local to the machine. Permit a protected
+        // Relay host to refund its own purchases, but never trust a remote
+        // balance/receipt as if an authoritative guest wallet already existed.
+        private bool CanUseLocalRefundLedger
+        {
+            get
+            {
+                if (!IsOnlineMatch) return true;
+                var net = OnlineMultiplayerManager.Instance;
+                return net != null && net.IsOnlineActive && net.SupportsHostGameplaySync && net.IsHost;
+            }
+        }
+
+        public bool CanPlayerFire => Alive && !HoldForProtectedReconnect && (IsTrainingMode ||
             (_roundActive && (!IsOnlineMatch || (!_onlineIsFreeze && !_onlineRoundEnded))));
-        public float BuySecondsRemaining => !Alive || (IsOnlineMatch && _onlineRoundEnded) ? 0f :
+        public float BuySecondsRemaining => !Alive || HoldForProtectedReconnect || (IsOnlineMatch && _onlineRoundEnded) ? 0f :
             IsFreeBuyMode ? float.PositiveInfinity : Mathf.Max(0f, _buyEndsAt - Time.time);
         public bool CanBuyEquipment => BuySecondsRemaining > 0f;
         public bool CanRefundLastPurchase
@@ -53,7 +71,7 @@ namespace CS2Prototype.Core
             get
             {
                 var receipt = _lastPurchase;
-                return !IsOnlineMatch && !IsFreeBuyMode && CanBuyEquipment && receipt != null &&
+                return CanUseLocalRefundLedger && !IsFreeBuyMode && CanBuyEquipment && receipt != null &&
                     PlayerMoney <= maxMoney - receipt.Price && receipt.Eligible();
             }
         }
@@ -108,11 +126,16 @@ namespace CS2Prototype.Core
 
         private IEnumerator RunBuyFreezeCountdown(float seconds)
         {
-            float endsAt = Time.time + Mathf.Clamp(seconds, 0f, 30f);
+            float remaining = Mathf.Clamp(seconds, 0f, 30f);
             int last = -1;
-            while (Time.time < endsAt)
+            while (remaining > 0f)
             {
-                int visible = Mathf.CeilToInt(endsAt - Time.time);
+                if (HoldForProtectedReconnect)
+                {
+                    yield return null;
+                    continue;
+                }
+                int visible = Mathf.CeilToInt(remaining);
                 if (visible != last)
                 {
                     _hud?.ShowRoundBanner($"COMPRA • INÍCIO EM {visible}s  [B]", new Color(.95f, .72f, .22f));
@@ -120,6 +143,7 @@ namespace CS2Prototype.Core
                     last = visible;
                 }
                 yield return null;
+                if (!HoldForProtectedReconnect) remaining -= Time.deltaTime;
             }
         }
 
@@ -132,7 +156,7 @@ namespace CS2Prototype.Core
             if (!SpendMoney(def.price)) return false;
             _weaponController.GiveWeapon(id, true);
             int stamp = empty ? _weaponController.PurchaseStampIfUnused(id) : 0;
-            if (stamp != 0 && !IsOnlineMatch && !IsFreeBuyMode)
+            if (stamp != 0 && CanUseLocalRefundLedger && !IsFreeBuyMode)
             {
                 var weapons = _weaponController;
                 _lastPurchase = new PurchaseReceipt
@@ -165,7 +189,7 @@ namespace CS2Prototype.Core
             health.GiveArmor(Mathf.Max(oldArmor, equipped.TotalArmor));
             float armorAfter = health.CurrentArmor;
 
-            if (!IsOnlineMatch && !IsFreeBuyMode)
+            if (CanUseLocalRefundLedger && !IsFreeBuyMode)
                 _lastPurchase = new PurchaseReceipt
                 {
                     Price = price,

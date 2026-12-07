@@ -18,6 +18,7 @@ namespace CS2Prototype.Core
         public float DefuseProgress { get; private set; }
         public bool IsDefusing { get; private set; }
         public bool IsFinished { get; private set; }
+        internal bool IsPausedForReconnect { get; set; }
 
         public event Action OnExploded;
         public event Action OnDefused;
@@ -78,7 +79,7 @@ namespace CS2Prototype.Core
 
         private void Update()
         {
-            if (IsFinished) return;
+            if (IsFinished || IsPausedForReconnect) return;
 
             TimeRemaining = Mathf.Max(0f, TimeRemaining - Time.deltaTime);
             if (TimeRemaining <= 0f)

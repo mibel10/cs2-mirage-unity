@@ -1,5 +1,7 @@
 # Expansão do Mirage: escopo e validação
 
+Este é o escopo do primeiro lote. Veja [o lote online posterior](MIRAGE-RELAY-ARENAS.md) para o que mudou depois.
+
 ## Jogabilidade
 - **3, 4, 5, 6, 9:** caminhada silenciosa, transição segura de agachamento, salto menos dependente de FPS, ajuste aéreo e desaceleração por dano com piso de mobilidade.
 - **11, 13, 14, 15, 16, 17, 18:** estado do primeiro tiro, recuperação por cadência, recuo visual do equipamento, precisão dependente do movimento, recarga que só confirma a troca na etapa certa, cancelamento sem duplicação e tempos de saque por classe.

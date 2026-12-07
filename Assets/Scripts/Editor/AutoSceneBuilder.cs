@@ -1650,7 +1650,7 @@ public static class AutoSceneBuilder
             new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -16), new Vector2(360, 24), csBlue);
         CreateUIText("NewsBody", newsCard.transform, uiFont,
             "• 3 Mapas jogáveis: Mirage, Vertigo e Cache\n" +
-            "• Online Defuse por código CS2-... (sem VPN/IP)\n" +
+            "• Online Defuse por código AB-XXXXXX (sem VPN/IP)\n" +
             "• Nova SSG 08 (Scout) + Menu de Compra em cards\n" +
             "• Gunplay CS2: spray AK/M4, counter-strafe 34%\n" +
             "• Bots em spawn fixo + texturas PBR realistas", 14, TextAnchor.UpperLeft,
@@ -1711,7 +1711,7 @@ public static class AutoSceneBuilder
 
         CreateUIText("OnlineHeader", onlinePanel.transform, uiFont, "ONLINE DEFUSE — SALA POR CÓDIGO", 24, TextAnchor.UpperLeft,
             new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -18), new Vector2(600, 34), Color.white);
-        CreateUIText("OnlineTip", onlinePanel.transform, uiFont, "Sem IP, sem VPN e sem abrir portas! Crie a sala, copie o código CS2-... e envie ao amigo.", 14, TextAnchor.UpperLeft,
+        CreateUIText("OnlineTip", onlinePanel.transform, uiFont, "Unity Relay: crie a sala ou entre com o convite do anfitrião.", 14, TextAnchor.UpperLeft,
             new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -54), new Vector2(600, 24), new Color(0.72f, 0.86f, 1f));
 
         CreateUIText("LblName", onlinePanel.transform, uiFont, "SEU NOME", 13, TextAnchor.UpperLeft,

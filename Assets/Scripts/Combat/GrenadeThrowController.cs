@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using CS2Prototype.Multiplayer;
 using UnityEngine;
 using CS2Prototype.Audio;
 using CS2Prototype.Core;
@@ -7,7 +9,7 @@ using CS2Prototype.UI;
 
 namespace CS2Prototype.Combat
 {
-    public class GrenadeThrowController : MonoBehaviour
+    public partial class GrenadeThrowController : MonoBehaviour
     {
         public UtilityInventory inventory;
         public float throwForce = 14f;
@@ -22,6 +24,7 @@ namespace CS2Prototype.Combat
 
         private void Awake()
         {
+            RegisterOnlineUtilityController();
             inventory ??= new UtilityInventory();
             health = GetComponent<HealthSystem>();
             if (throwOrigin == null)
@@ -39,6 +42,7 @@ namespace CS2Prototype.Combat
 
         private void Update()
         {
+            MaintainOnlineUtilityInventory();
             if (Time.timeScale == 0f || (menu != null && menu.IsInMenuOrPaused) ||
                 (shop != null && shop.IsOpen) || (health != null && health.IsDead))
                 return;
@@ -60,11 +64,13 @@ namespace CS2Prototype.Combat
         private void TryThrow(UtilityType type)
         {
             if (game == null || !game.CanPlayerFire || Time.time < nextThrow) return;
-            // No replication for utility trajectories/hazards exists in either multiplayer backend.
-            // Do not create client-only damage or sight blockers in online matches.
+
+            bool shortThrow = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+            bool mediumThrow = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            Transform aim = throwOrigin != null ? throwOrigin : transform;
             if (game.IsOnlineMatch)
             {
-                Notice("Utilitários disponíveis no treino e nas partidas locais.");
+                TryOnlineThrow(type, shortThrow ? 0 : mediumThrow ? 1 : 2, aim.forward);
                 return;
             }
             if (!game.IsTrainingMode && !inventory.Use(type))
@@ -74,16 +80,22 @@ namespace CS2Prototype.Combat
             }
 
             nextThrow = Time.time + .32f;
-            float strength = Strength(Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt),
-                                      Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+            float strength = Strength(shortThrow, mediumThrow);
             string style = strength < .4f ? "CURTO" : strength < .9f ? "MÉDIO" : "LONGO";
             hud?.ShowWarningToast(RadioCallouts.GetCallout(type) + " • " + style, new Color(1f, 0.85f, 0.2f));
             audio?.PlaySound(SoundType.WeaponDropPickup, 0.8f);
 
-            Transform aim = throwOrigin != null ? throwOrigin : transform;
+
+            SpawnProjectile(type, gameObject, aim.position,
+                aim.forward * Mathf.Max(1f, throwForce) * strength + Vector3.up * Mathf.Lerp(0.7f, 2f, strength));
+        }
+
+        private static GrenadeBehavior SpawnProjectile(UtilityType type, GameObject owner, Vector3 position,
+            Vector3 velocity, Action<Vector3> onBurst = null)
+        {
             GameObject grenade = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             grenade.name = $"Grenade_{type}";
-            grenade.transform.position = aim.position;
+            grenade.transform.position = position;
             grenade.transform.localScale = Vector3.one * GrenadeBehavior.CollisionRadius * 2f;
             grenade.GetComponent<Collider>().enabled = false;
             var renderer = grenade.GetComponent<Renderer>();
@@ -92,8 +104,8 @@ namespace CS2Prototype.Combat
                 type == UtilityType.HE ? new Color(.35f,.42f,.28f) : new Color(1f,.4f,.1f));
             renderer.SetPropertyBlock(props);
             var behavior = grenade.AddComponent<GrenadeBehavior>();
-            behavior.Launch(type, gameObject,
-                aim.forward * Mathf.Max(1f, throwForce) * strength + Vector3.up * Mathf.Lerp(0.7f, 2f, strength));
+            behavior.Launch(type, owner, velocity, onBurst);
+            return behavior;
         }
     }
 
@@ -105,6 +117,7 @@ namespace CS2Prototype.Combat
         public GameObject owner;
         public float fuseTime = 2.2f;
         private bool exploded, settled;
+        private Action<Vector3> onlineBurst;
         private Vector3 velocity;
         private readonly RaycastHit[] hits = new RaycastHit[24];
         private static readonly HashSet<GrenadeBehavior> active = new HashSet<GrenadeBehavior>();
@@ -114,15 +127,19 @@ namespace CS2Prototype.Combat
 
         public static void ClearRound()
         {
+            GrenadeThrowController.ResetOnlineUtilities();
             foreach (GrenadeBehavior item in active)
                 if (item != null) { item.exploded = true; Destroy(item.gameObject); }
         }
 
-        public void Launch(UtilityType kind, GameObject source, Vector3 initialVelocity)
+        internal void Cancel() { exploded = true; Destroy(gameObject); }
+
+        public void Launch(UtilityType kind, GameObject source, Vector3 initialVelocity, Action<Vector3> onBurst = null)
         {
             type = kind;
             owner = source;
             velocity = initialVelocity;
+            onlineBurst = onBurst;
         }
 
         internal static Vector3 Bounce(Vector3 incoming, Vector3 normal)
@@ -149,7 +166,8 @@ namespace CS2Prototype.Combat
             {
                 var h = candidates[i];
                 if (h.collider == null || (owner != null && h.collider.transform.IsChildOf(owner.transform)) ||
-                    h.collider.GetComponentInParent<HealthSystem>() != null) continue;
+                    h.collider.GetComponentInParent<HealthSystem>() != null ||
+                    h.collider.GetComponentInParent<RemotePlayerAvatar>() != null) continue;
                 if (!found || h.distance < nearest.distance)
                 {
                     found = true;
@@ -206,6 +224,12 @@ namespace CS2Prototype.Combat
             if (exploded) return;
             exploded = true;
             Vector3 pos = transform.position;
+            if (onlineBurst != null)
+            {
+                onlineBurst(pos);
+                Destroy(gameObject);
+                return;
+            }
             var audio = FindFirstObjectByType<ProceduralAudio>();
             string source = owner != null ? owner.name : "Utilitário";
             switch (type)
@@ -232,7 +256,7 @@ namespace CS2Prototype.Combat
             Destroy(gameObject);
         }
 
-        private static void ApplyFlash(Vector3 position)
+        internal static void ApplyFlash(Vector3 position)
         {
             Camera cam = Camera.main;
             if (cam == null) return;
@@ -274,19 +298,30 @@ namespace CS2Prototype.Combat
         private float expiry, nextTick;
         private string source;
         private LineRenderer rim;
+        private bool visualOnly;
+        private Action<FireArea, float> fixedDamage;
         private Material material;
         private static readonly HashSet<FireArea> active = new HashSet<FireArea>();
         private readonly HashSet<HealthSystem> touched = new HashSet<HealthSystem>();
 
-        public static void Spawn(Vector3 position, string owner)
+        private static bool TryGround(Vector3 position, out RaycastHit floor) =>
+            Physics.Raycast(position + Vector3.up * .22f, Vector3.down, out floor, 2.2f, ~0, QueryTriggerInteraction.Ignore) &&
+            floor.normal.y >= .55f && floor.collider.GetComponentInParent<HealthSystem>() == null &&
+            floor.collider.GetComponentInParent<RemotePlayerAvatar>() == null;
+
+        internal static bool HasGround(Vector3 position) => TryGround(position, out _);
+
+        public static void Spawn(Vector3 position, string owner, bool visualOnly = false,
+            Action<FireArea, float> fixedDamage = null)
         {
             // Project onto a walkable surface below; do not float on a wall or fall through a floor.
-            if (!Physics.Raycast(position + Vector3.up * .22f, Vector3.down, out var floor, 2.2f, ~0, QueryTriggerInteraction.Ignore) ||
-                floor.normal.y < .55f || floor.collider.GetComponentInParent<HealthSystem>() != null) return;
+            if (!TryGround(position, out var floor)) return;
             var node = new GameObject("Utility / Fire boundary");
             node.transform.position = floor.point + Vector3.up * .055f;
             var area = node.AddComponent<FireArea>();
             area.source = owner;
+            area.visualOnly = visualOnly;
+            area.fixedDamage = fixedDamage;
             area.expiry = Time.time + area.duration;
             area.AddBoundary();
             active.Add(area);
@@ -339,9 +374,14 @@ namespace CS2Prototype.Combat
                 float alpha = Mathf.Clamp01((expiry - now) * 2f);
                 rim.startColor = rim.endColor = new Color(1f, .34f + .14f * Mathf.Sin(now * 8f), .063f, alpha);
             }
-            if (now < nextTick) return;
-            const float interval = .18f;
+            if ((visualOnly && fixedDamage == null) || now < nextTick) return;
+            const float interval = .24f;
             nextTick = now + interval;
+            if (fixedDamage != null)
+            {
+                fixedDamage(this, damagePerSecond * interval);
+                return;
+            }
             touched.Clear();
             Vector3 center = transform.position;
             Collider[] candidates = overlap;
@@ -358,16 +398,21 @@ namespace CS2Prototype.Combat
                 HealthSystem health = c.GetComponentInParent<HealthSystem>();
                 if (health == null || health.IsDead || !touched.Add(health)) continue;
                 Vector3 point = health.transform.position;
-                Vector3 delta = point - center;
-                float angle = Mathf.Repeat(Mathf.Atan2(delta.z, delta.x), Mathf.PI * 2f);
-                float sector = angle * Sectors / (Mathf.PI * 2f);
-                int left = Mathf.FloorToInt(sector);
-                float limit = Mathf.Lerp(radialLimits[left % Sectors], radialLimits[(left + 1) % Sectors], sector - left);
-                if (Mathf.Abs(delta.y) > 1.1f || delta.x * delta.x + delta.z * delta.z > limit * limit) continue;
+                if (!Contains(point)) continue;
                 if (Physics.Linecast(center + Vector3.up * .23f, point + Vector3.up * .35f, out var hit, ~0, QueryTriggerInteraction.Ignore) &&
                     hit.collider.GetComponentInParent<HealthSystem>() != health) continue;
                 health.TakeDamage(damagePerSecond * interval, source ?? "Utilitário", "Incendiary", false, .1f);
             }
+        }
+
+        internal bool Contains(Vector3 position)
+        {
+            Vector3 delta = position - transform.position;
+            float angle = Mathf.Repeat(Mathf.Atan2(delta.z, delta.x), Mathf.PI * 2f);
+            float sector = angle * Sectors / (Mathf.PI * 2f);
+            int left = Mathf.FloorToInt(sector);
+            float limit = Mathf.Lerp(radialLimits[left % Sectors], radialLimits[(left + 1) % Sectors], sector - left);
+            return Mathf.Abs(delta.y) <= 1.1f && delta.x * delta.x + delta.z * delta.z <= limit * limit;
         }
 
         private void OnDestroy()

@@ -117,7 +117,11 @@ namespace CS2Prototype.Combat
 
         internal static void DisplaceShot(Vector3 from, Vector3 direction, float range)
         {
-            if (active.Count == 0 || direction.sqrMagnitude < .001f || range <= 0f) return;
+            var net = CS2Prototype.Multiplayer.OnlineMultiplayerManager.Instance;
+            // Shot voids lack an authoritative direction packet online; HE voids
+            // are already driven by the host's detonation event.
+            if ((net != null && net.IsOnlineActive) || active.Count == 0 ||
+                direction.sqrMagnitude < .001f || range <= 0f) return;
             direction.Normalize();
             int count = Physics.RaycastNonAlloc(from, direction, shotHits, range, ~0, QueryTriggerInteraction.Ignore);
             // On an unusually crowded shot, keep the old cloud closed rather than

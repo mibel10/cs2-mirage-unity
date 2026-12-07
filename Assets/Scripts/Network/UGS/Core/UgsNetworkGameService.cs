@@ -122,7 +122,7 @@ namespace CS2Prototype.Network.UGS.Core
             await StartHostInternalAsync(playerName, team, mapId);
         }
 
-        public async Task<bool> StartHostInternalAsync(string playerName, string team, string mapId = "mirage")
+        public async Task<bool> StartHostInternalAsync(string playerName, string team, string mapId = "mirage", bool openBridge = false)
         {
             ResolveDependencies();
             if (!IsAvailable)
@@ -135,6 +135,12 @@ namespace CS2Prototype.Network.UGS.Core
             IsConnecting = true;
             int attempt = _relayAttempt;
             _protectedRelay = MirageMatchPoolSelection.Current == MirageMatchPool.Protected;
+            if (openBridge && _protectedRelay)
+            {
+                AbortRelaySetup("O modo EAC não pode usar o canal aberto.");
+                return false;
+            }
+            _openMatchBridge = openBridge;
             if (_protectedRelay && !await BeginProtectedRelayAsync(attempt)) return false;
             if (attempt != _relayAttempt) return false;
 
@@ -160,9 +166,9 @@ namespace CS2Prototype.Network.UGS.Core
             }
 
 #if UNITY_SERVICES_RELAY && UNITY_NETWORKING_TRANSPORT
-            if (_protectedRelay && !relayResult.HasServerData)
+            if ((_protectedRelay || openBridge) && !relayResult.HasServerData)
             {
-                AbortRelaySetup("A sala EAC precisa do Unity Relay com DTLS.");
+                AbortRelaySetup("A sala precisa do Unity Relay com DTLS.");
                 return false;
             }
             if (relayResult.HasServerData)
@@ -172,7 +178,7 @@ namespace CS2Prototype.Network.UGS.Core
 #endif
 
 #if !UNITY_SERVICES_RELAY || !UNITY_NETWORKING_TRANSPORT
-            if (_protectedRelay)
+            if (_protectedRelay || openBridge)
             {
                 AbortRelaySetup("A build não inclui Relay/Unity Transport.");
                 return false;
@@ -204,7 +210,7 @@ namespace CS2Prototype.Network.UGS.Core
             await JoinByCodeInternalAsync(inviteCode, playerName, team);
         }
 
-        public async Task<bool> JoinByCodeInternalAsync(string inviteCode, string playerName, string team)
+        public async Task<bool> JoinByCodeInternalAsync(string inviteCode, string playerName, string team, string expectedProtectedPeer = null, bool openBridge = false)
         {
             ResolveDependencies();
             if (!IsAvailable)
@@ -223,6 +229,18 @@ namespace CS2Prototype.Network.UGS.Core
             IsConnecting = true;
             int attempt = _relayAttempt;
             _protectedRelay = MirageMatchPoolSelection.Current == MirageMatchPool.Protected;
+            if (openBridge && _protectedRelay)
+            {
+                AbortRelaySetup("O modo EAC não pode usar o canal aberto.");
+                return false;
+            }
+            _openMatchBridge = openBridge;
+            if (expectedProtectedPeer != null && !_protectedRelay)
+            {
+                AbortRelaySetup("A reconexão protegida não pode trocar de modo.");
+                return false;
+            }
+            _expectedRelayProductUser = expectedProtectedPeer;
             if (_protectedRelay && !await BeginProtectedRelayAsync(attempt)) return false;
             if (attempt != _relayAttempt) return false;
 
@@ -249,9 +267,9 @@ namespace CS2Prototype.Network.UGS.Core
             }
 
 #if UNITY_SERVICES_RELAY && UNITY_NETWORKING_TRANSPORT
-            if (_protectedRelay && !joinResult.HasServerData)
+            if ((_protectedRelay || openBridge) && !joinResult.HasServerData)
             {
-                AbortRelaySetup("A sala EAC precisa do Unity Relay com DTLS.");
+                AbortRelaySetup("A sala precisa do Unity Relay com DTLS.");
                 return false;
             }
             if (joinResult.HasServerData)
@@ -261,7 +279,7 @@ namespace CS2Prototype.Network.UGS.Core
 #endif
 
 #if !UNITY_SERVICES_RELAY || !UNITY_NETWORKING_TRANSPORT
-            if (_protectedRelay)
+            if (_protectedRelay || openBridge)
             {
                 AbortRelaySetup("A build não inclui Relay/Unity Transport.");
                 return false;
@@ -287,6 +305,7 @@ namespace CS2Prototype.Network.UGS.Core
             UnregisterMessaging();
             UnsubscribeNetworkCallbacks();
             CloseProtectedRelay();
+            _openMatchBridge = false;
 
             if (networkManager != null && (networkManager.IsListening || networkManager.IsClient || networkManager.IsServer))
             {
@@ -393,7 +412,7 @@ namespace CS2Prototype.Network.UGS.Core
             if (_messagingRegistered || networkManager == null || networkManager.CustomMessagingManager == null)
                 return;
 
-            networkManager.CustomMessagingManager.RegisterNamedMessageHandler(ChannelMessageName, OnNamedMessageReceived);
+            networkManager.CustomMessagingManager.RegisterNamedMessageHandler(IsOpenMatchBridge ? OpenMatchChannel : ChannelMessageName, OnNamedMessageReceived);
             _messagingRegistered = true;
         }
 
@@ -402,12 +421,22 @@ namespace CS2Prototype.Network.UGS.Core
             if (!_messagingRegistered || networkManager == null || networkManager.CustomMessagingManager == null)
                 return;
 
-            networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(ChannelMessageName);
+            networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(IsOpenMatchBridge ? OpenMatchChannel : ChannelMessageName);
             _messagingRegistered = false;
         }
 
         private void HandleClientConnected(ulong clientId)
         {
+            if (IsOpenMatchBridge)
+            {
+                if (!networkManager.IsServer && clientId == networkManager.LocalClientId)
+                {
+                    IsConnecting=false;
+                    IsJoined=true;
+                    OpenMatchConnected?.Invoke();
+                }
+                return;
+            }
             if (_protectedRelay)
             {
                 ConnectProtectedRemote(clientId);
@@ -436,10 +465,22 @@ namespace CS2Prototype.Network.UGS.Core
 
         private void HandleClientDisconnected(ulong clientId)
         {
+            if (IsOpenMatchBridge)
+            {
+                if (IsHost || clientId == networkManager.LocalClientId)
+                    OpenMatchDisconnected?.Invoke(clientId,IsHost);
+                return;
+            }
             if (_protectedRelay)
             {
+                if (TrySuspendProtectedGuest(clientId)) return;
                 if (_eacRemote == clientId || (!IsHost && clientId == networkManager.LocalClientId))
-                    _eacFailure = "A conexão Relay protegida terminou.";
+                {
+                    // Preserve an existing EAC failure. Only transport loss of an admitted, otherwise
+                    // healthy guest can trigger automatic reconnect.
+                    _retryableRelayDisconnect = IsHealthyProtectedTransportLoss();
+                    _eacFailure ??= "A conexão Relay protegida terminou.";
+                }
                 return;
             }
             if (IsHost)
@@ -470,18 +511,21 @@ namespace CS2Prototype.Network.UGS.Core
                 return;
 
             reader.ReadValueSafe(out int length);
-            if (length <= 0 || length > (_protectedRelay && !IsJoined ? 4300 : 65536) || !reader.TryBeginRead(length))
+            if (length <= 0 || length > (IsOpenMatchBridge ? 4096 : (_protectedRelay && !IsJoined ? 4300 : 65536)) || !reader.TryBeginRead(length))
                 return;
 
             byte[] bytes = new byte[length];
             reader.ReadBytesSafe(ref bytes, length);
             string message = Encoding.UTF8.GetString(bytes);
+            if (DispatchOpenMatchFrame(senderClientId,message)) return;
             if (_protectedRelay)
             {
                 if (HandleProtectedFrame(senderClientId, message)) return;
                 if (senderClientId != _eacRemote || !message.StartsWith("MRGAME|", StringComparison.Ordinal)) return;
                 string packet = message.Substring(7);
                 if (IsJoined && _eacFailure == null) ProtectedGamePacket?.Invoke(packet);
+                else if (networkManager.IsServer && _eacVerified && _eacRemoteReady && packet == "SYNC_CAPS|1")
+                    _pendingProtectedCapability=true;
                 else if (networkManager.IsServer && _eacVerified && _eacRemoteReady && _pendingProtectedHello == null
                          && packet.Length <= 256 && packet.StartsWith("HELLO|", StringComparison.Ordinal))
                     _pendingProtectedHello = packet;

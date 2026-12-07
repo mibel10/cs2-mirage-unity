@@ -178,9 +178,10 @@ public static class CompetitiveTestSuite
         Assert(drops > 15 && drops < 100, $"Simulated 5% packet loss within bounds ({drops}/1000)");
 
         // Invite code parse test
-        string sampleHex = "6f69645f3132337c4142434445"; // "oid_123|ABCDE"
-        bool parsed = OnlineMultiplayerManager.TryParseInviteCode("CS2-" + sampleHex, out string oid, out string code);
-        Assert(parsed && oid == "oid_123" && code == "ABCDE", "CS2 invite code parser valid");
+        bool parsed = OnlineMultiplayerManager.TryParseInviteCode(" ab-abc123 ", out string oid, out string code);
+        Assert(parsed && oid == "" && code == "ABC123", "Convite aberto Unity Relay normalizado");
+        Assert(!OnlineMultiplayerManager.TryParseInviteCode("ABC123", out _, out _), "Código EAC bruto não entra no modo aberto");
+        Assert(!OnlineMultiplayerManager.TryParseInviteCode("CS2-6f69645f3132337c4142434445", out _, out _), "Convite antigo rejeitado");
         Assert(!OnlineMultiplayerManager.TryParseInviteCode("INVALID-CODE", out _, out _), "Invalid invite code rejected");
     }
 
