@@ -35,6 +35,11 @@ export component MirageWindow inherits Window {
     callback cleanup-versions();
     callback recover-game();
     in property <bool> can-protected;
+    in property <bool> show-eac-folder;
+    in property <string> open-preflight-label;
+    in property <string> open-preflight-detail;
+    in property <string> protected-preflight-label;
+    in property <string> protected-preflight-detail;
     in property <float> progress-value;
 
     callback check-release();
@@ -43,6 +48,8 @@ export component MirageWindow inherits Window {
     callback verify-game();
     callback play-open();
     callback play-protected();
+    callback refresh-preflight();
+    callback open-eac-folder();
     callback set-beta(bool);
     callback save-folder(string);
     callback open-folder();
@@ -78,7 +85,7 @@ export component MirageWindow inherits Window {
             }
         }
         Rectangle {
-            height: 224px;
+            height: root.page == 0 ? 178px : 224px;
             Image { source: @image-url("mirage.svg"); width: 100%; height: 100%; image-fit: cover; }
             VerticalLayout {
                 padding: 26px; spacing: 9px; alignment: end;
@@ -95,26 +102,40 @@ export component MirageWindow inherits Window {
                 VerticalLayout {
                     padding-left: 26px; padding-right: 26px; padding-top: 16px; padding-bottom: 12px; spacing: 11px;
                     if root.page == 0 : VerticalLayout {
-                        spacing: 11px;
-                        Text { text: "ESCOLHA COMO JOGAR"; color: #f2b96f; font-weight: 700; font-size: 12px; }
+                        spacing: 11px; alignment: start;
+                        HorizontalLayout {
+                            spacing: 10px; alignment: start;
+                            Text { text: "JOGAR  /  PRÉ-CHECAGEM LOCAL"; color: #f2b96f; font-weight: 700; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
+                            Button { text: "Conferir de novo"; enabled: !root.working; clicked => { root.refresh-preflight(); } }
+                        }
                         HorizontalLayout {
                             spacing: 13px;
                             Rectangle {
-                                min-height: 132px; background: #1c212b; border-color: #896740; border-width: 1px; border-radius: 6px;
+                                min-height: 152px; max-height: 185px; background: #1c212b; border-color: #343d4e; border-width: 1px; border-radius: 6px;
+                                horizontal-stretch: 1;
                                 VerticalLayout {
-                                    padding: 13px; spacing: 5px;
-                                    Text { text: "FILA PROTEGIDA"; color: #ffdaa2; font-size: 17px; font-weight: 700; }
-                                    Text { text: "Inicia pelo Easy Anti-Cheat. A sala confirma a proteção."; color: #ccc8c3; font-size: 13px; wrap: word-wrap; }
-                                    Button { text: "Entrar com Epic e jogar"; primary: true; enabled: root.can-protected; clicked => { root.play-protected(); } }
+                                    padding: 13px; spacing: 7px;
+                                    Text { text: "ABERTO · UNITY RELAY"; color: #f5edf1; font-size: 16px; font-weight: 700; }
+                                    Text { text: root.open-preflight-label; color: root.can-play ? #a5e4ce : #cdbead; font-size: 13px; font-weight: 700; }
+                                    Text { text: root.open-preflight-detail; color: #ccc8c3; font-size: 13px; wrap: word-wrap; }
+                                    Rectangle { vertical-stretch: 1; }
+                                    Button { text: "Jogar aberto"; enabled: root.can-play; clicked => { root.play-open(); } }
                                 }
                             }
                             Rectangle {
-                                min-height: 132px; background: #1c212b; border-color: #343d4e; border-width: 1px; border-radius: 6px;
+                                min-height: 152px; max-height: 185px; background: #1c212b; border-color: #896740; border-width: 1px; border-radius: 6px;
+                                horizontal-stretch: 1;
                                 VerticalLayout {
-                                    padding: 13px; spacing: 5px;
-                                    Text { text: "CROSSPLAY ABERTO"; color: #f5edf1; font-size: 17px; font-weight: 700; }
-                                    Text { text: "Abre o jogo sem EAC, com fila aberta e treino."; color: #ccc8c3; font-size: 13px; wrap: word-wrap; }
-                                    Button { text: "Jogar aberto"; enabled: root.can-play; clicked => { root.play-open(); } }
+                                    padding: 13px; spacing: 7px;
+                                    Text { text: "PROTEGIDO · EASY ANTI-CHEAT"; color: #ffdaa2; font-size: 16px; font-weight: 700; }
+                                    Text { text: root.protected-preflight-label; color: #e9cfae; font-size: 13px; font-weight: 700; }
+                                    Text { text: root.protected-preflight-detail; color: #ccc8c3; font-size: 13px; wrap: word-wrap; }
+                                    Rectangle { vertical-stretch: 1; }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Button { text: "Abrir com EAC"; primary: true; enabled: root.can-protected; clicked => { root.play-protected(); } }
+                                        if root.show-eac-folder: Button { text: "Pasta EAC"; clicked => { root.open-eac-folder(); } }
+                                    }
                                 }
                             }
                         }

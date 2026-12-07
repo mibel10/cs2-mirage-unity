@@ -84,12 +84,12 @@ impl Operation {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct LocalProbe {
-    game: bool,
-    protected: bool,
+    game: Option<PathBuf>,
+    protected: Result<(PathBuf, store::EacPreflight), String>,
+    open_issue: String,
     recover: bool,
-    bundle_eac: bool,
 }
 
 impl State {
@@ -97,17 +97,48 @@ impl State {
         let now = Instant::now();
         if let Some((at, folder, status)) = self.local_probe.borrow().as_ref() {
             if *folder == self.folder && now.duration_since(*at) < Duration::from_millis(700) {
-                return *status;
+                return status.clone();
             }
         }
-        let managed_ready = self.installed.as_ref().is_some_and(|v| store::unity_player_ready(&store::game_path(&self.folder, v)).is_ok());
-        let status = LocalProbe {
-            game: self.game_folder().is_some(),
-            protected: self.protected_folder().is_some(),
-            recover: !managed_ready && store::recovery_available(&self.folder),
-            bundle_eac: self.bundled_eac_test(),
+        let managed = self.installed.as_ref().map(|v| store::game_path(&self.folder, v));
+        let managed_check = managed.as_deref().map(store::unity_player_ready);
+        let bundled_check = store::unity_player_ready(&self.bundle);
+        let managed_ready = managed_check.as_ref().is_some_and(Result::is_ok);
+        let game = if managed_ready {
+            managed.clone()
+        } else if bundled_check.is_ok() {
+            Some(self.bundle.clone())
+        } else { None };
+
+        // Retain the existing preference for an intentionally adjacent EAC kit,
+        // but never substitute an open kit for a failed protected check.
+        let mut protected = Err("Nenhum pacote Unity pronto. Instale o jogo na aba Downloads; o modo protegido exige o pacote EAC oficial.".into());
+        let candidates = bundled_check.is_ok().then_some(&self.bundle).into_iter()
+            .chain(managed.as_ref().filter(|p| managed_ready && *p != &self.bundle));
+        for root in candidates {
+            match store::protected_player_ready(root) {
+                Ok(ready) => {
+                    protected = Ok((root.clone(), ready));
+                    break;
+                }
+                Err(err) => {
+                    protected = Err(format!("{err}. Use o pacote protegido oficial; um ZIP aberto não habilita o EAC."));
+                }
+            }
+        }
+        let open_issue = match managed_check {
+            Some(Err(err)) => format!("{err}. Em Downloads, verifique ou reinstale o jogo."),
+            _ if self.bundle.join("CS2Tactical.exe").is_file() => {
+                match bundled_check {
+                    Err(err) => format!("{err}. Substitua o pacote local incompleto ou instale pelo Downloads."),
+                    Ok(()) => String::new(),
+                }
+            }
+            _ => "Instale uma build Windows x64 na aba Downloads.".into(),
         };
-        *self.local_probe.borrow_mut() = Some((now, self.folder.clone(), status));
+        let status = LocalProbe { game, protected, open_issue,
+            recover: !managed_ready && store::recovery_available(&self.folder) };
+        *self.local_probe.borrow_mut() = Some((now, self.folder.clone(), status.clone()));
         status
     }
 
@@ -120,23 +151,42 @@ impl State {
         if self.handoff_until.is_some() { return true; }
         false
     }
-    fn bundled_eac_test(&self) -> bool {
-        store::protected_player_ready(&self.bundle).is_ok()
-    }
     fn game_folder(&self) -> Option<PathBuf> {
-        self.installed.as_ref().map(|v| store::game_path(&self.folder, v))
-            .filter(|p| store::unity_player_ready(p).is_ok())
-            .or_else(|| store::unity_player_ready(&self.bundle).is_ok().then(|| self.bundle.clone()))
+        self.inspect_local().game
     }
-    fn protected_folder(&self) -> Option<PathBuf> {
-        if self.bundled_eac_test() { return Some(self.bundle.clone()); }
-        self.installed.as_ref().map(|v| store::game_path(&self.folder, v))
-            .filter(|p| store::protected_player_ready(p).is_ok())
+    fn refresh_preflight(&mut self) {
+        *self.local_probe.borrow_mut() = None;
+        self.status = "Pré-checagem local concluída. Veja os dois modos na aba Jogar.".into();
     }
     fn paint(&self, ui: &MirageWindow) {
         let local = self.inspect_local();
-        ui.set_can_play(cfg!(windows) && self.operation.is_none() && !self.game_busy() && local.game);
-        ui.set_can_protected(cfg!(windows) && self.operation.is_none() && !self.game_busy() && local.protected);
+        let compatible = cfg!(all(windows, target_arch = "x86_64"));
+        let can_start = compatible && self.operation.is_none() && !self.game_busy();
+        ui.set_can_play(can_start && local.game.is_some());
+        ui.set_can_protected(can_start && local.protected.is_ok());
+        ui.set_show_eac_folder(compatible && local.protected.as_ref().is_ok_and(|(_, kit)| kit.setup_available));
+        let (open_label, open_detail) = if !compatible {
+            ("Windows x64 necessário", "Neste computador você pode consultar os downloads, mas não abrir esta build.".into())
+        } else if local.game.is_some() {
+            ("Arquivos prontos", "Sem Easy Anti-Cheat. A conexão com o Unity Relay é verificada dentro do jogo.".into())
+        } else {
+            ("Instalação pendente", local.open_issue)
+        };
+        let (protected_label, protected_detail) = if !compatible {
+            ("Windows x64 necessário", "A build protegida atual requer o inicializador oficial do EAC no Windows.".into())
+        } else {
+            match &local.protected {
+                Ok((_, kit)) if kit.setup_available => ("Arquivos prontos; sessão não confirmada",
+                    "Se o serviço ainda não estiver instalado, abra a pasta EAC e rode Install-MirageEac.ps1 como administrador. A proteção só é confirmada na sala.".into()),
+                Ok(_) => ("Arquivos prontos; sessão não confirmada",
+                    "Se o serviço ainda não estiver instalado, obtenha o instalador no pacote oficial. A proteção só é confirmada na sala.".into()),
+                Err(err) => ("Pacote protegido pendente", err.clone()),
+            }
+        };
+        ui.set_open_preflight_label(open_label.into());
+        ui.set_open_preflight_detail(open_detail.into());
+        ui.set_protected_preflight_label(protected_label.into());
+        ui.set_protected_preflight_detail(protected_detail.into());
         ui.set_can_install(!self.busy() && self.available.is_some());
         ui.set_can_verify(!self.busy() && self.installed.is_some());
         ui.set_can_recover(!self.busy() && local.recover);
@@ -149,7 +199,7 @@ impl State {
         ui.set_beta_enabled(self.prefs.beta);
         ui.set_progress_value(self.progress);
         ui.set_status_text(self.status.as_str().into());
-        ui.set_has_install(local.game);
+        ui.set_has_install(local.game.is_some());
         ui.set_install_label(
             match (&self.available, &self.installed) {
                 (Some(a), Some(v)) if a.id == v.id => "Reinstalar",
@@ -159,7 +209,7 @@ impl State {
             }
             .into(),
         );
-        let installed = if local.bundle_eac {
+        let installed = if local.protected.as_ref().is_ok_and(|(p, _)| *p == self.bundle) {
             match &self.installed {
                 Some(v) => format!("Aberto: {} instalada · Protegido: pacote local de teste", v.tag),
                 None => "Pacote EAC local de teste".to_string(),
@@ -169,7 +219,7 @@ impl State {
                 .as_ref()
                 .map(|v| format!("Instalada: {}", v.tag))
                 .unwrap_or_else(|| {
-                    if local.game {
+                    if local.game.is_some() {
                         "Pacote local ao lado do launcher".into()
                     } else {
                         "Não instalado".into()
@@ -379,14 +429,25 @@ impl State {
             if self.operation.is_some() || self.game_busy() {
                 return;
             }
-            let Some(folder) = (if protected { self.protected_folder() } else { self.game_folder() }) else {
-                return;
-            };
-            let readiness = if protected { store::protected_player_ready(&folder) } else { store::unity_player_ready(&folder) };
-            if let Err(err) = readiness {
-                self.status = format!("Instalação incompleta: {err:#}");
+            if !cfg!(target_arch = "x86_64") {
+                self.status = "Esta build exige Windows x64.".into();
                 return;
             }
+            // Re-read on click so deleting/replacing a file after paint cannot
+            // enter a different mode or launch an installation now incomplete.
+            *self.local_probe.borrow_mut() = None;
+            let local = self.inspect_local();
+            let folder = if protected {
+                match local.protected {
+                    Ok((folder, _)) => folder,
+                    Err(reason) => { self.status = reason; return; }
+                }
+            } else {
+                match local.game {
+                    Some(folder) => folder,
+                    None => { self.status = local.open_issue; return; }
+                }
+            };
             match launch::already_running(&folder) {
                 Ok(true) => { self.status = "O Mirage já está aberto nesta pasta.".into(); return; }
                 Ok(false) => {}
@@ -405,7 +466,7 @@ impl State {
                     self.handoff_until = protected.then(|| Instant::now() + Duration::from_secs(15));
                     self.next_game_probe = Instant::now();
                     self.status = if protected {
-                        "Conectando à Epic. Se o navegador abrir, conclua o login por lá."
+                        "Inicializador da Epic aberto. Conclua o login se solicitado e confirme a proteção na sala do jogo."
                     } else {
                         "Jogo iniciado no modo aberto."
                     }
@@ -643,6 +704,17 @@ pub fn run() -> Result<()> {
     bind!(on_recover_game, |m| { m.recover(); });
     bind!(on_verify_game, |m| {
         m.verify();
+    });
+    bind!(on_refresh_preflight, |m| { m.refresh_preflight(); });
+    bind!(on_open_eac_folder, |m| {
+        *m.local_probe.borrow_mut() = None;
+        if let Ok((folder, kit)) = m.inspect_local().protected {
+            if kit.setup_available {
+                if let Err(e) = open_link(folder.as_os_str(), true) {
+                    m.status = format!("Não consegui abrir a pasta EAC: {e}");
+                }
+            }
+        }
     });
     bind!(on_play_open, |m| {
         m.play(false);

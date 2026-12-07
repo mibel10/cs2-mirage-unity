@@ -59,18 +59,42 @@ fn home_downloads_and_settings_render_and_route_actions() {
     ui.set_release_notes("Ajustes de jogabilidade e iluminação em Mirage.".into());
     ui.set_folder_entry("C:\\Games\\Mirage".into());
     ui.set_can_install(true);
+    ui.set_open_preflight_label("Arquivos prontos".into());
+    ui.set_open_preflight_detail("Unity Relay conecta ao entrar em uma sala.".into());
+    ui.set_protected_preflight_label("Pacote protegido pendente".into());
+    ui.set_protected_preflight_detail("Use o pacote protegido oficial.".into());
+    let open_play_count = Rc::new(Cell::new(0));
+    let c = open_play_count.clone();
+    ui.on_play_open(move || c.set(c.get() + 1));
+    let protected_play_count = Rc::new(Cell::new(0));
+    let c = protected_play_count.clone();
+    ui.on_play_protected(move || c.set(c.get() + 1));
     let count = Rc::new(Cell::new(0));
     let called = count.clone();
     ui.on_install_game(move || called.set(called.get() + 1));
     ui.show().unwrap();
     render(&window, 960, 700, "mirage-home");
+    ui.set_can_play(true);
+    for y in (340..580).step_by(5) { click(&ui, 640., y as f32); }
+    assert_eq!(protected_play_count.get(), 0);
+    assert_eq!(open_play_count.get(), 0);
+    ui.set_protected_preflight_label("Arquivos prontos; sessão não confirmada".into());
+    ui.set_can_protected(true);
+    for y in (340..580).step_by(5) {
+        click(&ui, 640., y as f32);
+        if protected_play_count.get() > 0 { break; }
+    }
+    assert_eq!(protected_play_count.get(), 1);
+    assert_eq!(open_play_count.get(), 0);
+    ui.set_can_protected(false);
+    ui.set_can_play(false);
     for (page, name) in [(1, "mirage-downloads"), (2, "mirage-settings"), (3, "mirage-about")] {
         ui.set_page(page);
         render(&window, 960, 700, name);
     }
     ui.set_page(0);
     // Click each point only until the install action has fired.
-    for y in (440..615).step_by(8) {
+    for y in (410..630).step_by(8) {
         click(&ui, 55., y as f32);
         if count.get() > 0 {
             break;
@@ -78,7 +102,7 @@ fn home_downloads_and_settings_render_and_route_actions() {
     }
     assert_eq!(count.get(), 1);
     ui.set_can_install(false);
-    for y in (440..615).step_by(8) {
+    for y in (410..630).step_by(8) {
         click(&ui, 55., y as f32);
     }
     assert_eq!(count.get(), 1);

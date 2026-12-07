@@ -31,16 +31,23 @@ se não existir uma versão gerenciada nessa pasta configurada. Um pacote local
 
 ## Easy Anti-Cheat
 
-- **Jogar aberto** inicia `CS2Tactical.exe --match-pool=open`.
-- **Jogar protegido (EAC)** só abre o bootstrapper oficial
-  `start_protected_game.exe --match-pool=protected`. Se estiver faltando,
-  não abre o jogo direto como alternativa. O botão indica que os arquivos
-  necessários existem, não que uma sessão protegida já foi autenticada.
-- É necessário instalar o serviço oficial no Windows. No pacote de teste
-  do projeto, execute `Install-MirageEac.ps1` em PowerShell como
-  administrador uma vez. O launcher não eleva privilégios nem instala
-  serviços. Para uma release pública, siga a configuração, integridade e
-  checklist oficiais da Epic para o deployment de distribuição.
+Na aba **Jogar**, os dois modos têm pré-checagens independentes. Se você acabou
+de corrigir a pasta ou copiar o pacote, clique em **Conferir de novo**.
+
+- **Aberto · Unity Relay** verifica os arquivos básicos da build e inicia
+  `CS2Tactical.exe --match-pool=open`. O Relay conecta dentro do jogo; a
+  pré-checagem não afirma que o serviço remoto está no ar.
+- **Protegido · Easy Anti-Cheat** verifica também o inicializador, o módulo
+  EAC, a DLL EOS e a configuração correspondente ao produto, sandbox e
+  deployment da build Unity. Inicia somente pelo bootstrapper oficial
+  `start_protected_game.exe --match-pool=protected`. Nunca desvia para o
+  modo aberto. **Arquivos prontos** não comprova uma sessão EAC: confirme
+  a proteção dentro da sala no jogo.
+- Instale o serviço oficial no Windows uma vez. Se o pacote inclui o
+  instalador e o script, **Pasta EAC** leva até eles. Rode
+  `Install-MirageEac.ps1` em PowerShell como administrador. O launcher não
+  eleva privilégios nem instala serviços. Para publicar uma release, siga
+  a configuração, integridade e checklist oficiais da Epic.
 
 No Windows, rode [`Build-Mirage-EAC.cmd`](../Build-Mirage-EAC.cmd) na raiz para
 compilar e montar o pacote **local de teste**. Veja [pré-requisitos e caminhos](../Tools/Eac/README.md#um-comando-no-windows-para-a-build-de-teste-com-relay)

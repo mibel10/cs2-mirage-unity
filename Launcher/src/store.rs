@@ -314,13 +314,66 @@ pub fn unity_player_ready(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "desktop")]
-pub fn protected_player_ready(dir: &Path) -> Result<()> {
+const EAC_SETTINGS: &str = "EasyAntiCheat/Settings.json";
+const PLAYER_SETTINGS: &str = "CS2Tactical_Data/StreamingAssets/mirage-eos-client.json";
+
+fn read_eac_config(dir: &Path, relative: &str) -> Result<serde_json::Map<String, serde_json::Value>> {
+    const LIMIT: u64 = 16 * 1024;
+    // The preflight reports file/field names only; don't include JSON values or
+    // service credentials in user-facing errors.
+    let path = dir.join(relative);
+    let file = File::open(path).map_err(|_| anyhow!("não consegui ler {relative}"))?;
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).map_err(|_| anyhow!("não consegui ler {relative}"))?;
+    ensure!(bytes.len() as u64 <= LIMIT, "{relative} excede 16 KB");
+    let json: serde_json::Value = serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+        .map_err(|_| anyhow!("JSON inválido em {relative}"))?;
+    let serde_json::Value::Object(object) = json else { bail!("JSON inválido em {relative}"); };
+    Ok(object)
+}
+
+fn eac_field<'a>(object: &'a serde_json::Map<String, serde_json::Value>, field: &str) -> Option<&'a str> {
+    let mut entries = object.iter().filter(|(name, _)| name.eq_ignore_ascii_case(field));
+    let (_, value) = entries.next()?;
+    if entries.next().is_some() { return None; }
+    value.as_str().filter(|value| !value.trim().is_empty())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EacPreflight {
+    pub setup_available: bool,
+}
+
+/// Check the on-disk kit, not the service, the EOS login, or any live match.
+pub fn protected_player_ready(dir: &Path) -> Result<EacPreflight> {
     unity_player_ready(dir)?;
-    for file in ["start_protected_game.exe", "CS2Tactical.exe.eac", "EasyAntiCheat/Settings.json"] {
+    for file in ["start_protected_game.exe", "CS2Tactical.exe.eac", EAC_SETTINGS, PLAYER_SETTINGS] {
         ensure!(nonempty_plain(&dir.join(file)), "pacote EAC sem {file}");
     }
-    Ok(())
+    let boot = read_eac_config(dir, EAC_SETTINGS)?;
+    let player = read_eac_config(dir, PLAYER_SETTINGS)?;
+    ensure!(eac_field(&boot, "executable") == Some("CS2Tactical.exe"),
+        "Settings.json não aponta para CS2Tactical.exe");
+    for field in ["productId", "sandboxId", "deploymentId"] {
+        let id = eac_field(&boot, field).filter(|id| {
+            (8..=128).contains(&id.len())
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !["your", "replace", "example", "placeholder"].iter().any(|s| id.to_ascii_lowercase().contains(s))
+        });
+        ensure!(id.is_some(), "campo {field} inválido no Settings.json");
+        ensure!(id == player.get(field).and_then(serde_json::Value::as_str), "os pacotes EAC e Unity têm {field} diferentes");
+    }
+    for field in ["clientId", "clientSecret"] {
+        ensure!(player.get(field).and_then(serde_json::Value::as_str).is_some_and(|v| !v.trim().is_empty()), "falta {field} no JSON de jogador EOS");
+    }
+    let sdk = "EOSSDK-Win64-Shipping.dll";
+    ensure!([dir.join(sdk), dir.join("CS2Tactical_Data/Plugins/x86_64").join(sdk),
+        dir.join("CS2Tactical_Data/Plugins").join(sdk)].iter().any(|path| nonempty_plain(path)),
+        "pacote EAC sem {sdk}");
+    Ok(EacPreflight {
+        setup_available: nonempty_plain(&dir.join("Install-MirageEac.ps1"))
+            && nonempty_plain(&dir.join("EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe")),
+    })
 }
 
 pub fn recovery_available(root: &Path) -> bool {
@@ -806,6 +859,64 @@ mod tests {
         cancel.store(true, Ordering::Release);
         let result = runtime.block_on(wait_for_io(stalled(), &cancel, Duration::from_secs(25), "conexão parada"));
         assert!(result.unwrap_err().to_string().contains("operação cancelada"));
+    }
+
+    fn preflight_file(dir: &Path, relative: &str, data: &[u8]) {
+        let path = dir.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, data).unwrap();
+    }
+
+    fn unity_fixture(dir: &Path) {
+        for file in ["CS2Tactical.exe", "UnityPlayer.dll", "CS2Tactical_Data/globalgamemanagers",
+            "GameAssembly.dll", "CS2Tactical_Data/il2cpp_data/Metadata/global-metadata.dat"] {
+            preflight_file(dir, file, b"data");
+        }
+    }
+
+    fn protected_fixture(dir: &Path) {
+        unity_fixture(dir);
+        for file in ["start_protected_game.exe", "CS2Tactical.exe.eac",
+            "CS2Tactical_Data/Plugins/x86_64/EOSSDK-Win64-Shipping.dll"] {
+            preflight_file(dir, file, b"data");
+        }
+        preflight_file(dir, EAC_SETTINGS, br#"{"executable":"CS2Tactical.exe","productid":"testproduct01","sandboxid":"testsandbox01","deploymentid":"testdeploy01"}"#);
+        preflight_file(dir, PLAYER_SETTINGS, br#"{"productId":"testproduct01","sandboxId":"testsandbox01","deploymentId":"testdeploy01","clientId":"fixture","clientSecret":"not-a-secret"}"#);
+    }
+
+    #[test]
+    fn open_only_build_is_not_a_protected_kit() {
+        let root = tempfile::tempdir().unwrap();
+        unity_fixture(root.path());
+        assert!(unity_player_ready(root.path()).is_ok());
+        assert!(protected_player_ready(root.path()).unwrap_err().to_string().contains("start_protected_game.exe"));
+    }
+
+    #[test]
+    fn protected_preflight_validates_the_kit_but_setup_is_separate() {
+        let root = tempfile::tempdir().unwrap();
+        protected_fixture(root.path());
+        assert_eq!(protected_player_ready(root.path()).unwrap(), EacPreflight { setup_available: false });
+        preflight_file(root.path(), "Install-MirageEac.ps1", b"test");
+        preflight_file(root.path(), "EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe", b"test");
+        assert_eq!(protected_player_ready(root.path()).unwrap(), EacPreflight { setup_available: true });
+        fs::remove_file(root.path().join("CS2Tactical_Data/Plugins/x86_64/EOSSDK-Win64-Shipping.dll")).unwrap();
+        assert!(protected_player_ready(root.path()).unwrap_err().to_string().contains("EOSSDK"));
+    }
+
+    #[test]
+    fn malformed_or_mismatched_configs_are_reported_without_values() {
+        let root = tempfile::tempdir().unwrap();
+        protected_fixture(root.path());
+        preflight_file(root.path(), EAC_SETTINGS, &[b'a'; 16 * 1024 + 1]);
+        assert!(protected_player_ready(root.path()).unwrap_err().to_string().contains("16 KB"));
+        preflight_file(root.path(), EAC_SETTINGS, b"{");
+        assert!(protected_player_ready(root.path()).unwrap_err().to_string().contains("JSON inválido"));
+        protected_fixture(root.path());
+        preflight_file(root.path(), PLAYER_SETTINGS, br#"{"productId":"token-to-never-display","clientSecret":"another-private-value"}"#);
+        let error = protected_player_ready(root.path()).unwrap_err().to_string();
+        assert!(error.contains("productId"));
+        assert!(!error.contains("token-to-never-display") && !error.contains("another-private-value"));
     }
 
     fn fixture_release(tag: &str, beta: bool, draft: bool, date: &str) -> Release {
