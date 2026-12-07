@@ -57,3 +57,8 @@ Thumbs.db
 # Developer-supplied EOS SDK, never committed.
 /Assets/Plugins/MirageLocalEOS/
 /Assets/Plugins/MirageLocalEOS.meta
+
+# Transient QA captures and Pipeline build-only resources.
+/Assets/Captures/
+/Assets/Settings/Pipeline/Resources/RuntimePipelineConfig.asset*
+/Assets/Settings/Pipeline/Resources/RuntimePipelineBuildInfo.asset*
