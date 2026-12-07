@@ -34,13 +34,15 @@ namespace CS2Prototype.Core
         public static PlantedBomb Spawn(Vector3 position, string site, float initialRemaining = -1f, bool authoritative = true)
         {
             GameObject root = new GameObject("PlantedC4");
-            root.transform.position = new Vector3(position.x, 0.08f, position.z);
+            // The map or validated host coordinates already select the correct floor.
+            root.transform.position = position;
 
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
             if (shader == null) shader = Shader.Find("Standard");
 
             GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
             body.transform.SetParent(root.transform, false);
+            body.transform.localPosition = Vector3.up * .08f;
             body.transform.localScale = new Vector3(0.36f, 0.14f, 0.24f);
             Material bodyMat = new Material(shader);
             bodyMat.color = new Color(0.28f, 0.30f, 0.24f);
@@ -49,7 +51,7 @@ namespace CS2Prototype.Core
             GameObject led = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             Destroy(led.GetComponent<Collider>());
             led.transform.SetParent(root.transform, false);
-            led.transform.localPosition = new Vector3(0f, 0.09f, 0f);
+            led.transform.localPosition = new Vector3(0f, 0.17f, 0f);
             led.transform.localScale = Vector3.one * 0.09f;
 
             PlantedBomb bomb = root.AddComponent<PlantedBomb>();

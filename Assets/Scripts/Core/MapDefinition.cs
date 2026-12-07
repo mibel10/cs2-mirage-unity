@@ -11,6 +11,21 @@ namespace CS2Prototype.Core
         public string displayName = "DE_MIRAGE";
         public string subtitle = "A Site • Mid • B Apps";
 
+        [Tooltip("Playable world X/Z footprint for the full-map radar. Leave empty for defaults.")]
+        public Rect radarBounds;
+        internal Rect RadarWorldBounds
+        {
+            get
+            {
+                if (radarBounds.width > 0f && radarBounds.height > 0f) return radarBounds;
+                switch (mapId)
+                {
+                    case "training": return new Rect(transform.position.x - 28f, transform.position.z - 22f, 56f, 56f);
+                    default: return new Rect(transform.position.x - 42f, transform.position.z - 40f, 84f, 80f);
+                }
+            }
+        }
+
         [Header("Fixed Spawn Areas & Bombsites")]
         public Transform ctSpawnPoint;
         public Transform tSpawnPoint;

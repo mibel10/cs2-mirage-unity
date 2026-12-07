@@ -6,8 +6,10 @@ namespace CS2Prototype.Combat
     {
         public float HelmetArmor { get; private set; }
         public float BodyArmor { get; private set; }
-        public bool HasHelmet { get; private set; }
-        public bool HasBodyArmor { get; private set; }
+        public bool HasHelmet => HelmetArmor > 0f;
+        public bool HasBodyArmor => BodyArmor > 0f;
+        public bool NeedsHelmet => HelmetArmor < 100f;
+        public bool NeedsBodyArmor => BodyArmor < 100f;
 
         public const int BodyArmorPrice = 650;
         public const int HelmetPrice = 350;
@@ -15,8 +17,16 @@ namespace CS2Prototype.Combat
 
         internal ArmorSystem CopyForPurchase() => (ArmorSystem)MemberwiseClone();
 
-        public void BuyBodyArmor() { HasBodyArmor = true; BodyArmor = 100f; }
-        public void BuyHelmet() { HasHelmet = true; HelmetArmor = 100f; }
+        public void BuyBodyArmor() => BodyArmor = 100f;
+        public void BuyHelmet() => HelmetArmor = 100f;
+
+        internal void SetBodyDurability(float amount) => BodyArmor = Mathf.Clamp(amount, 0f, 100f);
+        internal float DurabilityForHit(bool headshot) => headshot ? HelmetArmor : BodyArmor;
+        internal void DrainDurability(float amount, bool headshot)
+        {
+            if (headshot) HelmetArmor = Mathf.Max(0f, HelmetArmor - amount);
+            else BodyArmor = Mathf.Max(0f, BodyArmor - amount);
+        }
         public void BuyFullArmor() { BuyBodyArmor(); BuyHelmet(); }
 
         public void ApplyDamage(float amount, bool isHeadshot, out float healthDamage, out float armorDamage)
@@ -29,7 +39,6 @@ namespace CS2Prototype.Combat
                 HelmetArmor -= absorb;
                 armorDamage += absorb;
                 healthDamage = amount - absorb;
-                if (HelmetArmor <= 0f) HasHelmet = false;
             }
             else if (HasBodyArmor && BodyArmor > 0f && !isHeadshot)
             {
@@ -37,7 +46,6 @@ namespace CS2Prototype.Combat
                 BodyArmor -= absorb;
                 armorDamage += absorb;
                 healthDamage = amount - absorb;
-                if (BodyArmor <= 0f) HasBodyArmor = false;
             }
         }
 

@@ -36,7 +36,12 @@ namespace CS2Prototype.UI
         private Image _bgImage;
         private Color _baseColor = Color.white;
         private Vector3 _baseScale = Vector3.one;
-        private int _activePointerId = -1;
+        private int? _activePointerId;
+        private bool _ownsFire, _ownsInteract;
+        private static int _fireHolders, _interactHolders;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetHolders() => _fireHolders = _interactHolders = 0;
 
         private void Awake()
         {
@@ -64,6 +69,8 @@ namespace CS2Prototype.UI
 
         public void OnPointerDown(PointerEventData eventData)
         {
+            if (_activePointerId.HasValue) return;
+            _activePointerId = eventData.pointerId;
             if (action == TouchButtonAction.EditHud)
             {
                 MobileHudCustomizer.Instance?.ToggleEditMode();
@@ -76,12 +83,13 @@ namespace CS2Prototype.UI
                 return;
             }
 
-            _activePointerId = eventData.pointerId;
             transform.localScale = _baseScale * 0.92f;
 
             switch (action)
             {
                 case TouchButtonAction.Fire:
+                    _ownsFire = true;
+                    _fireHolders++;
                     CrossPlatformInput.TouchFireHeld = true;
                     CrossPlatformInput.TouchFireDown = true;
                     break;
@@ -98,6 +106,8 @@ namespace CS2Prototype.UI
                     CrossPlatformInput.TouchReloadDown = true;
                     break;
                 case TouchButtonAction.Interact:
+                    _ownsInteract = true;
+                    _interactHolders++;
                     CrossPlatformInput.TouchInteractHeld = true;
                     CrossPlatformInput.TouchInteractDown = true;
                     break;
@@ -121,6 +131,7 @@ namespace CS2Prototype.UI
 
         public void OnDrag(PointerEventData eventData)
         {
+            if (eventData.pointerId != _activePointerId) return;
             if (MobileHudCustomizer.IsEditMode)
             {
                 if (action != TouchButtonAction.EditHud)
@@ -139,17 +150,36 @@ namespace CS2Prototype.UI
             ResetButton();
         }
 
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused) ResetButton();
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused) ResetButton();
+        }
+
         public void ResetButton()
         {
-            _activePointerId = -1;
+            _activePointerId = null;
             transform.localScale = _baseScale;
-            if (action == TouchButtonAction.Fire) CrossPlatformInput.TouchFireHeld = false;
-            else if (action == TouchButtonAction.Interact) CrossPlatformInput.TouchInteractHeld = false;
+            if (_ownsFire)
+            {
+                _ownsFire = false;
+                _fireHolders = Mathf.Max(0, _fireHolders - 1);
+                CrossPlatformInput.TouchFireHeld = _fireHolders > 0;
+            }
+            if (_ownsInteract)
+            {
+                _ownsInteract = false;
+                _interactHolders = Mathf.Max(0, _interactHolders - 1);
+                CrossPlatformInput.TouchInteractHeld = _interactHolders > 0;
+            }
         }
 
         public void OnPointerUp(PointerEventData eventData)
         {
-            if (MobileHudCustomizer.IsEditMode) return;
             if (eventData.pointerId != _activePointerId) return;
 
             ResetButton();

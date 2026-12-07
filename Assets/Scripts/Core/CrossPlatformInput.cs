@@ -179,10 +179,10 @@ namespace CS2Prototype.Core
                    TouchWalkHeld;
         }
 
-        public static bool GetReloadDown()
+        public static bool GetReloadDown(bool includeController = true)
         {
             return KeybindManager.GetKeyDown(GameAction.Reload) ||
-                   Input.GetKeyDown(KeyCode.JoystickButton2) || // Xbox X
+                   (includeController && Input.GetKeyDown(KeyCode.JoystickButton2)) || // Xbox X
                    TouchReloadDown;
         }
 

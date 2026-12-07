@@ -10,6 +10,10 @@ namespace CS2Prototype.Combat
     {
         private static readonly HashSet<GrenadeSmoke> active = new HashSet<GrenadeSmoke>();
         private static readonly RaycastHit[] shotHits = new RaycastHit[24];
+        private static readonly HashSet<Camera> ownedDepthBits = new HashSet<Camera>();
+        private static int volumeRenderers;
+        private static Shader volumeShader, fallbackShader;
+        private bool usesVolume;
         private const float Radius = 3.1f;
         private const float Duration = 18f;
         private float start, holeStarted, holeUntil, holeExtent;
@@ -21,10 +25,12 @@ namespace CS2Prototype.Combat
 
         internal static void Spawn(Vector3 position)
         {
-            Shader shader = Resources.Load<Shader>("MirageSmokeVolume");
-            if (shader == null || !shader.isSupported) return;
-            Camera view = Camera.main;
-            if (view != null) view.depthTextureMode |= DepthTextureMode.Depth;
+            if (volumeShader == null) volumeShader = Resources.Load<Shader>("MirageSmokeVolume");
+            int quality = CS2Prototype.Core.GameSettingsManager.QualityLevel;
+            bool useVolume = quality > 0 && volumeShader != null && volumeShader.isSupported;
+            if (!useVolume && fallbackShader == null)
+                fallbackShader = Shader.Find("Sprites/Default");
+            Shader shader = useVolume ? volumeShader : fallbackShader;
             if (active.Count >= 8)
             {
                 GrenadeSmoke oldest = null;
@@ -34,16 +40,26 @@ namespace CS2Prototype.Combat
             }
             // Render only the six faces of a volume; the shader intersects a
             // sphere and stops sampling at scene depth.
-            var node = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            node.name = "Utility / Volumetric smoke";
+            var node = GameObject.CreatePrimitive(useVolume ? PrimitiveType.Cube : PrimitiveType.Sphere);
+            node.name = useVolume ? "Utility / Volumetric smoke" : "Utility / Lightweight smoke";
             node.GetComponent<Collider>().enabled = false;
             node.transform.SetPositionAndRotation(position + Vector3.up * .65f, Quaternion.identity);
             node.transform.localScale = Vector3.one * (Radius * 2f + .06f);
             var volume = node.AddComponent<GrenadeSmoke>();
             volume.start = Time.time;
             volume.visual = node.GetComponent<Renderer>();
-            volume.material = new Material(shader);
-            volume.visual.sharedMaterial = volume.material;
+            if (shader != null && shader.isSupported)
+            {
+                volume.material = new Material(shader);
+                volume.visual.sharedMaterial = volume.material;
+                volume.usesVolume = useVolume;
+                if (useVolume)
+                {
+                    volumeRenderers++;
+                    RequestDepth(Camera.main);
+                }
+            }
+            else volume.visual.enabled = false;
             volume.visual.shadowCastingMode = ShadowCastingMode.Off;
             volume.visual.receiveShadows = false;
             volume.props = new MaterialPropertyBlock();
@@ -161,8 +177,18 @@ namespace CS2Prototype.Combat
 
         private void ApplyProperties(float now)
         {
+            float radius = EffectiveRadius(now);
+            if (!usesVolume)
+            {
+                transform.localScale = Vector3.one * (radius * 2f);
+                props.SetColor("_Color", new Color(.44f, .48f, .53f, Mathf.Clamp01(radius / Radius) * .94f));
+                visual.SetPropertyBlock(props);
+                return;
+            }
             Vector3 center = transform.position;
             float holeScale = HoleScale(now);
+            int quality = CS2Prototype.Core.GameSettingsManager.QualityLevel;
+            props.SetFloat("_Samples", quality <= 1 ? 7f : quality == 2 ? 11f : 18f);
             props.SetVector("_CenterRadius", new Vector4(center.x, center.y, center.z, EffectiveRadius(now)));
             props.SetVector("_Hole", new Vector4(holeOrigin.x, holeOrigin.y, holeOrigin.z,
                 holeMode == 1 ? holeExtent * holeScale : holeScale * .34f));
@@ -173,8 +199,21 @@ namespace CS2Prototype.Combat
 
         private void OnWillRenderObject()
         {
-            Camera camera = Camera.current;
-            if (camera != null) camera.depthTextureMode |= DepthTextureMode.Depth;
+            if (usesVolume) RequestDepth(Camera.current);
+        }
+
+        private static void RequestDepth(Camera camera)
+        {
+            if (camera == null || (camera.depthTextureMode & DepthTextureMode.Depth) != 0) return;
+            camera.depthTextureMode |= DepthTextureMode.Depth;
+            ownedDepthBits.Add(camera);
+        }
+
+        private static void ReleaseDepth()
+        {
+            foreach (Camera camera in ownedDepthBits)
+                if (camera != null) camera.depthTextureMode &= ~DepthTextureMode.Depth;
+            ownedDepthBits.Clear();
         }
 
         private void LateUpdate()
@@ -186,6 +225,7 @@ namespace CS2Prototype.Combat
         private void OnDestroy()
         {
             active.Remove(this);
+            if (usesVolume && --volumeRenderers == 0) ReleaseDepth();
             if (material != null) Destroy(material);
         }
     }

@@ -173,34 +173,30 @@ namespace CS2Prototype.Core
         {
             if (!CanBuyEquipment) return false;
             var current = PlayerArmor ?? new ArmorSystem();
-            bool buyBody = body && !current.HasBodyArmor;
-            bool buyHelmet = helmet && !current.HasHelmet;
+            bool buyBody = body && current.NeedsBodyArmor;
+            bool buyHelmet = helmet && current.NeedsHelmet;
+            if (!buyBody && !buyHelmet) return false;
             int price = (buyBody ? ArmorSystem.BodyArmorPrice : 0) + (buyHelmet ? ArmorSystem.HelmetPrice : 0);
             if (!SpendMoney(price)) return false;
 
-            var previous = PlayerArmor;
+            var previous = current;
             var equipped = current.CopyForPurchase();
             var health = _playerHealth;
-            float oldArmor = health.CurrentArmor;
             float oldHealth = health.CurrentHealth;
             if (buyBody) equipped.BuyBodyArmor();
             if (buyHelmet) equipped.BuyHelmet();
-            PlayerArmor = equipped;
-            health.GiveArmor(Mathf.Max(oldArmor, equipped.TotalArmor));
-            float armorAfter = health.CurrentArmor;
+            health.EquipArmor(equipped);
+            float bodyAfter = equipped.BodyArmor, helmetAfter = equipped.HelmetArmor;
 
             if (CanUseLocalRefundLedger && !IsFreeBuyMode)
                 _lastPurchase = new PurchaseReceipt
                 {
                     Price = price,
                     Eligible = () => PlayerArmor == equipped && health != null &&
-                        health.CurrentArmor == armorAfter && health.CurrentHealth == oldHealth &&
-                        (!buyBody || (equipped.HasBodyArmor && equipped.BodyArmor == 100f)) &&
-                        (!buyHelmet || (equipped.HasHelmet && equipped.HelmetArmor == 100f)),
+                        equipped.BodyArmor == bodyAfter && equipped.HelmetArmor == helmetAfter && health.CurrentHealth == oldHealth,
                     Undo = () =>
                     {
-                        PlayerArmor = previous;
-                        health.GiveArmor(oldArmor);
+                        health.EquipArmor(previous);
                         return true;
                     }
                 };

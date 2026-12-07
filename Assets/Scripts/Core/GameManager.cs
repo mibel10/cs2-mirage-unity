@@ -111,7 +111,12 @@ namespace CS2Prototype.Core
         private float _botFireInterval = 0.52f;
 
         public int PlayerMoney { get; private set; }
-        public ArmorSystem PlayerArmor;
+        public ArmorSystem PlayerArmor => _playerHealth?.EquippedArmor;
+        private bool _resolvingBombBlast;
+        private bool _localDefuseHeld;
+        public PlantedBomb ActiveBomb => _plantedBomb;
+        private MainMenuController _menuInput;
+        private BuyMenuController _buyInput;
         public int RoundNumber { get; private set; }
         public int CtScore { get; private set; }
         public int TScore { get; private set; }
@@ -162,16 +167,12 @@ namespace CS2Prototype.Core
         private HUDController _hud;
         private ProceduralAudio _audio;
 
-        private void Awake()
-        {
-            if (PlayerArmor == null) PlayerArmor = new ArmorSystem();
-        }
-
         private void Start()
         {
             _playerMovement = FindFirstObjectByType<PlayerMovement>();
             _weaponController = FindFirstObjectByType<WeaponController>();
             _hud = FindFirstObjectByType<HUDController>();
+            _hud?.BindRadar(this);
             _audio = FindFirstObjectByType<ProceduralAudio>();
             _spectator = FindFirstObjectByType<SpectatorController>();
             _trainingArena = FindFirstObjectByType<TrainingArenaController>();
@@ -192,7 +193,8 @@ namespace CS2Prototype.Core
                 if (throwCtrl.inventory == null) throwCtrl.inventory = new UtilityInventory();
             }
 
-            if (PlayerArmor == null) PlayerArmor = new ArmorSystem();
+            _menuInput = FindFirstObjectByType<MainMenuController>();
+            _buyInput = FindFirstObjectByType<BuyMenuController>();
 
             PlayerMoney = startingMoney;
             _hud?.UpdateMoney(PlayerMoney);
@@ -288,8 +290,10 @@ namespace CS2Prototype.Core
         public void SelectMap(int index)
         {
             if (maps == null || maps.Length == 0) return;
+            MapDefinition previous = ActiveMap;
             ActiveMapIndex = Mathf.Clamp(index, 0, maps.Length - 1);
             MirageArenaCatalog.EnsureBuilt(ActiveMap);
+            if (ActiveMap != null) MirageArenaCatalog.TrimInactive(maps, ActiveMap, previous);
             for (int i = 0; i < maps.Length; i++)
             {
                 if (maps[i] != null) maps[i].gameObject.SetActive(i == ActiveMapIndex);
@@ -363,7 +367,7 @@ namespace CS2Prototype.Core
                 _playerMovement.SetInputEnabled(true);
                 _playerMovement.SetMovementFrozen(false);
             }
-            if (_playerHealth != null) _playerHealth.ResetHealth(100f);
+            if (_playerHealth != null) _playerHealth.ResetWithEquippedArmor(false, equipFull: true);
             if (_weaponController != null)
             {
                 _weaponController.SetCanShoot(true);
@@ -609,13 +613,9 @@ namespace CS2Prototype.Core
 
             if (_playerHealth != null)
             {
-                float keptArmor = fullArmor ? 100f : (!resetToPistol && !_playerHealth.IsDead ? _playerHealth.CurrentArmor : 0f);
-                if (PlayerArmor != null && PlayerArmor.TotalArmor > 0f)
-                {
-                    keptArmor = Mathf.Max(keptArmor, PlayerArmor.TotalArmor);
-                }
+                bool preserve = !resetToPistol && !_playerHealth.IsDead && !fullArmor;
                 _lastPlayerHealth = _playerHealth.maxHealth;
-                _playerHealth.ResetHealth(keptArmor);
+                _playerHealth.ResetWithEquippedArmor(preserve, fullArmor);
             }
 
             if (_weaponController != null)
@@ -941,6 +941,8 @@ namespace CS2Prototype.Core
 
         private void ClearRoundEntities()
         {
+            CancelLocalDefuse();
+            _playerPlantProgress = 0f;
             ResetBuyWindow();
             FireArea.ClearRound();
             GrenadeBehavior.ClearRound();
@@ -1027,7 +1029,7 @@ namespace CS2Prototype.Core
         {
             if (UpdateProtectedReconnectHold() || !_roundActive) return;
 
-            if (CurrentGameMode == GameMode.Deathmatch)
+            if (!IsOnlineMatch && CurrentGameMode == GameMode.Deathmatch)
             {
                 _roundTimer -= Time.deltaTime;
                 _scoreboardRefreshTimer -= Time.deltaTime;
@@ -1039,6 +1041,17 @@ namespace CS2Prototype.Core
                 if (_roundTimer <= 0f)
                 {
                     _roundActive = false;
+                    ResetBuyWindow();
+                    _weaponController?.SetCanShoot(false);
+                    _playerMovement?.SetInputEnabled(false);
+                    _playerMovement?.SetMovementFrozen(true);
+                    foreach (GameObject bot in _activeBots)
+                        if (bot != null && bot.TryGetComponent<BotAI>(out var ai)) ai.enabled = false;
+                    GrenadeBehavior.ClearRound();
+                    GrenadeSmoke.ClearRound();
+                    FireArea.ClearRound();
+                    _hud?.SetInteractionPrompt("");
+                    _hud?.SetDefuseProgress(false, 0f);
                     _hud?.ShowRoundBanner($"DEATHMATCH FIM - KILLS: {_playerKills}", new Color(1f,0.8f,0.2f));
                 }
                 return;
@@ -1077,6 +1090,7 @@ namespace CS2Prototype.Core
                 CheckOnlineRoundWinConditions(bombPlanted);
             }
 
+            if (!_roundActive || _onlineRoundEnded) return;
             UpdateInteractionAndDefuse();
             _scoreboardRefreshTimer -= Time.deltaTime;
             if (_scoreboardRefreshTimer <= 0f)
@@ -1086,10 +1100,35 @@ namespace CS2Prototype.Core
             }
         }
 
+        internal bool HasObjectiveInteraction =>
+            (!IsOnlineMatch ? CurrentGameMode != GameMode.Deathmatch : !_onlineIsWarmup) &&
+            _roundActive && _playerMovement != null && !ObjectiveInputBlocked &&
+            (_playerHealth == null || !_playerHealth.IsDead) &&
+            (_playerTeam == "CT"
+                ? _plantedBomb != null && !_plantedBomb.IsFinished &&
+                  Vector3.Distance(_playerMovement.transform.position, _plantedBomb.transform.position) <= 3.5f
+                : _plantedBomb == null && (!IsOnlineMatch || CanLocalOnlineTerroristPlant()) &&
+                  ((bombSiteA != null && Vector3.Distance(_playerMovement.transform.position, bombSiteA.position) <= 5.5f) ||
+                   (CurrentGameMode != GameMode.Wingman && bombSiteB != null &&
+                    Vector3.Distance(_playerMovement.transform.position, bombSiteB.position) <= 5.5f)));
+
+        private void CancelLocalDefuse()
+        {
+            if (_localDefuseHeld && _plantedBomb != null)
+                _plantedBomb.UpdateDefuse(false, 0f);
+            _localDefuseHeld = false;
+        }
+
+        private bool ObjectiveInputBlocked => !Application.isFocused || HoldForProtectedReconnect ||
+            (_menuInput != null && _menuInput.IsInMenuOrPaused) || (_buyInput != null && _buyInput.IsOpen) ||
+            (IsOnlineMatch && (_onlineIsWarmup || _onlineIsFreeze || _onlineRoundEnded));
+
         private void UpdateInteractionAndDefuse()
         {
-            if (_playerMovement == null || (_playerHealth != null && _playerHealth.IsDead))
+            if (_playerMovement == null || (_playerHealth != null && _playerHealth.IsDead) || ObjectiveInputBlocked)
             {
+                _playerPlantProgress = 0f;
+                CancelLocalDefuse();
                 if (_spectator == null || !_spectator.IsSpectating)
                 {
                     _hud?.SetInteractionPrompt("");
@@ -1105,14 +1144,20 @@ namespace CS2Prototype.Core
                 if (dist <= 3.5f)
                 {
                     bool holdingE = CrossPlatformInput.GetInteractHeld();
-                    _plantedBomb.UpdateDefuse(holdingE, Time.deltaTime);
-                    _hud?.SetInteractionPrompt(holdingE ? "DEFUSING BOMB..." : "HOLD [E] / [X] TO DEFUSE BOMB");
-                    _hud?.SetDefuseProgress(holdingE, _plantedBomb.DefuseProgress);
+                    if (holdingE)
+                    {
+                        _localDefuseHeld = true;
+                        _plantedBomb.UpdateDefuse(true, Time.deltaTime);
+                    }
+                    else CancelLocalDefuse();
+                    bool progressing = holdingE && !_plantedBomb.IsFinished;
+                    _hud?.SetInteractionPrompt(_plantedBomb.IsFinished ? "" : progressing ? "DEFUSING BOMB..." : "HOLD [E] / [X] TO DEFUSE BOMB");
+                    _hud?.SetDefuseProgress(progressing, progressing ? _plantedBomb.DefuseProgress : 0f);
                     return;
                 }
                 else
                 {
-                    _plantedBomb.UpdateDefuse(false, Time.deltaTime);
+                    CancelLocalDefuse();
                     _hud?.SetDefuseProgress(false, 0f);
                 }
             }
@@ -1336,13 +1381,9 @@ namespace CS2Prototype.Core
 
             if (_playerHealth != null)
             {
-                float keptArmor = (!isFirstRound && !_playerHealth.IsDead) ? _playerHealth.CurrentArmor : 0f;
-                if (PlayerArmor != null && PlayerArmor.TotalArmor > 0f)
-                {
-                    keptArmor = Mathf.Max(keptArmor, PlayerArmor.TotalArmor);
-                }
+                bool preserve = !isFirstRound && !_playerHealth.IsDead;
                 _lastPlayerHealth = _playerHealth.maxHealth;
-                _playerHealth.ResetHealth(keptArmor);
+                _playerHealth.ResetWithEquippedArmor(preserve);
             }
 
             if (_weaponController != null)
@@ -1394,7 +1435,8 @@ namespace CS2Prototype.Core
 
             bool spawnTerroristBots = (_playerTeam == "CT");
             int count = countOverride > 0 ? countOverride : Mathf.Min(botsPerRound, spawns.Length);
-            int carrierIdx = spawnTerroristBots ? Random.Range(0, count) : -1;
+            bool freeForAll = CurrentGameMode == GameMode.Deathmatch && !IsOnlineMatch;
+            int carrierIdx = spawnTerroristBots && !freeForAll ? Random.Range(0, count) : -1;
             bool targetA = Random.value > 0.45f;
             Transform chosenSite = targetA ? bombSiteA : bombSiteB;
             string siteName = targetA ? "A" : "B";
@@ -1419,7 +1461,7 @@ namespace CS2Prototype.Core
                 {
                     ai.aimInaccuracyDeg = _botInaccuracyDeg;
                     ai.fireInterval = _botFireInterval;
-                    ai.Initialize(botName, waypoints, _playerMovement != null ? _playerMovement.transform : null);
+                    ai.Initialize(botName, waypoints, _playerMovement != null ? _playerMovement.transform : null, freeForAll);
 
                     if (spawnTerroristBots && i == carrierIdx && chosenSite != null)
                     {
@@ -1525,7 +1567,7 @@ namespace CS2Prototype.Core
 
         private void HandleBombExploded()
         {
-            if (!_roundActive) return;
+            if (!_roundActive || _resolvingBombBlast) return;
 
             Vector3 blastPos = _plantedBomb != null ? _plantedBomb.transform.position : Vector3.zero;
             if (IsOnlineMatch)
@@ -1541,40 +1583,56 @@ namespace CS2Prototype.Core
             }
 
             const float blastRadius = 32f;
-            ApplyLocalBombBlastDamage(blastPos);
-
-            // Also damage any nearby bots caught in the explosion
-            for (int i = 0; i < _activeBots.Count; i++)
+            // Health callbacks may run synchronously; elimination cannot override the objective.
+            _resolvingBombBlast = true;
+            try
             {
-                if (_activeBots[i] == null) continue;
-                HealthSystem bh = _activeBots[i].GetComponent<HealthSystem>();
-                if (bh != null && !bh.IsDead)
+                ApplyLocalBombBlastDamage(blastPos);
+                for (int i = 0; i < _activeBots.Count; i++)
                 {
-                    float d = Vector3.Distance(_activeBots[i].transform.position, blastPos);
+                    GameObject bot = _activeBots[i];
+                    if (bot == null || !bot.TryGetComponent<HealthSystem>(out var bh) || bh.IsDead) continue;
+                    float d = Vector3.Distance(bot.transform.position, blastPos);
                     if (d <= blastRadius)
-                    {
                         bh.TakeDamage(Mathf.Lerp(500f, 35f, d / blastRadius), "C4", "C4 Explosion", false);
-                    }
                 }
             }
-
-            if (_roundActive)
+            finally
             {
-                EndRound(false, "BOMB EXPLODED — TERRORISTS WIN!");
+                _resolvingBombBlast = false;
+                if (_roundActive) EndRound(false, "BOMB EXPLODED — TERRORISTS WIN!");
             }
+        }
+
+        private bool IsKnownBotName(string name)
+        {
+            foreach (GameObject bot in _activeBots)
+                if (bot != null && string.Equals(bot.name, name, System.StringComparison.Ordinal)) return true;
+            return false;
         }
 
         private void HandleBotDied(HealthSystem botHealth, string attacker, string weapon, bool isHeadshot)
         {
             botHealth.OnDied -= HandleBotDied;
             _aliveBots = Mathf.Max(0, _aliveBots - 1);
-            _killsThisRound++;
-            _playerKills++;
-            if (isHeadshot) _playerHeadshots++;
-            MatchRules.RecordKill(string.IsNullOrEmpty(attacker) ? "Você" : attacker, isHeadshot);
-
+            if (!_roundActive) return;
             string bName = botHealth.gameObject.name;
             _botDeaths[bName] = (_botDeaths.TryGetValue(bName, out int d) ? d : 0) + 1;
+            if (attacker == "Você")
+            {
+                _killsThisRound++;
+                _playerKills++;
+                if (isHeadshot) _playerHeadshots++;
+                MatchRules.RecordKill(attacker, isHeadshot);
+                AddMoney(killReward);
+                _audio?.PlaySound(SoundType.KillChime, 0.75f);
+                _hud?.UpdateRoundKills(_killsThisRound);
+            }
+            else if (!string.IsNullOrEmpty(attacker) && attacker != bName && IsKnownBotName(attacker))
+            {
+                _botKills[attacker] = (_botKills.TryGetValue(attacker, out int kills) ? kills : 0) + 1;
+                MatchRules.RecordKill(attacker, isHeadshot);
+            }
 
             BotAI ai = botHealth.GetComponent<BotAI>();
             if (ai != null && ai.isBombCarrier && _plantedBomb == null)
@@ -1583,10 +1641,8 @@ namespace CS2Prototype.Core
                 _hud?.ShowWarningToast("BOMB CARRIER ELIMINATED!", new Color(0.35f, 0.85f, 1f), 3.0f);
             }
 
-            AddMoney(killReward);
-            _audio?.PlaySound(SoundType.KillChime, 0.75f);
-            _hud?.UpdateRoundKills(_killsThisRound);
             _hud?.AddKillfeedEntry(attacker, weapon, isHeadshot, bName);
+            if (_resolvingBombBlast) return;
 
             if (CurrentGameMode == GameMode.Deathmatch)
             {
@@ -1651,6 +1707,7 @@ namespace CS2Prototype.Core
                 return;
             }
 
+            if (_resolvingBombBlast) return;
             bool ctWonRound = (_playerTeam == "T");
             string deathMsg = attacker == "C4"
                 ? "BOMB EXPLODED - TERRORISTS WIN!"
@@ -1666,7 +1723,7 @@ namespace CS2Prototype.Core
                 CS2Prototype.Player.TaggingSystem.ApplyTag(_playerMovement, 1.0f);
             }
             _lastPlayerHealth = hp;
-            _hud?.UpdateHealth(hp, armor);
+            _hud?.UpdateHealth(hp, armor, _playerHealth != null ? _playerHealth.ArmorCapacity : 100f);
         }
 
         private void EndRound(bool ctWon, string bannerMessage)

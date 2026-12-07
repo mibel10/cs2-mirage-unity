@@ -36,19 +36,16 @@ namespace CS2Prototype.UI
                 SelectFirstActiveSelectable(es);
             }
 
-            // Xbox [A] button explicitly invokes Button click if EventSystem Submit didn't fire
-            if (Input.GetKeyDown(KeyCode.JoystickButton0) && es.currentSelectedGameObject != null)
-            {
-                Button btn = es.currentSelectedGameObject.GetComponent<Button>();
-                if (btn != null && btn.IsInteractable())
-                {
-                    btn.onClick.Invoke();
-                }
-            }
+            // StandaloneInputModule routes Submit (including Xbox A) exactly once.
 
             // Xbox [B] button closes Buy Menu or resumes Pause Menu
             if (Input.GetKeyDown(KeyCode.JoystickButton1))
             {
+                if (_mainMenu != null && _mainMenu.IsMapCatalogOpen)
+                {
+                    _mainMenu.CloseMapCatalog();
+                    return;
+                }
                 if (_buyMenu != null && _buyMenu.IsOpen)
                 {
                     _buyMenu.SetOpen(false);

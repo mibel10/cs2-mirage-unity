@@ -143,8 +143,6 @@ namespace CS2Prototype.UI
 
         private int _selectedDifficulty = 1;
         private int _selectedMapIndex = 0;
-        private int _expansionMapCursor = -1;
-        private Button _expansionMapButton;
         private string _selectedOnlineTeam = "CT";
         private bool _inMainMenu = true;
         private MirageEpicSignIn _lastEpicSignIn;
@@ -619,94 +617,137 @@ namespace CS2Prototype.UI
             menuCamera.transform.LookAt(pivot + Vector3.up * 1.5f);
         }
 
+        private GameObject _mapCatalog;
+        private Button _mapCatalogOpener, _mapCatalogBack;
+        private Text _offlineMapLabel, _relayArenaLabel;
+        internal bool IsMapCatalogOpen => _mapCatalog != null && _mapCatalog.activeInHierarchy;
+
         private void BuildExpansionMapPicker()
         {
             if (playMapNameText == null || playMapNameText.transform.parent == null) return;
-            var root = new GameObject("ExpansionMapPicker", typeof(RectTransform), typeof(Image), typeof(Button));
-            root.transform.SetParent(playMapNameText.transform.parent, false);
-            var rect = (RectTransform)root.transform;
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(1, 1);
-            rect.anchoredPosition = new Vector2(-14, -10);
-            rect.sizeDelta = new Vector2(151, 33);
-            var image = root.GetComponent<Image>();
-            image.color = new Color32(74, 60, 33, 255);
-            _expansionMapButton = root.GetComponent<Button>();
-            _expansionMapButton.targetGraphic = image;
-
-            var label = new GameObject("Label", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
-            label.transform.SetParent(root.transform, false);
-            label.rectTransform.anchorMin = Vector2.zero;
-            label.rectTransform.anchorMax = Vector2.one;
-            label.rectTransform.offsetMin = label.rectTransform.offsetMax = Vector2.zero;
-            label.font = playMapNameText.font;
-            label.fontSize = 15;
-            label.fontStyle = FontStyle.Bold;
-            label.color = new Color32(255, 224, 168, 255);
-            label.alignment = TextAnchor.MiddleCenter;
-            label.raycastTarget = false;
-            label.text = "4 NOVOS MAPAS ›";
-
+            Button open = CreateMapCatalogButton(playMapNameText.transform.parent, "MapCatalog", "VER TODOS OS MAPAS",
+                new Vector2(1, 1), new Vector2(1, 1), new Vector2(-14, -10), new Vector2(176, 34));
+            _offlineMapLabel = open.GetComponentInChildren<Text>(true);
+            open.onClick.AddListener(() => OpenMapCatalog(open, false));
             var name = playMapNameText.rectTransform;
-            name.sizeDelta = new Vector2(Mathf.Min(327, name.sizeDelta.x), name.sizeDelta.y);
+            name.sizeDelta = new Vector2(Mathf.Min(310, name.sizeDelta.x), name.sizeDelta.y);
             playMapNameText.resizeTextForBestFit = true;
             playMapNameText.resizeTextMinSize = 17;
             playMapNameText.resizeTextMaxSize = 25;
-
-            _expansionMapButton.onClick.AddListener(() =>
-            {
-                var available = _gameManager != null ? _gameManager.maps : null;
-                if (available == null || available.Length <= MirageArenaCatalog.Count) return;
-                int first = available.Length - MirageArenaCatalog.Count;
-                int next = (_expansionMapCursor + 1) % MirageArenaCatalog.Count;
-                if (available[first+next] == null || !MirageArenaCatalog.IsLocalArena(available[first+next].mapId)) return;
-                _expansionMapCursor = next;
-                PlayClick();
-                SelectMap(first+next);
-                label.text = "PRÓXIMO  " + (next+1) + "/4 ›";
-            });
         }
 
         private void BuildRelayMapPicker()
         {
             if (onlineTabPanel == null || playMapNameText == null) return;
-            var node = new GameObject("RelayArenaPicker",typeof(RectTransform),typeof(Image),typeof(Button));
-            node.transform.SetParent(onlineTabPanel.transform,false);
-            var rect=(RectTransform)node.transform;
-            rect.anchorMin=rect.anchorMax=rect.pivot=new Vector2(1,1);
-            rect.anchoredPosition=new Vector2(-21,-16);
-            rect.sizeDelta=new Vector2(207,40);
-            var surface=node.GetComponent<Image>();
-            surface.color=new Color32(49,75,91,255);
-            var control=node.GetComponent<Button>();
-            control.targetGraphic=surface;
-            var text=new GameObject("Label",typeof(RectTransform),typeof(Text)).GetComponent<Text>();
-            text.transform.SetParent(node.transform,false);
-            text.rectTransform.anchorMin=Vector2.zero;
-            text.rectTransform.anchorMax=Vector2.one;
-            text.rectTransform.offsetMin=text.rectTransform.offsetMax=Vector2.zero;
-            text.font=playMapNameText.font;
-            text.fontSize=15;
-            text.alignment=TextAnchor.MiddleCenter;
-            text.color=Color.white;
-            text.raycastTarget=false;
-            text.text="ARENAS NOVAS ›";
-            control.onClick.AddListener(() =>
-            {
-                var available=_gameManager != null ? _gameManager.maps : null;
-                var net=OnlineMultiplayerManager.Instance;
-                if (net != null && (net.IsConnecting || net.IsOnlineActive)) return;
-                if (available == null || available.Length <= MirageArenaCatalog.Count) return;
-                int first=available.Length-MirageArenaCatalog.Count;
-                int i=(_expansionMapCursor+1)%MirageArenaCatalog.Count;
-                if (available[first+i] == null || !MirageArenaCatalog.IsLocalArena(available[first+i].mapId)) return;
-                _expansionMapCursor=i;
-                PlayClick();
-                SelectMap(first+i);
-            });
-            _relayArenaLabel=text;
+            Button open = CreateMapCatalogButton(onlineTabPanel.transform, "RelayMapCatalog", "VER TODOS OS MAPAS",
+                new Vector2(1, 1), new Vector2(1, 1), new Vector2(-21, -16), new Vector2(207, 40));
+            _relayArenaLabel = open.GetComponentInChildren<Text>(true);
+            open.onClick.AddListener(() => OpenMapCatalog(open, true));
         }
 
-        private Text _relayArenaLabel;
+        private Button CreateMapCatalogButton(Transform parent, string name, string title, Vector2 anchor, Vector2 pivot,
+            Vector2 offset, Vector2 size)
+        {
+            var node = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+            var rt = (RectTransform)node.transform;
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = anchor;
+            rt.pivot = pivot;
+            rt.anchoredPosition = offset;
+            rt.sizeDelta = size;
+            var image = node.GetComponent<Image>();
+            image.color = new Color32(42, 60, 74, 255);
+            var button = node.GetComponent<Button>();
+            button.targetGraphic = image;
+            var label = new GameObject("Label", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
+            label.transform.SetParent(rt, false);
+            label.rectTransform.anchorMin = Vector2.zero;
+            label.rectTransform.anchorMax = Vector2.one;
+            label.rectTransform.offsetMin = new Vector2(5, 0);
+            label.rectTransform.offsetMax = new Vector2(-5, 0);
+            label.font = playMapNameText.font;
+            label.fontSize = 17;
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = 12;
+            label.resizeTextMaxSize = 17;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.color = Color.white;
+            label.raycastTarget = false;
+            label.text = title;
+            return button;
+        }
+
+        internal void CloseMapCatalog()
+        {
+            if (_mapCatalog == null) return;
+            GameObject old = _mapCatalog;
+            _mapCatalog = null;
+            old.SetActive(false);
+            Destroy(old);
+            if (_mapCatalogOpener != null && _mapCatalogOpener.gameObject.activeInHierarchy)
+                _mapCatalogOpener.Select();
+        }
+
+        private void OpenMapCatalog(Button opener, bool online)
+        {
+            if (mainMenuRoot == null || _gameManager == null || _gameManager.maps == null) return;
+            var net = OnlineMultiplayerManager.Instance;
+            if (online && net != null && (net.IsConnecting || net.IsOnlineActive)) return;
+            CloseMapCatalog();
+            _mapCatalogOpener = opener;
+            _mapCatalog = new GameObject("Todos os mapas", typeof(RectTransform), typeof(Image));
+            var root = (RectTransform)_mapCatalog.transform;
+            root.SetParent(mainMenuRoot.transform, false);
+            root.SetAsLastSibling();
+            root.anchorMin = Vector2.zero;
+            root.anchorMax = Vector2.one;
+            root.offsetMin = root.offsetMax = Vector2.zero;
+            _mapCatalog.GetComponent<Image>().color = new Color32(17, 27, 38, 252);
+
+            int visible = 0;
+            var buttons = new System.Collections.Generic.List<Button>(8);
+            for (int i = 0; i < _gameManager.maps.Length; i++)
+            {
+                var map = _gameManager.maps[i];
+                if (map == null || map.mapId == "training") continue;
+                int index = i;
+                float x = visible % 2 == 0 ? -.5f : .5f;
+                Button row = CreateMapCatalogButton(root, "Map-" + map.mapId, map.displayName,
+                    new Vector2(.5f, .5f), new Vector2(.5f, .5f),
+                    new Vector2(x * 245, 96 - (visible / 2) * 54), new Vector2(227, 46));
+                if (i == _selectedMapIndex) row.image.color = new Color32(87, 71, 39, 255);
+                row.onClick.AddListener(() =>
+                {
+                    var current = OnlineMultiplayerManager.Instance;
+                    if (online && current != null && (current.IsConnecting || current.IsOnlineActive))
+                    {
+                        CloseMapCatalog();
+                        return;
+                    }
+                    PlayClick();
+                    SelectMap(index);
+                    CloseMapCatalog();
+                });
+                buttons.Add(row);
+                visible++;
+            }
+            _mapCatalogBack = CreateMapCatalogButton(root, "Fechar", $"VOLTAR · {visible} MAPAS",
+                new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(0, -137), new Vector2(227, 44));
+            _mapCatalogBack.onClick.AddListener(CloseMapCatalog);
+            buttons.Add(_mapCatalogBack);
+            // Prevent controller navigation from escaping through the overlay to background buttons.
+            for (int i = 0; i < buttons.Count; i++)
+            {
+                var nav = buttons[i].navigation;
+                nav.mode = Navigation.Mode.Explicit;
+                nav.selectOnUp = buttons[(i + buttons.Count - 1) % buttons.Count];
+                nav.selectOnDown = buttons[(i + 1) % buttons.Count];
+                nav.selectOnLeft = buttons[(i + buttons.Count - 1) % buttons.Count];
+                nav.selectOnRight = buttons[(i + 1) % buttons.Count];
+                buttons[i].navigation = nav;
+            }
+            if (buttons.Count > 0) buttons[0].Select();
+        }
 
         private void SelectMap(int index)
         {
@@ -717,9 +758,12 @@ namespace CS2Prototype.UI
             if (playMapNameText != null && active != null) playMapNameText.text = active.displayName;
             if (playMapInfoText != null && active != null) playMapInfoText.text = active.subtitle;
 
-            if (_relayArenaLabel != null)
-                _relayArenaLabel.text = active != null && MirageArenaCatalog.IsLocalArena(active.mapId)
-                    ? active.displayName + " ›" : "ARENAS NOVAS ›";
+            int count = 0;
+            if (_gameManager?.maps != null)
+                foreach (var map in _gameManager.maps)
+                    if (map != null && map.mapId != "training") count++;
+            if (_offlineMapLabel != null) _offlineMapLabel.text = $"{count} MAPAS · VER LISTA";
+            if (_relayArenaLabel != null) _relayArenaLabel.text = $"{count} MAPAS · VER LISTA";
             UpdateMapButtonHighlights(playMapButtons, index);
             UpdateMapButtonHighlights(onlineMapButtons, index);
         }
@@ -742,6 +786,7 @@ namespace CS2Prototype.UI
 
         private void ShowTab(int idx)
         {
+            CloseMapCatalog();
             _listeningAction = null;
             if (playTabPanel != null) playTabPanel.SetActive(idx == 0);
             if (skinsTabPanel != null) skinsTabPanel.SetActive(idx == 1);

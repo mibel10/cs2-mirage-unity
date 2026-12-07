@@ -3,6 +3,7 @@ Shader "Mirage/SmokeVolume" {
         _CenterRadius ("Smoke center and radius", Vector) = (0,0,0,1)
         _Hole ("Hole center and radius", Vector) = (0,0,0,0)
         _HoleDir ("Tunnel direction and length", Vector) = (0,0,0,0)
+        _Samples ("Ray samples", Range(7,18)) = 18
     }
     SubShader {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" "IgnoreProjector"="True" }
@@ -19,6 +20,7 @@ Shader "Mirage/SmokeVolume" {
 
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
             float4 _CenterRadius, _Hole, _HoleDir;
+            float _Samples;
 
             struct interpolator {
                 float4 pos : SV_POSITION;
@@ -48,7 +50,7 @@ Shader "Mirage/SmokeVolume" {
                 farT = min(farT, viewDepth / max(0.0001, viewZ));
                 clip(farT - nearT - 0.00001);
 
-                const int SAMPLES = 18;
+                int SAMPLES = clamp((int)_Samples, 7, 18);
                 float stepSize = (farT - nearT) / SAMPLES;
                 float density = 0;
                 float light = 0;

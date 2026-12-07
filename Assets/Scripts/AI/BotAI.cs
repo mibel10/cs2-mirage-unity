@@ -37,7 +37,10 @@ namespace CS2Prototype.AI
 
         private CharacterController _cc;
         private HealthSystem _health;
-        private Transform _playerTarget;
+        private Transform _playerTarget, _humanTarget;
+        private HealthSystem _humanHealth;
+        private bool _freeForAll;
+        internal bool IsAliveForRadar => !_isDead && _health != null && !_health.IsDead;
         private HealthSystem _playerHealth;
         private ProceduralAudio _audio;
         private Transform[] _waypoints;
@@ -70,13 +73,16 @@ namespace CS2Prototype.AI
             return Mathf.Lerp(.20f, .57f, difficulty) + variation;
         }
 
-        public void Initialize(string botName, Transform[] waypoints, Transform playerTarget)
+        public void Initialize(string botName, Transform[] waypoints, Transform playerTarget, bool freeForAll = false)
         {
             _botName = botName;
             gameObject.name = botName;
             _waypoints = waypoints;
             _playerTarget = playerTarget;
             _playerHealth = _playerTarget != null ? _playerTarget.GetComponent<HealthSystem>() : null;
+            _humanTarget = _playerTarget;
+            _humanHealth = _playerHealth;
+            _freeForAll = freeForAll;
             _nextTargetLookup = Time.time;
             _hasLastKnown = _seesPlayer = _searching = false;
             int profile = GetInstanceID();
@@ -132,7 +138,7 @@ namespace CS2Prototype.AI
         {
             if (_isDead) return;
 
-            if (_playerTarget == null && Time.time >= _nextTargetLookup)
+            if (!_freeForAll && _playerTarget == null && Time.time >= _nextTargetLookup)
             {
                 _nextTargetLookup = Time.time + Random.Range(0.2f, 0.4f);
                 GameObject playerObj = GameObject.FindWithTag("Player");
@@ -147,7 +153,7 @@ namespace CS2Prototype.AI
             if (now >= _nextPerception)
             {
                 _nextPerception = now + _scanSeconds;
-                bool visible = CanSeePlayer();
+                bool visible = _freeForAll ? SelectFreeForAllTarget() : CanSeePlayer();
                 if (visible)
                 {
                     if (!_seesPlayer) _visibleSince = now;
@@ -161,7 +167,7 @@ namespace CS2Prototype.AI
                 LeaveDefuse();
                 EngagePlayer();
             }
-            else if (TryPlayObjective()) return;
+            else if (!_freeForAll && TryPlayObjective()) return;
             else if (_hasLastKnown && now < _lastKnownUntil)
             {
                 Vector3 toClue = _lastKnown - transform.position;
@@ -353,6 +359,37 @@ namespace CS2Prototype.AI
                     penalty += 7f;
             }
             return penalty;
+        }
+
+        private bool SelectFreeForAllTarget()
+        {
+            // Keep an observable opponent while tracking; replace dead/lost
+            // targets only at the existing staggered perception interval.
+            if (CanSeePlayer()) return true;
+            Transform old = _playerTarget;
+            Transform best = null;
+            HealthSystem bestHealth = null;
+            float closest = float.PositiveInfinity;
+            Consider(_humanTarget, _humanHealth);
+            foreach (BotAI other in ActiveBots)
+                if (other != null && other != this && other.IsAliveForRadar) Consider(other.transform, other._health);
+            _playerTarget = best;
+            _playerHealth = bestHealth;
+            if (best != old) _seesPlayer = false;
+            return best != null;
+
+            void Consider(Transform candidate, HealthSystem health)
+            {
+                if (candidate == null || health == null || health.IsDead) return;
+                float distance = (candidate.position - transform.position).sqrMagnitude;
+                if (distance >= closest || distance > sightRange * sightRange) return;
+                _playerTarget = candidate;
+                _playerHealth = health;
+                if (!CanSeePlayer()) return;
+                best = candidate;
+                bestHealth = health;
+                closest = distance;
+            }
         }
 
         private bool CanSeePlayer()

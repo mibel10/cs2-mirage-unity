@@ -104,6 +104,9 @@ namespace CS2Prototype.UI
         private float _warningToastTimer;
         private float _fpsTimer;
         private float _radarTimer;
+        private GameManager _radarGame;
+
+        internal void BindRadar(GameManager game) => _radarGame = game;
         private int _fpsFrames;
         private float _peakFrameMs;
         private Transform _playerTransform;
@@ -517,7 +520,7 @@ namespace CS2Prototype.UI
             if (scopeOverlay != null) scopeOverlay.SetActive(active);
         }
 
-        public void UpdateHealth(float hp, float armor)
+        public void UpdateHealth(float hp, float armor, float armorCapacity = 100f)
         {
             if (healthText != null)
             {
@@ -526,7 +529,7 @@ namespace CS2Prototype.UI
             }
             if (healthBarFill != null) healthBarFill.fillAmount = Mathf.Clamp01(hp / 100f);
             if (armorText != null) armorText.text = $"{Mathf.CeilToInt(armor)}";
-            if (armorBarFill != null) armorBarFill.fillAmount = Mathf.Clamp01(armor / 100f);
+            if (armorBarFill != null) armorBarFill.fillAmount = Mathf.Clamp01(armor / Mathf.Max(1f, armorCapacity));
         }
 
         public void UpdateMoney(int money)
@@ -655,10 +658,11 @@ namespace CS2Prototype.UI
                 if (p != null) _playerTransform = p.transform;
             }
 
-            float halfW = (radarContainer.rect.width * 0.5f) - 8f;
-            float halfH = (radarContainer.rect.height * 0.5f) - 8f;
+            float halfW = Mathf.Max(0f, (radarContainer.rect.width * .5f) - 8f);
+            float halfH = Mathf.Max(0f, (radarContainer.rect.height * .5f) - 8f);
+            EnsureRadarCapacity();
 
-            // Plot Player on full top-down Mirage map (-42..+42 X, -40..+40 Z)
+            // Plot in the selected map's playable footprint.
             if (radarPlayerArrow != null && _playerTransform != null)
             {
                 radarPlayerArrow.anchoredPosition = WorldToRadarPos(_playerTransform.position, halfW, halfH);
@@ -668,7 +672,7 @@ namespace CS2Prototype.UI
             // Plot Planted C4 Icon if planted
             if (radarBombIcon != null)
             {
-                PlantedBomb bomb = FindFirstObjectByType<PlantedBomb>();
+                PlantedBomb bomb = _radarGame != null ? _radarGame.ActiveBomb : null;
                 if (bomb != null && !bomb.IsFinished)
                 {
                     radarBombIcon.gameObject.SetActive(true);
@@ -689,9 +693,7 @@ namespace CS2Prototype.UI
                 for (int i = 0; i < bots.Count && dotIdx < radarBotDots.Length; i++)
                 {
                     BotAI bot = bots[i];
-                    if (bot == null) continue;
-                    var hs = bot.GetComponent<CS2Prototype.Combat.HealthSystem>();
-                    if (hs != null && hs.IsDead) continue;
+                    if (bot == null || !bot.IsAliveForRadar) continue;
 
                     radarBotDots[dotIdx].gameObject.SetActive(true);
                     radarBotDots[dotIdx].anchoredPosition = WorldToRadarPos(bot.transform.position, halfW, halfH);
@@ -718,10 +720,27 @@ namespace CS2Prototype.UI
             }
         }
 
+        private void EnsureRadarCapacity()
+        {
+            if (radarBotDots == null || radarBotDots.Length == 0 || radarBotDots[0] == null) return;
+            var net = OnlineMultiplayerManager.Instance;
+            int needed = Mathf.Min(32, BotAI.ActiveBots.Count + (net != null && net.IsOnlineActive ? net.RemotePlayers.Count : 0));
+            if (needed <= radarBotDots.Length) return;
+            int oldLength = radarBotDots.Length;
+            System.Array.Resize(ref radarBotDots, Mathf.Min(32, Mathf.Max(needed, oldLength * 2)));
+            for (int i = oldLength; i < radarBotDots.Length; i++)
+            {
+                radarBotDots[i] = Instantiate(radarBotDots[0], radarBotDots[0].parent, false);
+                radarBotDots[i].gameObject.SetActive(false);
+            }
+        }
+
         private Vector2 WorldToRadarPos(Vector3 worldPos, float halfW, float halfH)
         {
-            float nx = Mathf.Clamp(worldPos.x / 42f, -1f, 1f);
-            float ny = Mathf.Clamp(worldPos.z / 40f, -1f, 1f);
+            MapDefinition map = _radarGame != null ? _radarGame.ActiveMap : null;
+            Rect bounds = map != null ? map.RadarWorldBounds : new Rect(-42f, -40f, 84f, 80f);
+            float nx = Mathf.InverseLerp(bounds.xMin, bounds.xMax, worldPos.x) * 2f - 1f;
+            float ny = Mathf.InverseLerp(bounds.yMin, bounds.yMax, worldPos.z) * 2f - 1f;
             return new Vector2(nx * halfW, ny * halfH);
         }
     }

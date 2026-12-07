@@ -198,12 +198,14 @@ namespace CS2Prototype.Weapons
             if (!_canShoot) return;
 
             HandleWeaponSwitching();
-            HandleDropAndPickup();
+            bool controllerInteract = Input.GetKeyDown(KeyCode.JoystickButton2);
+            bool objectiveOwnsButton = _presentationGame != null && _presentationGame.HasObjectiveInteraction;
+            bool pickedUp = HandleDropAndPickup(!objectiveOwnsButton);
             AdvanceReload();
             HandleInspectInput();
             HandleScope();
             if (_scopeLevel > 0 || CrossPlatformInput.GetFireDown() || CrossPlatformInput.GetFireHeld() || CrossPlatformInput.GetAltFireDown()) _inspectTimer = 0f;
-            HandleReloadInput();
+            HandleReloadInput(!controllerInteract || (!objectiveOwnsButton && !pickedUp));
             HandleFiring();
             UpdateDynamicCrosshair();
         }
@@ -388,13 +390,13 @@ namespace CS2Prototype.Weapons
             }
         }
 
-        private void HandleDropAndPickup()
+        private bool HandleDropAndPickup(bool allowInteract)
         {
             // Drop active Primary or Secondary with [G] / Xbox R3 / Mobile Drop
             if (CrossPlatformInput.GetDropDown() && ActiveWeapon != null && !ActiveWeapon.def.isMelee)
             {
                 DropActiveWeapon();
-                return;
+                return false;
             }
 
             // Detect nearest dropped weapon on the floor
@@ -404,11 +406,13 @@ namespace CS2Prototype.Weapons
                 WeaponDefinition def = WeaponDatabase.GetDefinition(nearest.weaponId);
                 bool autoPickup = (def.slot == WeaponSlot.Primary && _slots[0] == null && Vector3.Distance(transform.position, nearest.transform.position) < 1.6f);
 
-                if (autoPickup || CrossPlatformInput.GetInteractDown())
+                if (autoPickup || (allowInteract && CrossPlatformInput.GetInteractDown()))
                 {
                     PickupDroppedWeapon(nearest);
+                    return true;
                 }
             }
+            return false;
         }
 
         public DroppedWeapon FindNearestDroppedWeapon(float maxDist)
@@ -530,9 +534,9 @@ namespace CS2Prototype.Weapons
             _hud?.SetScopeOverlay(level > 0);
         }
 
-        private void HandleReloadInput()
+        private void HandleReloadInput(bool includeController)
         {
-            if (Time.time >= _equipReadyTime && CrossPlatformInput.GetReloadDown()) BeginReload();
+            if (Time.time >= _equipReadyTime && CrossPlatformInput.GetReloadDown(includeController)) BeginReload();
         }
 
         private void BeginReload()
@@ -797,18 +801,27 @@ namespace CS2Prototype.Weapons
             UpdateHUD();
         }
 
+        private readonly RaycastHit[] _hitscanHits = new RaycastHit[32];
+        private static readonly System.Collections.Generic.IComparer<RaycastHit> HitscanDistance =
+            System.Collections.Generic.Comparer<RaycastHit>.Create((a, b) => a.distance.CompareTo(b.distance));
+
         private bool TryHitscanRaycast(Ray ray, float range, out RaycastHit bestHit, out Hitbox bestHitbox, out RemoteHitbox bestRemoteHitbox)
         {
             bestHit = default;
             bestHitbox = null;
             bestRemoteHitbox = null;
 
-            RaycastHit[] hits = Physics.RaycastAll(ray, range, hitMask, QueryTriggerInteraction.Ignore);
-            if (hits == null || hits.Length == 0) return false;
-
-            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
-
-            for (int i = 0; i < hits.Length; i++)
+            RaycastHit[] hits = _hitscanHits;
+            int count = Physics.RaycastNonAlloc(ray, hits, range, hitMask, QueryTriggerInteraction.Ignore);
+            if (count == hits.Length)
+            {
+                // The API does not guarantee which hits survived a full buffer.
+                hits = Physics.RaycastAll(ray, range, hitMask, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
+            if (count == 0) return false;
+            System.Array.Sort(hits, 0, count, HitscanDistance);
+            for (int i = 0; i < count; i++)
             {
                 Collider col = hits[i].collider;
                 if (col == null) continue;
@@ -822,7 +835,7 @@ namespace CS2Prototype.Weapons
                 {
                     if (!hb.isHead)
                     {
-                        for (int j = i + 1; j < hits.Length && hits[j].distance - hits[i].distance < 0.45f; j++)
+                        for (int j = i + 1; j < count && hits[j].distance - hits[i].distance < 0.45f; j++)
                         {
                             Hitbox nextHb = hits[j].collider != null ? hits[j].collider.GetComponent<Hitbox>() : null;
                             if (nextHb != null && nextHb.isHead && nextHb.targetHealth == hb.targetHealth)
