@@ -11,6 +11,7 @@ namespace CS2Prototype.UI
         private readonly List<(Collider Collider, Bounds Bounds)> _blocks = new(256);
         private Rect _world;
         private float _deckY;
+        private float _deckHeight = 2.35f;
         private int _deck = int.MinValue;
 
         internal void Bind(MapDefinition map)
@@ -20,6 +21,7 @@ namespace CS2Prototype.UI
             if (map != null)
             {
                 _world = map.RadarWorldBounds;
+                _deckHeight = Mathf.Max(1f, map.radarDeckHeight);
                 _deckY = map.ctSpawnPoint != null ? map.ctSpawnPoint.position.y : map.transform.position.y;
                 foreach (var part in map.GetComponentsInChildren<Collider>(false))
                 {
@@ -40,19 +42,20 @@ namespace CS2Prototype.UI
 
         internal int SetDeck(Vector3 feet)
         {
-            int next = Deck(feet.y - _deckY);
+            int next = Slice(feet.y - _deckY);
             if (next != _deck) { _deck = next; SetVerticesDirty(); }
             return next;
         }
 
-        internal int FloorFor(Vector3 feet) => Deck(feet.y - _deckY);
+        private int Slice(float height) => height > _deckHeight * .6f ? 1 : height < -_deckHeight * .6f ? -1 : 0;
+        internal int FloorFor(Vector3 feet) => Slice(feet.y - _deckY);
 
         protected override void OnPopulateMesh(VertexHelper vh)
         {
             vh.Clear();
             if (_world.width <= 0f || _world.height <= 0f) return;
             Rect rect = GetPixelAdjustedRect();
-            float deckY = _deckY + (_deck == int.MinValue ? 0 : _deck) * 2.35f;
+            float deckY = _deckY + (_deck == int.MinValue ? 0 : _deck) * _deckHeight;
             foreach (var part in _blocks)
             {
                 if (part.Collider == null) continue;

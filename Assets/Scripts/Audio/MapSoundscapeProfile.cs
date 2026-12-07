@@ -5,7 +5,7 @@ namespace CS2Prototype.Audio
     /// <summary>Original ambient sound design. Pure managed synthesis can run off the Unity thread.</summary>
     internal static class MapSoundscapeProfile
     {
-        internal enum Palette { None, Mirage, Vertigo, Cache, Training, Astrolabio, DocaNove, Prisma, Horizonte }
+        internal enum Palette { None, Mirage, Vertigo, Cache, Training, Astrolabio, DocaNove, Prisma, Horizonte, Reactor }
 
         internal const int SampleRate = 16000;
         internal const int LoopSeconds = 24;
@@ -23,12 +23,13 @@ namespace CS2Prototype.Audio
             "doca9" => Palette.DocaNove,
             "prisma" => Palette.Prisma,
             "horizonte" => Palette.Horizonte,
+            "reactor" => Palette.Reactor,
             _ => Palette.None
         };
 
         internal static float[] Render(Palette palette)
         {
-            if (palette < Palette.Mirage || palette > Palette.Horizonte)
+            if (palette < Palette.Mirage || palette > Palette.Reactor)
                 throw new ArgumentOutOfRangeException(nameof(palette));
 
             var samples = new float[SampleCount];
@@ -83,6 +84,8 @@ namespace CS2Prototype.Audio
                     Palette.Horizonte => wind * (.10 + .14 * swell) + motor * (.26 + .59 * drift * drift) +
                         Sine(74, time, .44) * (.024 * drift * gust) +
                         Sine(148, time, .78) * (.012 + .018 * drift),
+                    Palette.Reactor => motor * (.38 + .18 * swell) + wind * .12 +
+                        Sine(82, time, .31) * (.018 + .014 * drift) + Sine(164, time, .63) * .008,
                     _ => 0.0
                 };
 

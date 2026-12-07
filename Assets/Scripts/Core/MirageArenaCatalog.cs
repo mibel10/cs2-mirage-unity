@@ -41,7 +41,7 @@ namespace CS2Prototype.Core
             }
         }
 
-        public static bool IsLocalArena(string mapId) => Array.IndexOf(Ids, mapId) >= 0;
+        public static bool IsLocalArena(string mapId) => mapId == MirageReactorMap.MapId || Array.IndexOf(Ids, mapId) >= 0;
         public static MapDefinition[] Extend(MapDefinition[] original, Transform parent)
         {
             if (original == null || original.Length == 0 || original[0] == null) return original;
@@ -77,6 +77,7 @@ namespace CS2Prototype.Core
 
         public static void EnsureBuilt(MapDefinition def)
         {
+            if (def != null && def.TryGetComponent<MirageReactorMap>(out var reactor)) reactor.EnsureBuilt();
             if (def != null && def.TryGetComponent<MirageArenaCatalog>(out var arena))
                 arena.Build();
         }

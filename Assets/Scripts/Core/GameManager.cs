@@ -217,7 +217,7 @@ namespace CS2Prototype.Core
 
             if (maps != null && maps.Length > 0)
             {
-                maps = MirageArenaCatalog.Extend(maps, maps[0] != null ? maps[0].transform.parent : null);
+                maps = MirageReactorMap.Append(MirageArenaCatalog.Extend(maps, maps[0] != null ? maps[0].transform.parent : null));
                 SelectMap(0);
             }
 

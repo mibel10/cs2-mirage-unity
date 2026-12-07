@@ -13,6 +13,7 @@ namespace CS2Prototype.Core
 
         [Tooltip("Playable world X/Z footprint for the full-map radar. Leave empty for defaults.")]
         public Rect radarBounds;
+        public float radarDeckHeight = 2.35f;
         internal Rect RadarWorldBounds
         {
             get

@@ -11,6 +11,7 @@ namespace CS2Prototype.UI
             "doca9" => "Com a maré alta, usa as docas laterais para contornar o túnel.",
             "prisma" => "Ativa a segunda placa em até 12 segundos para alternar as diagonais.",
             "horizonte" => "O vagão serve de cobertura móvel e para se alguém estiver no trilho.",
+            "reactor" => "A fica no andar superior; B embaixo. Use a rampa ou Secreto para girar. A ventilação exige agachar.",
             "training" => "No treino, alterna os utilitários para praticar antes das rodadas.",
             "vertigo" => "Confere o radar quando trocar de nível.",
             "cache" => "Acompanha o radar e espera teu time antes de avançar.",
@@ -30,6 +31,7 @@ namespace CS2Prototype.UI
             if(id=="prisma"){sky=new Color32(66,62,117,255);hot=new Color32(234,140,183,255);}
             if(id=="horizonte"){sky=new Color32(117,63,55,255);hot=new Color32(255,199,118,255);}
             if(id=="training"){sky=new Color32(72,99,78,255);hot=new Color32(175,213,118,255);}
+            if(id=="reactor"){sky=new Color32(64,111,138,255);hot=new Color32(237,173,60,255);}
             for(int y=0;y<h;y++)
             {
                 Color32 c=Color32.Lerp(dark,sky,y/(float)h);
@@ -61,6 +63,13 @@ namespace CS2Prototype.UI
             Disc(495,243,52,Color32.Lerp(sky,hot,.53f));
             switch(id)
             {
+                case "reactor":
+                    Rect(306,95,264,135,mid);Rect(321,105,233,110,new Color32(90,128,147,255));
+                    Rect(342,114,183,70,dark);Rect(356,115,26,58,new Color32(163,65,53,255));Rect(440,115,26,58,new Color32(163,65,53,255));
+                    Rect(315,220,245,9,hot);Line(320,229,372,260,5,dark);Line(372,260,514,260,5,dark);Line(514,260,563,229,5,dark);
+                    Rect(578,95,38,122,new Color32(133,168,181,255));Disc(597,215,19,new Color32(180,204,211,255));
+                    Line(290,94,618,94,3,hot);Rect(519,126,12,76,hot);
+                    break;
                 case "astrolabio":
                     Rect(330,84,220,69,mid); Disc(443,151,100,mid); Rect(332,102,218,43,mid);
                     Line(386,154,505,229,7,dark); Line(398,161,507,230,3,hot);
