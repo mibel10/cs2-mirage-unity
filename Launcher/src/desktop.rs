@@ -389,7 +389,7 @@ impl State {
                 Ok(child) => {
                     self.child = Some(child);
                     self.status = if protected {
-                        "Inicializador EAC aberto. A sala confirma a proteção."
+                        "Conectando à Epic. Se o navegador abrir, conclua o login por lá."
                     } else {
                         "Jogo iniciado no modo aberto."
                     }

@@ -8,14 +8,24 @@ namespace CS2Prototype.Multiplayer
     /// <summary>A mode preference, not proof of protection. Admission requires the SDK.</summary>
     public static class MirageMatchPoolSelection
     {
-        public static MirageMatchPool Current { get; } = Parse(Environment.GetCommandLineArgs());
+        public static MirageMatchPool Current { get; } = Parse(Environment.GetCommandLineArgs(),
+            string.Equals(Environment.GetEnvironmentVariable("MIRAGE_EPIC_LOGIN_ON_LAUNCH"), "1", StringComparison.Ordinal));
 
-        public static MirageMatchPool Parse(IEnumerable<string> args)
+        public static MirageMatchPool Parse(IEnumerable<string> args) => Parse(args, false);
+
+        private static MirageMatchPool Parse(IEnumerable<string> args, bool launcherPrefersProtected)
         {
+            bool explicitOpen = false;
             foreach (string arg in args)
+            {
                 if (string.Equals(arg, "--match-pool=protected", StringComparison.OrdinalIgnoreCase))
                     return MirageMatchPool.Protected;
-            return MirageMatchPool.Open;
+                if (string.Equals(arg, "--match-pool=open", StringComparison.OrdinalIgnoreCase))
+                    explicitOpen = true;
+            }
+            // Fallback for bootstrapper versions that do not forward arguments.
+            // This still selects a UI route only; it is not an attestation.
+            return !explicitOpen && launcherPrefersProtected ? MirageMatchPool.Protected : MirageMatchPool.Open;
         }
 
     }
@@ -47,9 +57,19 @@ namespace CS2Prototype.Multiplayer
         void StopServer();
     }
 
+    public enum MirageEpicSignIn { NotRequested, Waiting, SignedIn, Failed }
+
     public static class MirageEacRuntime
     {
         public static IMirageEacProvider Provider { get; set; }
+        public static MirageEpicSignIn EpicSignIn { get; internal set; }
+        public static string AccountStatusText => EpicSignIn switch
+        {
+            MirageEpicSignIn.Waiting => "Conectando à Epic. Se o navegador abrir, conclua o login por lá.",
+            MirageEpicSignIn.SignedIn => "Conta Epic conectada. A proteção EAC é confirmada na sala.",
+            MirageEpicSignIn.Failed => "Login Epic não concluído. Feche o jogo e tente novamente pelo launcher.",
+            _ => null
+        };
     }
 
     /// <summary>Ordered, bounded delivery for opaque SDK packets on the legacy datagram channel.</summary>

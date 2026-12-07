@@ -16,4 +16,6 @@ age -d -i .\mirage-eac-key.txt -o .\Mirage-Windows-EAC.zip .\Mirage-Windows-EAC-
 Expand-Archive .\Mirage-Windows-EAC.zip -DestinationPath .\Mirage-Windows-EAC
 ```
 
-O pacote ainda é **de teste**, não uma release. Na máquina de teste, instale o serviço com `Install-MirageEac.ps1` como administrador se ainda não estiver instalado, depois abra **Jogar protegido (EAC)** pelo launcher. Uma build bem-sucedida não substitui o teste com duas contas no Relay.
+O pacote ainda é **de teste**, não uma release. Na máquina de teste, instale o serviço com `Install-MirageEac.ps1` como administrador se ainda não estiver instalado, depois abra **Entrar com Epic e jogar** pelo launcher. Uma build bem-sucedida não substitui o teste com duas contas no Relay.
+
+O botão já inicia o login. Se a sessão Epic estiver salva pelo SDK, o jogo a reutiliza; senão, conclua pelo navegador oficial. O jogo continua verificando a proteção na sala e o modo aberto não pede conta Epic.

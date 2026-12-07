@@ -145,6 +145,7 @@ namespace CS2Prototype.UI
         private int _selectedMapIndex = 0;
         private string _selectedOnlineTeam = "CT";
         private bool _inMainMenu = true;
+        private MirageEpicSignIn _lastEpicSignIn;
         private bool _isPaused;
         private float _orbitAngle;
         private GameAction? _listeningAction;
@@ -197,6 +198,8 @@ namespace CS2Prototype.UI
                     Cursor.lockState = CursorLockMode.None;
                     Cursor.visible = true;
                 }
+                if (onlineTabPanel != null && onlineTabPanel.activeInHierarchy && _lastEpicSignIn != MirageEacRuntime.EpicSignIn)
+                    UpdateEpicSignInUi();
                 AnimateMenuCamera();
                 return;
             }
@@ -659,6 +662,7 @@ namespace CS2Prototype.UI
                     SetBtnText(joinOnlineBtn, OnlineMultiplayerManager.Instance?.IsConnecting == true ? "CANCELAR CONEXÃO" : "ENTRAR EM SALA EAC");
                 if (onlineStatusText != null)
                     onlineStatusText.text = "Relay protegido (1v1): crie uma sala ou cole o código do outro jogador.";
+                UpdateEpicSignInUi();
             }
 
             SetTabHighlight(tabPlayBtn, idx == 0);
@@ -666,6 +670,25 @@ namespace CS2Prototype.UI
             SetTabHighlight(tabSettingsBtn, idx == 2);
             SetTabHighlight(tabControlsBtn, idx == 3);
             SetTabHighlight(tabOnlineBtn, idx == 4);
+        }
+
+        private void UpdateEpicSignInUi()
+        {
+            _lastEpicSignIn = MirageEacRuntime.EpicSignIn;
+            if (_lastEpicSignIn == MirageEpicSignIn.NotRequested) return;
+            bool ready = _lastEpicSignIn == MirageEpicSignIn.SignedIn;
+            if (hostOnlineBtn != null) hostOnlineBtn.interactable = ready;
+            if (joinOnlineBtn != null) joinOnlineBtn.interactable = ready;
+            if (onlineStatusText != null) onlineStatusText.text = MirageEacRuntime.AccountStatusText;
+        }
+
+        private bool AwaitingLauncherSignIn()
+        {
+            var state = MirageEacRuntime.EpicSignIn;
+            if (MirageMatchPoolSelection.Current != MirageMatchPool.Protected ||
+                state == MirageEpicSignIn.SignedIn || state == MirageEpicSignIn.NotRequested) return false;
+            UpdateEpicSignInUi();
+            return true;
         }
 
         private void OnDestroy()
@@ -683,6 +706,7 @@ namespace CS2Prototype.UI
         private void OnHostOnlineClicked()
         {
             PlayClick();
+            if (AwaitingLauncherSignIn()) return;
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
             if (net == null) return;
 
@@ -711,6 +735,7 @@ namespace CS2Prototype.UI
         private void OnJoinOnlineClicked()
         {
             PlayClick();
+            if (AwaitingLauncherSignIn()) return;
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
             if (net == null) return;
 

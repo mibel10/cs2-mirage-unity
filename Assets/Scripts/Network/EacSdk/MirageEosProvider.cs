@@ -73,6 +73,10 @@ namespace CS2Prototype.Network.EacSdk
         private bool _refreshInFlight;
         private double _refreshDeadline;
         private const double RefreshTimeoutSeconds = 35;
+        private const double AccountSignInTimeoutSeconds = 120;
+        private bool _launcherSignIn, _accountInFlight, _restoreBackground, _previousRunInBackground;
+        private int _accountSequence;
+        private double _accountDeadline;
 
         public bool ClientReady => _clientActive && !_clientInvalid && !_faulted;
         public string ClientFailureMessage { get; private set; }
@@ -102,6 +106,22 @@ namespace CS2Prototype.Network.EacSdk
             var node = new GameObject("Mirage EOS Anti-Cheat");
             DontDestroyOnLoad(node);
             MirageEacRuntime.Provider = node.AddComponent<MirageEosProvider>();
+        }
+
+        private void Start()
+        {
+            _launcherSignIn = Application.platform == RuntimePlatform.WindowsPlayer && !IsDedicated() &&
+                MirageMatchPoolSelection.Current == MirageMatchPool.Protected &&
+                (Array.Exists(Environment.GetCommandLineArgs(), a => a == "--epic-login-on-launch") ||
+                 Environment.GetEnvironmentVariable("MIRAGE_EPIC_LOGIN_ON_LAUNCH") == "1");
+            if (!_launcherSignIn) return;
+            MirageEacRuntime.EpicSignIn = MirageEpicSignIn.Waiting;
+            if (!EnsurePlatform(false) || (_auth = _platform.GetAuthInterface()) == null)
+            {
+                MirageEacRuntime.EpicSignIn = MirageEpicSignIn.Failed;
+                return;
+            }
+            BeginAccountLogin(true);
         }
 
         private static bool IsDedicated() =>
@@ -225,23 +245,78 @@ namespace CS2Prototype.Network.EacSdk
                 return _clientStarting || ClientReady;
             }
 
+            if (_launcherSignIn)
+            {
+                if (_accountInFlight) return true;
+                MirageEacRuntime.EpicSignIn = MirageEpicSignIn.Failed;
+                ClientFailed("login Epic", Result.InvalidUser);
+                return false;
+            }
+
+            if (!_accountInFlight) BeginAccountLogin(false);
+            return true;
+        }
+
+        // The launcher's button requests the flow; the supported EOS client handles the browser
+        // and persistent session. No passwords or tokens travel in arguments, env or files we own.
+        private void BeginAccountLogin(bool tryPersistent)
+        {
+            _accountInFlight = true;
+            // Keep EOS callbacks ticking while the Epic browser is in front of Unity.
+            _previousRunInBackground = Application.runInBackground;
+            _restoreBackground = true;
+            Application.runInBackground = true;
+            int sequence = ++_accountSequence;
+            _accountDeadline = Time.realtimeSinceStartupAsDouble + AccountSignInTimeoutSeconds;
+            DispatchAccountLogin(sequence, tryPersistent);
+        }
+
+        private void DispatchAccountLogin(int sequence, bool persistent)
+        {
             var options = new Auth.LoginOptions
             {
-                Credentials = new Auth.Credentials { Type = Auth.LoginCredentialType.AccountPortal },
+                Credentials = new Auth.Credentials
+                {
+                    Type = persistent ? Auth.LoginCredentialType.PersistentAuth : Auth.LoginCredentialType.AccountPortal
+                },
                 ScopeFlags = Auth.AuthScopeFlags.BasicProfile
             };
             _auth.Login(ref options, null, (ref Auth.LoginCallbackInfo data) =>
             {
-                if (attempt != _attempt) return;
-                if (data.ResultCode != Result.Success)
+                if (!_accountInFlight || sequence != _accountSequence) return;
+                if (persistent && data.ResultCode != Result.Success)
                 {
-                    ClientFailed("login Epic", data.ResultCode);
+                    DispatchAccountLogin(sequence, false);
                     return;
                 }
+                if (data.ResultCode != Result.Success || data.LocalUserId == null)
+                {
+                    FinishAccountLoginFailure(data.ResultCode);
+                    return;
+                }
+                _accountInFlight = false;
+                RestoreBackground();
                 _epicAccount = data.LocalUserId;
-                LoginConnect(attempt, false);
+                if (_launcherSignIn) MirageEacRuntime.EpicSignIn = MirageEpicSignIn.SignedIn;
+                if (_clientStarting) LoginConnect(_attempt, false);
             });
-            return true;
+        }
+
+        private void RestoreBackground()
+        {
+            if (!_restoreBackground) return;
+            _restoreBackground = false;
+            Application.runInBackground = _previousRunInBackground;
+        }
+
+        private void FinishAccountLoginFailure(Result result)
+        {
+            _accountInFlight = false;
+            RestoreBackground();
+            ++_accountSequence;
+            if (_launcherSignIn) MirageEacRuntime.EpicSignIn = MirageEpicSignIn.Failed;
+            if (_clientStarting) ClientFailed("login Epic", result);
+            else Debug.LogWarning("EOS: login Epic não concluído (" + result + ").");
         }
 
         private void LoginConnect(int attempt, bool refresh)
@@ -357,7 +432,7 @@ namespace CS2Prototype.Network.EacSdk
         private void ClientFailed(string operation, Result error)
         {
             ClientFailureMessage = operation == "login Epic"
-                ? "Não foi possível autenticar sua conta Epic. Confira a conexão e tente entrar novamente."
+                ? (MirageEacRuntime.AccountStatusText ?? "Não foi possível autenticar sua conta Epic. Confira a conexão e tente entrar novamente.")
                 : "O Easy Anti-Cheat não pôde validar a sessão. Reinicie pelo modo protegido.";
             _clientInvalid = true;
             _clientStarting = false;
@@ -577,11 +652,14 @@ namespace CS2Prototype.Network.EacSdk
                 if (!_serverPlatform)
                     ClientFailureMessage = "O serviço do Easy Anti-Cheat parou de responder. Reinicie o jogo.";
                 Debug.LogWarning("EOS/EAC: callback interrompido: " + error.GetType().Name);
+                if (_accountInFlight) FinishAccountLoginFailure(Result.UnexpectedError);
                 var affected = new List<Peer>(_byConnection.Values);
                 StopServer();
                 StopClient();
                 foreach (var peer in affected) PeerProtectionChanged?.Invoke(peer.ConnectionId, false);
             }
+            if (_accountInFlight && Time.realtimeSinceStartupAsDouble >= _accountDeadline)
+                FinishAccountLoginFailure(Result.TimedOut);
             if (_refreshInFlight && Time.realtimeSinceStartupAsDouble >= _refreshDeadline)
                 ClientFailed("tempo limite da renovação EOS", Result.TimedOut);
             if (_stopClientAfterTick) StopClient();
@@ -589,7 +667,14 @@ namespace CS2Prototype.Network.EacSdk
 
         private void OnDestroy()
         {
-            if (ReferenceEquals(MirageEacRuntime.Provider, this)) MirageEacRuntime.Provider = null;
+            _accountInFlight = false;
+            RestoreBackground();
+            ++_accountSequence;
+            if (ReferenceEquals(MirageEacRuntime.Provider, this))
+            {
+                MirageEacRuntime.Provider = null;
+                MirageEacRuntime.EpicSignIn = MirageEpicSignIn.NotRequested;
+            }
             StopServer();
             StopClient();
             if (_platform != null) _platform.Release();

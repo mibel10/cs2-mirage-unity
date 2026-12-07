@@ -52,6 +52,10 @@ pub fn prepare(root: &Path, pool: MatchPool) -> Result<Command, String> {
     };
     let mut command = Command::new(executable);
     command.current_dir(root).arg(pool.game_arg());
+    command.env_remove("MIRAGE_EPIC_LOGIN_ON_LAUNCH");
+    if pool == MatchPool::Protected {
+        command.arg("--epic-login-on-launch").env("MIRAGE_EPIC_LOGIN_ON_LAUNCH", "1");
+    }
     Ok(command)
 }
 
@@ -162,6 +166,7 @@ mod tests {
             command.get_args().collect::<Vec<_>>(),
             ["--match-pool=open"]
         );
+        assert!(command.get_envs().any(|(key, value)| key == "MIRAGE_EPIC_LOGIN_ON_LAUNCH" && value.is_none()));
     }
 
     #[test]
@@ -178,8 +183,9 @@ mod tests {
         assert_eq!(command.get_current_dir(), Some(install.0.as_path()));
         assert_eq!(
             command.get_args().collect::<Vec<_>>(),
-            ["--match-pool=protected"]
+            ["--match-pool=protected", "--epic-login-on-launch"]
         );
+        assert!(command.get_envs().any(|(key, value)| key == "MIRAGE_EPIC_LOGIN_ON_LAUNCH" && value.is_some_and(|v| v == "1")));
     }
 
     #[test]
