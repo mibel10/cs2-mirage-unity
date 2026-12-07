@@ -27,6 +27,33 @@ fn click(ui: &MirageWindow, x: f32, y: f32) {
     slint::platform::update_timers_and_animations();
 }
 
+fn click_button(ui: &MirageWindow, label: &str) {
+    // Slint is pinned to 1.15.1. Keep its internal item-query API confined to this
+    // test; deliver real pointer events instead of bypassing enabled/click routing.
+    use slint::private_unstable_api::re_exports::{AccessibleRole, AccessibleStringProperty, WindowInner};
+    let mut pending = vec![WindowInner::from_pub(ui.window()).window_item_rc().unwrap()];
+    let mut positions = Vec::new();
+    while let Some(item) = pending.pop() {
+        if let Some(child) = item.first_child() { pending.push(child); }
+        if let Some(sibling) = item.next_sibling() { pending.push(sibling); }
+        if item.accessible_role() == AccessibleRole::Button && item.is_visible() &&
+            item.accessible_string_property(AccessibleStringProperty::Label).as_deref() == Some(label) {
+            let rect = item.geometry();
+            assert!(rect.size.width > 0.0 && rect.size.height > 0.0, "button {label:?} must have a clickable area");
+            let center = item.map_to_window(rect.center());
+            positions.push(LogicalPosition::new(center.x, center.y));
+        }
+    }
+    assert_eq!(positions.len(), 1, "expected one visible button {label:?}");
+    let position = positions[0];
+    let size = ui.window().size();
+    let scale = ui.window().scale_factor();
+    assert!(position.x >= 0.0 && position.y >= 0.0 &&
+        position.x < size.width as f32 / scale && position.y < size.height as f32 / scale,
+        "button {label:?} must be inside the window");
+    click(ui, position.x, position.y);
+}
+
 fn render(window: &MinimalSoftwareWindow, width: usize, height: usize, name: &str) {
     let mut pixels = vec![Rgb8Pixel::default(); width * height];
     assert!(window.draw_if_needed(|renderer| {
@@ -55,7 +82,7 @@ fn home_downloads_and_settings_render_and_route_actions() {
     window.set_size(PhysicalSize::new(1180, 820));
     ui.set_status_text("Catálogo atualizado.".into());
     ui.set_installed_label("Não instalado".into());
-    ui.set_release_label("v0.2.0   •   420 MB".into());
+    ui.set_release_label("v0.3.0   •   420 MB".into());
     ui.set_release_notes("Ajustes de jogabilidade e iluminação em Mirage.".into());
     ui.set_folder_entry("C:\\Games\\Mirage".into());
     ui.set_can_install(false);
@@ -75,40 +102,60 @@ fn home_downloads_and_settings_render_and_route_actions() {
     let count = Rc::new(Cell::new(0));
     let called = count.clone();
     ui.on_install_game(move || called.set(called.get() + 1));
+    let eac_folder_count = Rc::new(Cell::new(0));
+    let called = eac_folder_count.clone();
+    ui.on_open_eac_folder(move || called.set(called.get() + 1));
     ui.show().unwrap();
-    render(&window, 1180, 820, "mirage-home");
-    ui.set_can_play(true);
-    for y in (300..560).step_by(5) { click(&ui, 980., y as f32); }
-    assert_eq!(protected_play_count.get(), 0);
-    assert_eq!(open_play_count.get(), 0);
-    ui.set_protected_preflight_label("Arquivos prontos; sessão não confirmada".into());
-    ui.set_can_protected(true);
-    for y in (300..560).step_by(5) {
-        click(&ui, 980., y as f32);
-        if protected_play_count.get() > 0 { break; }
+    for (width, height, scale) in [(1180, 820, 1.0), (880, 700, 1.0), (1760, 1400, 2.0)] {
+        ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        window.set_size(PhysicalSize::new(width, height));
+        ui.set_page(0);
+        ui.set_show_eac_folder(false);
+        ui.set_protected_preflight_label("Pacote protegido pendente".into());
+        ui.set_can_play(true);
+        ui.set_can_protected(false);
+        render(&window, width as usize, height as usize, &format!("mirage-home-{width}-{scale}dpi"));
+        let open_before = open_play_count.get();
+        let protected_before = protected_play_count.get();
+        click_button(&ui, "ABRIR COM EAC");
+        assert_eq!(protected_play_count.get(), protected_before, "disabled EAC must not launch");
+        assert_eq!(open_play_count.get(), open_before, "disabled EAC must not fall back to open play");
+        click_button(&ui, "JOGAR ABERTO");
+        assert_eq!(open_play_count.get(), open_before + 1);
+        assert_eq!(protected_play_count.get(), protected_before);
+
+        ui.set_protected_preflight_label("Arquivos prontos; sessão não confirmada".into());
+        ui.set_can_protected(true);
+        ui.set_show_eac_folder(true);
+        render(&window, width as usize, height as usize, &format!("mirage-eac-{width}-{scale}dpi"));
+        click_button(&ui, "ABRIR COM EAC");
+        assert_eq!(protected_play_count.get(), protected_before + 1, "one EAC click must launch once");
+        assert_eq!(open_play_count.get(), open_before + 1, "EAC must not route to open play");
+        let folders_before = eac_folder_count.get();
+        click_button(&ui, "Pasta EAC");
+        assert_eq!(eac_folder_count.get(), folders_before + 1);
+        assert_eq!(protected_play_count.get(), protected_before + 1, "opening the EAC folder must not launch");
+
+        ui.set_can_play(false);
+        ui.set_can_protected(false);
+        click_button(&ui, "JOGAR ABERTO");
+        click_button(&ui, "ABRIR COM EAC");
+        assert_eq!(open_play_count.get(), open_before + 1);
+        assert_eq!(protected_play_count.get(), protected_before + 1);
     }
-    assert_eq!(protected_play_count.get(), 1);
-    assert_eq!(open_play_count.get(), 0);
-    ui.set_can_protected(false);
-    ui.set_can_play(false);
+    ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
+    window.set_size(PhysicalSize::new(1180, 820));
     for (page, name) in [(1, "mirage-downloads"), (2, "mirage-settings"), (3, "mirage-about"), (4, "mirage-activity")] {
         ui.set_page(page);
         render(&window, 1180, 820, name);
     }
     ui.set_page(1);
     ui.set_can_install(true);
-    // Click each point only until the install action has fired.
-    for y in (200..620).step_by(5) {
-        click(&ui, 265., y as f32);
-        if count.get() > 0 {
-            break;
-        }
-    }
+    render(&window, 1180, 820, "mirage-downloads-ready");
+    click_button(&ui, "Instalar");
     assert_eq!(count.get(), 1);
     ui.set_can_install(false);
-    for y in (200..620).step_by(5) {
-        click(&ui, 265., y as f32);
-    }
+    click_button(&ui, "Instalar");
     assert_eq!(count.get(), 1);
     window.set_size(PhysicalSize::new(880, 700));
     ui.set_page(0);
