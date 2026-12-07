@@ -60,6 +60,17 @@ namespace CS2Prototype.UI
                 GameSettingsManager.CycleTeamMarkerRange();
                 RefreshExtras();
             });
+            Text netLabel = null;
+            void RefreshNet() => netLabel.text = PlayerPrefs.GetInt(HUDController.NetPanelPreference, 0) == 0
+                ? "DIAGNÓSTICO DE REDE: NÃO" : "DIAGNÓSTICO DE REDE: SIM";
+            netLabel = Button(panel, "MirageNetworkDiagnostics", font, new Vector2(955, -592), new Vector2(250, 42), () =>
+            {
+                int next = PlayerPrefs.GetInt(HUDController.NetPanelPreference, 0) == 0 ? 1 : 0;
+                PlayerPrefs.SetInt(HUDController.NetPanelPreference, next);
+                PlayerPrefs.Save();
+                RefreshNet();
+            });
+            RefreshNet();
             RefreshExtras();
         }
 

@@ -619,6 +619,16 @@ namespace CS2Prototype.UI
 
         private GameObject _mapCatalog;
         private Button _mapCatalogOpener, _mapCatalogBack;
+        private RawImage _mapCatalogPreview;
+        private Text _mapCatalogCaption;
+        private int _mapBeforeCatalog;
+        private bool _catalogApply, _catalogOnline;
+        internal void ShowArenaCapture(Texture image)
+        {
+            if (_mapCatalogPreview == null) return;
+            _mapCatalogPreview.texture = image;
+            _mapCatalogPreview.enabled = image != null;
+        }
         private Text _offlineMapLabel, _relayArenaLabel;
         internal bool IsMapCatalogOpen => _mapCatalog != null && _mapCatalog.activeInHierarchy;
 
@@ -665,7 +675,8 @@ namespace CS2Prototype.UI
             label.rectTransform.anchorMax = Vector2.one;
             label.rectTransform.offsetMin = new Vector2(5, 0);
             label.rectTransform.offsetMax = new Vector2(-5, 0);
-            label.font = playMapNameText.font;
+            label.font = playMapNameText?.font ?? onlineStatusText?.font
+                ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             label.fontSize = 17;
             label.resizeTextForBestFit = true;
             label.resizeTextMinSize = 12;
@@ -682,6 +693,12 @@ namespace CS2Prototype.UI
             if (_mapCatalog == null) return;
             GameObject old = _mapCatalog;
             _mapCatalog = null;
+            _mapCatalogPreview = null;
+            _mapCatalogCaption = null;
+            var net = OnlineMultiplayerManager.Instance;
+            if (!_catalogApply && _mapBeforeCatalog != _selectedMapIndex &&
+                (!_catalogOnline || net == null || (!net.IsConnecting && !net.IsOnlineActive)))
+                SelectMap(_mapBeforeCatalog);
             old.SetActive(false);
             Destroy(old);
             if (_mapCatalogOpener != null && _mapCatalogOpener.gameObject.activeInHierarchy)
@@ -695,6 +712,9 @@ namespace CS2Prototype.UI
             if (online && net != null && (net.IsConnecting || net.IsOnlineActive)) return;
             CloseMapCatalog();
             _mapCatalogOpener = opener;
+            _mapBeforeCatalog = _selectedMapIndex;
+            _catalogApply = false;
+            _catalogOnline = online;
             _mapCatalog = new GameObject("Todos os mapas", typeof(RectTransform), typeof(Image));
             var root = (RectTransform)_mapCatalog.transform;
             root.SetParent(mainMenuRoot.transform, false);
@@ -703,6 +723,37 @@ namespace CS2Prototype.UI
             root.anchorMax = Vector2.one;
             root.offsetMin = root.offsetMax = Vector2.zero;
             _mapCatalog.GetComponent<Image>().color = new Color32(17, 27, 38, 252);
+
+            var previewFrame = new GameObject("Quadro da captura da arena", typeof(RectTransform));
+            var frameBounds = (RectTransform)previewFrame.transform;
+            frameBounds.SetParent(root, false);
+            frameBounds.anchorMin = new Vector2(.55f, .41f);
+            frameBounds.anchorMax = new Vector2(.87f, .73f);
+            frameBounds.offsetMin = frameBounds.offsetMax = Vector2.zero;
+            var preview = new GameObject("Captura feita na arena", typeof(RectTransform), typeof(RawImage));
+            preview.transform.SetParent(frameBounds, false);
+            _mapCatalogPreview = preview.GetComponent<RawImage>();
+            _mapCatalogPreview.raycastTarget = false;
+            _mapCatalogPreview.enabled = false;
+            var fit = preview.AddComponent<AspectRatioFitter>();
+            fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+            fit.aspectRatio = 16f / 9f;
+            var frame = new GameObject("Ficha da arena", typeof(RectTransform), typeof(Text));
+            var title = (RectTransform)frame.transform;
+            title.SetParent(root, false);
+            title.anchorMin = new Vector2(.56f, .24f);
+            title.anchorMax = new Vector2(.87f, .38f);
+            title.offsetMin = title.offsetMax = Vector2.zero;
+            _mapCatalogCaption = frame.GetComponent<Text>();
+            _mapCatalogCaption.font = playMapNameText.font;
+            _mapCatalogCaption.fontSize = 18;
+            _mapCatalogCaption.resizeTextForBestFit = true;
+            _mapCatalogCaption.resizeTextMinSize = 11;
+            _mapCatalogCaption.resizeTextMaxSize = 18;
+            _mapCatalogCaption.alignment = TextAnchor.UpperCenter;
+            _mapCatalogCaption.color = Color.white;
+            _mapCatalogCaption.raycastTarget = false;
+            RefreshArenaCaption(_gameManager.ActiveMap);
 
             int visible = 0;
             var buttons = new System.Collections.Generic.List<Button>(8);
@@ -713,8 +764,8 @@ namespace CS2Prototype.UI
                 int index = i;
                 float x = visible % 2 == 0 ? -.5f : .5f;
                 Button row = CreateMapCatalogButton(root, "Map-" + map.mapId, map.displayName,
-                    new Vector2(.5f, .5f), new Vector2(.5f, .5f),
-                    new Vector2(x * 245, 96 - (visible / 2) * 54), new Vector2(227, 46));
+                    new Vector2(.29f, .53f), new Vector2(.5f, .5f),
+                    new Vector2(x * 167, 96 - (visible / 2) * 54), new Vector2(157, 46));
                 if (i == _selectedMapIndex) row.image.color = new Color32(87, 71, 39, 255);
                 row.onClick.AddListener(() =>
                 {
@@ -726,14 +777,18 @@ namespace CS2Prototype.UI
                     }
                     PlayClick();
                     SelectMap(index);
-                    CloseMapCatalog();
+                    RefreshArenaCaption(_gameManager.ActiveMap);
                 });
                 buttons.Add(row);
                 visible++;
             }
-            _mapCatalogBack = CreateMapCatalogButton(root, "Fechar", $"VOLTAR · {visible} MAPAS",
-                new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(0, -137), new Vector2(227, 44));
+            _mapCatalogBack = CreateMapCatalogButton(root, "Fechar", "VOLTAR",
+                new Vector2(.29f, .53f), new Vector2(.5f, .5f), new Vector2(-82f, -126), new Vector2(157, 44));
             _mapCatalogBack.onClick.AddListener(CloseMapCatalog);
+            var confirm = CreateMapCatalogButton(root, "Confirmar arena", "USAR ESTE MAPA",
+                new Vector2(.29f, .53f), new Vector2(.5f, .5f), new Vector2(82f, -126), new Vector2(157, 44));
+            confirm.onClick.AddListener(() => { _catalogApply = true; CloseMapCatalog(); });
+            buttons.Add(confirm);
             buttons.Add(_mapCatalogBack);
             // Prevent controller navigation from escaping through the overlay to background buttons.
             for (int i = 0; i < buttons.Count; i++)
@@ -747,6 +802,20 @@ namespace CS2Prototype.UI
                 buttons[i].navigation = nav;
             }
             if (buttons.Count > 0) buttons[0].Select();
+        }
+
+        private void RefreshArenaCaption(MapDefinition map)
+        {
+            if (_mapCatalogCaption == null || map == null) return;
+            string modes = _catalogOnline
+                ? MirageMatchPoolSelection.Current == MirageMatchPool.Protected ? "RELAY PROTEGIDO" : "RELAY ABERTO"
+                : "COMPETITIVO  ·  WINGMAN  ·  MATA-MATA";
+            _mapCatalogCaption.text = map.displayName + "\n" + modes + "\n" + map.subtitle;
+            if (_mapCatalogPreview != null)
+            {
+                _mapCatalogPreview.texture = null;
+                _mapCatalogPreview.enabled = false;
+            }
         }
 
         private void SelectMap(int index)
@@ -792,6 +861,7 @@ namespace CS2Prototype.UI
             if (skinsTabPanel != null) skinsTabPanel.SetActive(idx == 1);
             if (settingsTabPanel != null) settingsTabPanel.SetActive(idx == 2);
             if (controlsTabPanel != null) controlsTabPanel.SetActive(idx == 3);
+            if (idx != 4) _customRoomBrowser?.Hide();
             if (onlineTabPanel != null) onlineTabPanel.SetActive(idx == 4);
             if (idx == 4 && MirageMatchPoolSelection.Current == MirageMatchPool.Protected)
             {
@@ -848,6 +918,11 @@ namespace CS2Prototype.UI
         private void OnHostOnlineClicked()
         {
             PlayClick();
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Open && _customRoomBrowser != null)
+            {
+                _customRoomBrowser.Show();
+                return;
+            }
             if (AwaitingLauncherSignIn()) return;
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
             if (net == null) return;
@@ -1005,8 +1080,21 @@ namespace CS2Prototype.UI
         }
 
         #region UGS Lobby Integration
+        private CustomRoomBrowserPanel _customRoomBrowser;
+
         private void BindUgsLobbyUi()
         {
+            if (onlineTabPanel != null && MirageMatchPoolSelection.Current == MirageMatchPool.Open)
+            {
+                Font font = onlineStatusText?.font ?? playMapNameText?.font;
+                _customRoomBrowser = CustomRoomBrowserPanel.Mount(onlineTabPanel.transform, font,
+                    GetOnlinePlayerName, GetSelectedOnlineTeam, GetSelectedMapId,
+                    () => _gameManager?.ActiveMap?.displayName ?? "Mirage", button => OpenMapCatalog(button, true));
+                Button browse = CreateMapCatalogButton(onlineTabPanel.transform, "BrowseRooms",
+                    "SALAS PERSONALIZADAS", new Vector2(0, 1), new Vector2(0, 1),
+                    new Vector2(21, -16), new Vector2(226, 40));
+                browse.onClick.AddListener(() => { PlayClick(); _customRoomBrowser.Show(); });
+            }
             if (ugsCreateRoomBtn != null)
             {
                 ugsCreateRoomBtn.onClick.RemoveListener(OnUgsCreateRoomClicked);

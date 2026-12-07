@@ -19,6 +19,7 @@ namespace CS2Prototype.Multiplayer
         {
             _relayGameplayPeerCapable = false;
             _hostGameplayReportId = _lastGameplayReportId = 0;
+            ResetSmokeShots();
         }
 
         // Open sessions are isolated by a Unity Relay channel. Protected sessions also require the
@@ -32,6 +33,7 @@ namespace CS2Prototype.Multiplayer
                     _relayGameplayPeerCapable = true;
                 return true;
             }
+            if (ReadSmokeShotPacket(sender, p, command)) return true;
             if (command != "UTIL_REQ" && command != "UTIL_FX" && command != "UTIL_IMPACT" &&
                 command != "UTIL_LAUNCH" && command != "ARENA_STATE" && command != "HP_APPLIED") return false;
             if (!SupportsHostGameplaySync ||

@@ -62,15 +62,24 @@ namespace CS2Prototype.AI
         private float _reactionSeconds = .35f, _scanSeconds = .12f;
         private int _routeOffset = 1;
         private Transform _routingWaypoint;
+        private int _previousWaypointIndex = -1;
+        private Transform _defusePlanSite;
+        private bool _defuseEscort;
+        private Transform _defusePost;
+        private enum FightMove { Advance, Hold, Retreat, Strafe }
+        private FightMove _fightMove;
+        private float _nextFightDecision;
+        private bool _lowHealthRetreated;
         private float _nextRouteEvaluation;
         private PlantedBomb _objective;
         private float _nextObjectiveLookup;
 
         internal static float ReactionSeconds(float fireInterval, int profile)
         {
-            float difficulty = Mathf.InverseLerp(.29f, .85f, fireInterval);
-            float variation = (Mathf.Abs(profile % 5) - 2) * .035f;
-            return Mathf.Lerp(.20f, .57f, difficulty) + variation;
+            float interval = float.IsNaN(fireInterval) || float.IsInfinity(fireInterval) ? .52f : fireInterval;
+            float difficulty = Mathf.InverseLerp(.29f, .85f, interval);
+            float variation = (Mathf.Abs(profile % 5) - 2) * .025f;
+            return Mathf.Clamp(Mathf.Lerp(.21f, .65f, difficulty) + variation, .16f, .70f);
         }
 
         public void Initialize(string botName, Transform[] waypoints, Transform playerTarget, bool freeForAll = false)
@@ -85,6 +94,10 @@ namespace CS2Prototype.AI
             _freeForAll = freeForAll;
             _nextTargetLookup = Time.time;
             _hasLastKnown = _seesPlayer = _searching = false;
+            _previousWaypointIndex = -1;
+            _fightMove = FightMove.Hold;
+            _nextFightDecision = 0f;
+            _lowHealthRetreated = false;
             int profile = GetInstanceID();
             if (!string.IsNullOrEmpty(botName))
             {
@@ -102,6 +115,27 @@ namespace CS2Prototype.AI
             if (_waypoints != null && _waypoints.Length > 0)
             {
                 _currentWaypointIndex = Random.Range(0, _waypoints.Length);
+            }
+        }
+
+        internal void SetDefusePlan(Transform site, bool escort)
+        {
+            _defusePlanSite = site;
+            _defuseEscort = escort;
+            float angle = ((uint)GetInstanceID() % 24u) * 15f;
+            Vector3 spread = Quaternion.Euler(0f, angle, 0f) * Vector3.forward;
+            _defusePost = null;
+            if (site == null || _waypoints == null) return;
+            Vector3 offset = site.position + spread * (escort ? 4.5f : 6f);
+            // Pick an authored nearby post once, never scan the map every frame.
+            float best = 15f * 15f;
+            foreach (Transform point in _waypoints)
+            {
+                if (point == null || Mathf.Abs(point.position.y - site.position.y) > 3f) continue;
+                float cost = (point.position - offset).sqrMagnitude;
+                if (cost >= best) continue;
+                _defusePost = point;
+                best = cost;
             }
         }
 
@@ -156,7 +190,11 @@ namespace CS2Prototype.AI
                 bool visible = _freeForAll ? SelectFreeForAllTarget() : CanSeePlayer();
                 if (visible)
                 {
-                    if (!_seesPlayer) _visibleSince = now;
+                    if (!_seesPlayer)
+                    {
+                        _visibleSince = now;
+                        _nextFightDecision = 0f;
+                    }
                     Remember(_playerTarget.position, 2.8f);
                 }
                 _seesPlayer = visible;
@@ -189,6 +227,7 @@ namespace CS2Prototype.AI
             else
             {
                 _hasLastKnown = _searching = false;
+                if (!_freeForAll && TryHoldDefusePost()) return;
                 Patrol();
             }
         }
@@ -281,6 +320,27 @@ namespace CS2Prototype.AI
             return true;
         }
 
+        private bool TryHoldDefusePost()
+        {
+            var post = _defusePost;
+            if (_defusePlanSite == null || post == null) return false;
+            // Escorts work towards the site; defenders pause near the post and
+            // scan the approaches instead of orbiting the hidden player.
+            Vector3 toPost = post.position - transform.position;
+            if (toPost.sqrMagnitude > 2.6f)
+                AdvanceViaWaypoints(post.position, _defuseEscort ? chaseSpeed * .84f : patrolSpeed);
+            else
+            {
+                Vector3 towardSite = _defusePlanSite.position - transform.position;
+                towardSite.y = 0f;
+                float scan = Mathf.Sin(Time.time * .8f + _routeOffset) * 45f;
+                if (towardSite.sqrMagnitude > .1f)
+                    RotateTowards(Quaternion.Euler(0f, scan, 0f) * towardSite.normalized, 4f);
+                ApplyGravityAndMove(Vector3.zero);
+            }
+            return true;
+        }
+
         private bool ClosestDefender(Vector3 objective, PlantedBomb bomb)
         {
             float distance = (transform.position - objective).sqrMagnitude;
@@ -333,7 +393,8 @@ namespace CS2Prototype.AI
                         if (point == null || (point.position - here).sqrMagnitude < 1.8f ||
                             !RouteOpen(point.position, 22f)) continue;
                         float cost = Vector3.Distance(point.position, target) +
-                            .45f * Vector3.Distance(point.position, here) + RoutePressure(point);
+                            .45f * Vector3.Distance(point.position, here) + RoutePressure(point) +
+                            (i == _previousWaypointIndex ? 4f : 0f);
                         if (cost >= best) continue;
                         best = cost;
                         _routingWaypoint = point;
@@ -464,7 +525,7 @@ namespace CS2Prototype.AI
             {
                 if (Vector3.Distance(transform.position, _lastCheckPos) < 0.35f)
                 {
-                    _currentWaypointIndex = (_currentWaypointIndex + 1) % _waypoints.Length;
+                    SelectPatrolWaypoint();
                 }
                 _lastCheckPos = transform.position;
                 _stuckTimer = 0f;
@@ -482,14 +543,7 @@ namespace CS2Prototype.AI
 
             if (toWp.magnitude < 1.3f)
             {
-                int next = (_currentWaypointIndex + _routeOffset) % _waypoints.Length;
-                if (next == _currentWaypointIndex && _waypoints.Length > 1)
-                    next = (next + 1) % _waypoints.Length;
-                int alternative = (next + 1) % _waypoints.Length;
-                if (alternative != _currentWaypointIndex && _waypoints[alternative] != null &&
-                    _waypoints[next] != null && RoutePressure(_waypoints[alternative]) < RoutePressure(_waypoints[next]))
-                    next = alternative;
-                _currentWaypointIndex = next;
+                SelectPatrolWaypoint();
                 wp = _waypoints[_currentWaypointIndex];
                 toWp = wp != null ? wp.position - transform.position : Vector3.zero;
                 toWp.y = 0f;
@@ -499,6 +553,29 @@ namespace CS2Prototype.AI
             moveDir = ApplyObstacleAvoidance(moveDir);
             RotateTowards(moveDir, 7f);
             ApplyGravityAndMove(moveDir * patrolSpeed);
+        }
+
+        private void SelectPatrolWaypoint()
+        {
+            int count = _waypoints.Length;
+            if (count < 2) return;
+            int bestIndex = _currentWaypointIndex;
+            float bestCost = float.PositiveInfinity;
+            for (int step = 0; step < Mathf.Min(count - 1, 6); step++)
+            {
+                int i = (_currentWaypointIndex + _routeOffset + step) % count;
+                Transform candidate = _waypoints[i];
+                if (i == _currentWaypointIndex || candidate == null) continue;
+                float cost = Vector3.Distance(transform.position, candidate.position) * .25f +
+                    RoutePressure(candidate) + (i == _previousWaypointIndex ? 7f : 0f) + Random.Range(0f, 4.5f);
+                if (cost >= bestCost) continue;
+                bestIndex = i;
+                bestCost = cost;
+            }
+            if (bestIndex == _currentWaypointIndex)
+                bestIndex = (_currentWaypointIndex + 1) % count;
+            _previousWaypointIndex = _currentWaypointIndex;
+            _currentWaypointIndex = bestIndex;
         }
 
         private void EngagePlayer()
@@ -521,12 +598,39 @@ namespace CS2Prototype.AI
                 _nextStrafeSwitchTime = Time.time + Random.Range(0.8f, 1.8f);
             }
 
-            Vector3 strafeVec = Vector3.Cross(Vector3.up, dirToPlayer) * (_strafeDir * 0.65f);
-            Vector3 moveVec = dist > preferredCombatDistance
-                ? (dirToPlayer + strafeVec).normalized * chaseSpeed
-                : strafeVec.normalized * (patrolSpeed * 0.8f);
+            if (Time.time >= _nextFightDecision)
+            {
+                float preference = Mathf.Max(3f, preferredCombatDistance);
+                bool low = _health != null && _health.CurrentHealth < 32f;
+                // Retreat once per contact as a deliberate reposition, not permanent kiting.
+                if (dist < preference * .45f || (low && !_lowHealthRetreated && dist < preference * 1.2f))
+                {
+                    _fightMove = FightMove.Retreat;
+                    _lowHealthRetreated |= low;
+                    _nextFightDecision = Time.time + Random.Range(.40f, .75f);
+                }
+                else if (dist > preference * 1.27f)
+                {
+                    _fightMove = FightMove.Advance;
+                    _nextFightDecision = Time.time + Random.Range(.45f, .90f);
+                }
+                else
+                {
+                    _fightMove = Random.value < .43f ? FightMove.Hold : FightMove.Strafe;
+                    _nextFightDecision = Time.time + Random.Range(.38f, .72f);
+                }
+            }
 
-            ApplyGravityAndMove(moveVec);
+            Vector3 strafeVec = Vector3.Cross(Vector3.up, dirToPlayer) * (_strafeDir * 0.65f);
+            Vector3 intent = _fightMove switch
+            {
+                FightMove.Retreat => (-dirToPlayer + strafeVec).normalized,
+                FightMove.Advance => (dirToPlayer + strafeVec).normalized,
+                FightMove.Strafe => strafeVec.normalized,
+                _ => Vector3.zero
+            };
+            float pace = _fightMove == FightMove.Advance ? chaseSpeed : patrolSpeed * .82f;
+            ApplyGravityAndMove(intent.sqrMagnitude > .001f ? ApplyObstacleAvoidance(intent) * pace : Vector3.zero);
 
             if (Time.time >= _nextFireTime && CanSeePlayer())
             {
@@ -553,8 +657,9 @@ namespace CS2Prototype.AI
             bool hitPlayer = IsPlayer(hit.collider.transform);
             if (hitPlayer && _playerHealth != null)
             {
-                bool hs = Random.value < 0.12f;
-                _playerHealth.TakeDamage(hs ? botDamage * 2f : botDamage, _botName,
+                var region = HitboxMultipliers.RegionFromCapsule(hit.collider, hit.point);
+                bool hs = region == HitboxRegion.Head;
+                _playerHealth.TakeDamage(botDamage * HitboxMultipliers.GetMultiplier(region), _botName,
                     _botName?.StartsWith("CT_") == true ? "M4A4" : "AK-47", hs, 0.72f);
             }
             BulletImpact.Spawn(hit.point, hit.normal, hitPlayer);

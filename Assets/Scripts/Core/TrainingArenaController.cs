@@ -3,6 +3,7 @@ using UnityEngine;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
 using CS2Prototype.UI;
+using CS2Prototype.Player;
 
 namespace CS2Prototype.Core
 {
@@ -43,10 +44,13 @@ namespace CS2Prototype.Core
         private HUDController _hud;
         private ProceduralAudio _audio;
         private Transform _playerTransform;
+        private PlayerMovement _playerMovement;
+        private GameManager _gameManager;
+        private TrainingLadder _ladder;
 
         private static readonly string[] TutorialSteps =
         {
-            "TUTORIAL [1/4]: Use WASD para se mover e SHIFT para andar em silêncio.",
+            "TUTORIAL [1/4]: Ande em silêncio com SHIFT. A torre com escada fica no fundo à direita.",
             "TUTORIAL [2/4]: Solte o movimento (counter-strafe) e atire no alvo brilhante à frente!",
             "TUTORIAL [3/4]: Pressione [B] para testar armas (AK-47, M4A4, Scout, AWP).",
             "TUTORIAL [4/4]: Pressione [F6] Trocar Desafio  |  [F7] Dificuldade  |  [F8] Reiniciar!"
@@ -74,6 +78,13 @@ namespace CS2Prototype.Core
 
             GameObject p = GameObject.FindWithTag("Player");
             if (p != null) _playerTransform = p.transform;
+            _playerMovement = p != null ? p.GetComponent<PlayerMovement>() : null;
+            if (_gameManager == null) _gameManager = FindFirstObjectByType<GameManager>();
+            if (_gameManager != null && _gameManager.IsTrainingMode && !_gameManager.IsOnlineMatch)
+            {
+                if (_ladder == null) _ladder = TrainingLadder.Build(transform);
+                _playerMovement?.SetTrainingLadder(_ladder, _gameManager);
+            }
 
             ClearTarget();
             if (ActiveChallenge != TrainingChallengeType.MovementCourse)
@@ -89,6 +100,7 @@ namespace CS2Prototype.Core
         public void StopTraining()
         {
             IsTrainingActive = false;
+            _playerMovement?.SetTrainingLadder(null, null);
             ClearTarget();
             _hud?.SetInteractionPrompt("");
         }
@@ -129,7 +141,7 @@ namespace CS2Prototype.Core
                 }
 
                 int best = GetPersonalBest(ActiveChallenge, Difficulty);
-                _hud?.SetInteractionPrompt(
+                _hud?.SetInteractionPrompt(_playerMovement?.TrainingLadderHint ??
                     $"TREINO: {Score} pts (Recorde: {best})  |  Tempo: {TimeRemaining:0.0}s  |  Reação: {AverageReactionMs:0}ms  |  [F6] Modo [F7] Dif [F8] Reiniciar");
 
                 if (TimeRemaining <= 0f)

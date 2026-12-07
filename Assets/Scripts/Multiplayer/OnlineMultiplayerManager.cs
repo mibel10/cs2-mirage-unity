@@ -144,6 +144,7 @@ namespace CS2Prototype.Multiplayer
             public long lastHeardMs;
             public Vector3 lastValidPos;
             public long lastStateMs;
+            public bool openResumeUsed;
         }
 
         private struct IncomingPacket
@@ -343,6 +344,7 @@ namespace CS2Prototype.Multiplayer
             ResetProtectedResume();
             CloseRelayMatch();
             CloseOpenRelayBridge();
+            CloseCustomRoom();
             ResetHostGameplaySync();
             GrenadeBehavior.ClearRound();
             FireArea.ClearRound();
@@ -474,6 +476,7 @@ namespace CS2Prototype.Multiplayer
             }
 
             TickOpenRelayBridge();
+            TickCustomRoom();
             if (!_running) return;
             TickProtectedResume();
             if (!_running) return;
@@ -671,25 +674,6 @@ namespace CS2Prototype.Multiplayer
             BroadcastReliableFromHost(msg, -1);
         }
 
-        public void SendBombPlanted(Vector3 pos, string siteName)
-        {
-            if (!IsOnlineActive) return;
-            if (IsHost)
-            {
-                string msg = string.Format(CultureInfo.InvariantCulture,
-                    "BOMB_PLANTED|{0:0.00}|{1:0.00}|{2:0.00}|{3}|{4}",
-                    pos.x, pos.y, pos.z, Sanitize(siteName), LocalPeerId);
-                BroadcastReliableFromHost(msg, -1);
-            }
-            else if (_hostEndPoint != null)
-            {
-                string msg = string.Format(CultureInfo.InvariantCulture,
-                    "BOMB_PLANT_REQ|{0:0.00}|{1:0.00}|{2:0.00}|{3}",
-                    pos.x, pos.y, pos.z, Sanitize(siteName));
-                SendReliableToEndpoint(_hostEndPoint, msg);
-            }
-        }
-
         public void SendBombDefused()
         {
             if (!IsOnlineActive) return;
@@ -714,13 +698,14 @@ namespace CS2Prototype.Multiplayer
 
         // ---- Packet Processing (Main Thread) ----
 
-        private bool AdmitPeer(IPEndPoint sender, string pName, string pTeam, string welcomeSuffix = "")
+        private bool AdmitPeer(IPEndPoint sender, string pName, string pTeam, string welcomeSuffix = "",
+            bool openTicket = false, PeerInfo reservedOpenPeer = null)
         {
             int assignedId;
             List<PeerInfo> existingPeers = new List<PeerInfo>();
             lock (_netLock)
             {
-                if (_hostPeers.Count + 1 >= MaxPlayers)
+                if (_hostPeers.Count + _openReservations.Count + 1 >= MaxPlayers)
                 {
                     SendReliableToEndpoint(sender, "REJECT|A sala está cheia (máx. 10 jogadores).");
                     return false;
@@ -733,8 +718,8 @@ namespace CS2Prototype.Multiplayer
                 }
                 else
                 {
-                    assignedId = _nextPeerId++;
-                    PeerInfo info = new PeerInfo
+                    assignedId = reservedOpenPeer != null ? reservedOpenPeer.peerId : _nextPeerId++;
+                    PeerInfo info = reservedOpenPeer ?? new PeerInfo
                     {
                         peerId = assignedId,
                         name = pName,
@@ -742,6 +727,8 @@ namespace CS2Prototype.Multiplayer
                         endPoint = sender,
                         lastHeardMs = NowMs()
                     };
+                    info.endPoint = sender;
+                    info.lastHeardMs = NowMs();
                     foreach (var kv in _hostPeers) existingPeers.Add(kv.Value);
                     _hostPeers[assignedId] = info;
                     _endpointToPeerId[epKey] = assignedId;
@@ -750,6 +737,7 @@ namespace CS2Prototype.Multiplayer
             }
 
             // Welcome new peer and send existing roster + active mapId
+            if (openTicket) welcomeSuffix = IssueOpenTicket(assignedId, reservedOpenPeer != null);
             SendReliableToEndpoint(sender, $"WELCOME|{assignedId}|{Sanitize(LocalPlayerName)}|{LocalTeam}|{Sanitize(CurrentMapId)}{welcomeSuffix}");
             for (int i = 0; i < existingPeers.Count; i++)
             {
@@ -759,7 +747,12 @@ namespace CS2Prototype.Multiplayer
 
             string joinMsg = $"JOIN|{assignedId}|{pName}|{pTeam}";
             BroadcastReliableFromHost(joinMsg, assignedId);
-            HandleJoinLocal(assignedId, pName, pTeam);
+            if (reservedOpenPeer != null && RemotePlayers.TryGetValue(assignedId, out var reservedAvatar) && reservedAvatar != null)
+            {
+                reservedAvatar.gameObject.SetActive(true);
+                OnPeerJoined?.Invoke(assignedId, pName, pTeam);
+            }
+            else HandleJoinLocal(assignedId, pName, pTeam);
             return true;
         }
 
@@ -775,6 +768,7 @@ namespace CS2Prototype.Multiplayer
             }
             else if (_sessionPool == MirageMatchPool.Protected ? !AllowRelayMatchPacket(sender,p,cmd) : !AllowOpenRelayPacket(sender,p,cmd)) return;
             if (ReadHostGameplayPacket(sender, p, cmd)) return;
+            if (ReadOnlineC4Packet(sender, p, cmd)) return;
 
             switch (cmd)
             {
@@ -801,7 +795,9 @@ namespace CS2Prototype.Multiplayer
                             if (_relayGameplayPeerCapable)
                                 SendReliableToEndpoint(sender,"SYNC_CAPS|1");
                         }
-                        AdmitPeer(sender, pName, pTeam);
+                        bool tickets = _matchRelay?.IsOpenMatchBridge == true && p.Length == 6 && p[4] == OpenTicketCapability;
+                        if (tickets && p[5].Length > 0) TryResumeOpenGuest(sender, p[5]);
+                        else AdmitPeer(sender, pName, pTeam, openTicket: tickets);
                     }
                     break;
 
@@ -829,7 +825,7 @@ namespace CS2Prototype.Multiplayer
                         _reconnectAttempts = 0;
                         CompleteOpenRelayJoin();
                         HandleJoinLocal(1, p[2], p[3]);
-                        if (!CompleteProtectedResume(p))
+                        if (!ReadOpenWelcome(p) && !CompleteProtectedResume(p))
                         {
                             SetStatus("Conectado à sala!");
                             OnClientJoined?.Invoke();
@@ -924,6 +920,8 @@ namespace CS2Prototype.Multiplayer
                         if (int.TryParse(p[5], out int sType))
                         {
                             _audio?.PlaySoundAtPoint((SoundType)sType, pos, 0.7f);
+                            if (RemotePlayers.TryGetValue(shId, out var shooter) && shooter != null)
+                                shooter.PlayShotPose((SoundType)sType);
                         }
                     }
                     break;
@@ -1019,6 +1017,7 @@ namespace CS2Prototype.Multiplayer
                         }
                         ApplyReconnectSnapshotBasicState(snap);
                         OnRoundSyncReceived?.Invoke(rNum, ctS, tS, timeRem, isFreeze, isWarmup, carrierId, bombPlanted, bPos, bSite, bTime);
+                        FinishOpenResumeRoundSync();
                         FinishProtectedResumeSync();
                     }
                     break;
@@ -1031,20 +1030,6 @@ namespace CS2Prototype.Multiplayer
                         int tS = ParseI(p[3]);
                         string banner = p[4];
                         OnRoundEndReceived?.Invoke(ctWon, ctS, tS, banner);
-                    }
-                    break;
-
-                case "BOMB_PLANT_REQ":
-                    if (IsHost && p.Length >= 5)
-                    {
-                        int planterId = GetPeerIdByEndpoint(sender);
-                        Vector3 bPos = new Vector3(ParseF(p[1]), ParseF(p[2]), ParseF(p[3]));
-                        string site = Sanitize(p[4]);
-                        string broadcast = string.Format(CultureInfo.InvariantCulture,
-                            "BOMB_PLANTED|{0:0.00}|{1:0.00}|{2:0.00}|{3}|{4}",
-                            bPos.x, bPos.y, bPos.z, site, planterId);
-                        BroadcastReliableFromHost(broadcast, -1);
-                        OnBombPlantedReceived?.Invoke(bPos, site, planterId);
                     }
                     break;
 

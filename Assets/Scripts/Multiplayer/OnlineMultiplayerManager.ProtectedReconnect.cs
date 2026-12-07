@@ -16,6 +16,7 @@ namespace CS2Prototype.Multiplayer
 
         public bool IsProtectedReconnectGrace => _protectedResumePeer != null;
         public bool IsProtectedReconnectInProgress => _protectedTryingResume || _protectedWaitingRoundSync;
+        internal bool HasRevalidatedRoundReservation => _protectedWaitingRoundSync;
 
         private void OnProtectedGuestSuspended()
         {

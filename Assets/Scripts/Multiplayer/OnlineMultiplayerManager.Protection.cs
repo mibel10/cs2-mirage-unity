@@ -152,7 +152,7 @@ namespace CS2Prototype.Multiplayer
             if (_hostEndPoint == null) return;
             _eacHelloSent = true;
             _eacDeadline = NowMs() + EacHandshakeTimeoutMs;
-            SendReliableToEndpoint(_hostEndPoint, $"EAC_HELLO|{RoomCode}|{LocalPlayerName}|{LocalTeam}|{_eacClientNonce}|{puid}|{token}");
+            SendReliableToEndpoint(_hostEndPoint, $"EAC_HELLO|{RoomCode}|{LocalPlayerName}|{LocalTeam}|{_eacClientNonce}|{puid}|{token}|{MirageMatchRevision.LegacyHello}");
         }
 
         private static bool IsValidEacPuid(string value) =>
@@ -239,11 +239,16 @@ namespace CS2Prototype.Multiplayer
 
         private void BeginProtectedPeer(IPEndPoint sender, string[] parts)
         {
-            if (!IsDedicatedServer || _eac?.ServerReady != true || parts.Length != 7 ||
+            if (!IsDedicatedServer || _eac?.ServerReady != true || parts.Length < 7 ||
                 !string.Equals(parts[1], RoomCode, StringComparison.Ordinal) ||
                 !Guid.TryParseExact(parts[4], "N", out _) || !IsValidEacPuid(parts[5]) || !IsValidEacToken(parts[6])) return;
             lock (_netLock)
                 if (!_tlsPeers.ContainsKey(sender)) return;
+            if (parts.Length != 8 || !string.Equals(parts[7], MirageMatchRevision.LegacyHello, StringComparison.Ordinal))
+            {
+                SendReliableToEndpoint(sender, "REJECT|Atualize o Mirage. Versão de partida incompatível.");
+                return;
+            }
 
             string key = sender.ToString();
             if (_protectedPeers.TryGetValue(key, out var current))

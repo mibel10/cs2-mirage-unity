@@ -40,9 +40,10 @@ namespace CS2Prototype.UI
                 : menu.GetSelectedMapId();
             id = (id ?? "mirage").ToLowerInvariant();
             var game = UnityEngine.Object.FindFirstObjectByType<CS2Prototype.Core.GameManager>();
+            CS2Prototype.Core.MapDefinition selected = null;
             if (game?.maps != null)
                 foreach (var def in game.maps)
-                    if (def != null && def.mapId == id) { map = def.displayName; break; }
+                    if (def != null && def.mapId == id) { map = def.displayName; selected = def; break; }
 
             Texture2D poster=MirageMapPoster.Make(id);
             var art = new GameObject("Ilustração", typeof(RectTransform),typeof(RawImage)).GetComponent<RawImage>();
@@ -82,14 +83,17 @@ namespace CS2Prototype.UI
             phase.text = "PREPARANDO O MAPA";
             try
             {
-                // Render the overlay before synchronous setup. There is no fabricated percentage.
-                double earliestStart=Time.realtimeSinceStartupAsDouble + .65d;
-                do
-                {
-                    yield return null;
-                    if (stillValid != null && !stillValid()) yield break;
-                } while (Time.realtimeSinceStartupAsDouble < earliestStart);
-                if (stillValid != null && !stillValid()) yield break;
+                // Draw the screen before doing any work. The text reflects real stages, not a timer.
+                yield return null;
+                bool IsCurrent() => menu != null && menu.isActiveAndEnabled && (stillValid == null || stillValid());
+                if (!IsCurrent()) yield break;
+                // New arenas construct their collision geometry on first selection. Prepare
+                // only this map, under the same overlay, so its real materials can be inspected.
+                if (selected != null && !training)
+                    CS2Prototype.Core.MirageArenaCatalog.EnsureBuilt(selected);
+                yield return null;
+                yield return MirageMatchPrewarm.Run(selected, id, IsCurrent, value => phase.text = value);
+                if (!IsCurrent()) yield break;
                 _reentering = menu;
                 start();
                 phase.text = "PARTIDA PRONTA";

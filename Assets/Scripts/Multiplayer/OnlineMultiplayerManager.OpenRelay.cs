@@ -16,14 +16,19 @@ namespace CS2Prototype.Multiplayer
         private double _openHandshakeDeadline, _openRetryAt;
         private string _openRetryCode, _openRetryName, _openRetryTeam;
 
-        private async void StartOpenRelayMatch(bool host,string code,string name,string team,string map)
+        private async void StartOpenRelayMatch(bool host,string code,string name,string team,string map,
+            string publicRoom = null, MirageRoomDirectory.Seat roomSeat = null, OpenGuestTicket resume = null)
         {
             Disconnect();
+            _openPresentedTicket = resume;
+            _customSeat = roomSeat;
+            _pendingPublicRoom = publicRoom;
             RefreshSceneRefs();
             _sessionPool = MirageMatchPool.Open;
             var relay = UgsNetworkGameService.GetMatchRelayService();
             if (relay == null)
             {
+                CloseCustomRoom();
                 ConnectionError("Unity Relay indisponível nesta build.");
                 return;
             }
@@ -64,7 +69,20 @@ namespace CS2Prototype.Multiplayer
 
         private void OnOpenRelayRoom(string code)
         {
-            RoomCode = code.Trim().ToUpperInvariant();
+            string relayCode = code.Trim().ToUpperInvariant();
+            string advertised = _pendingPublicRoom;
+            _pendingPublicRoom = null;
+            if (advertised != null)
+            {
+                PublishPublicRoom(advertised, relayCode);
+                return;
+            }
+            FinishOpenRelayRoom(relayCode);
+        }
+
+        private void FinishOpenRelayRoom(string code)
+        {
+            RoomCode = code;
             InviteCode = OpenInvitePrefix + RoomCode;
             IsHost = IsJoined = true;
             IsConnecting = false;
@@ -77,7 +95,8 @@ namespace CS2Prototype.Multiplayer
             if (_matchRelay?.IsOpenMatchBridge != true) return;
             IsClient=true;
             _hostEndPoint=OpenEndpoint(UgsNetworkGameService.OpenMatchServerId);
-            SendReliableToEndpoint(_hostEndPoint,$"HELLO|{RoomCode}|{LocalPlayerName}|{LocalTeam}");
+            string credential = _openPresentedTicket?.Value ?? "";
+            SendReliableToEndpoint(_hostEndPoint,$"HELLO|{RoomCode}|{LocalPlayerName}|{LocalTeam}|{OpenTicketCapability}|{credential}");
         }
 
         private IPEndPoint OpenEndpoint(ulong id)
@@ -119,10 +138,12 @@ namespace CS2Prototype.Multiplayer
             if (!IsHost) return false;
             int peer=GetPeerIdByEndpoint(sender);
             if (peer <= 0)
-                return command == "HELLO" && p.Length == 4 && p[2].Length <= 48;
+                return command == "HELLO" &&
+                    (p.Length == 4 || (p.Length == 6 && p[4] == OpenTicketCapability &&
+                     (p[5].Length == 0 || IsOpenTicket(p[5])))) && p[2].Length <= 48;
             if (command == "STATE" || command == "SHOOT" || command == "HIT" || command == "BOMB_DEFUSE_REQ")
                 return int.TryParse(p[1],NumberStyles.None,CultureInfo.InvariantCulture,out int claimed) && claimed == peer;
-            return command == "KILL" || command == "BOMB_PLANT_REQ" || command == "UTIL_REQ";
+            return command == "KILL" || command == "BOMB_PLANT_REQ" || command == "UTIL_REQ" || command == "SMOKE_SHOT_REQ";
         }
 
         private void OnOpenRelayDisconnected(ulong id,bool host)
@@ -138,13 +159,15 @@ namespace CS2Prototype.Multiplayer
             _openEndpoints.Remove(endpoint);
             int peer=GetPeerIdByEndpoint(endpoint);
             if (peer <= 0) return;
+            PeerInfo info;
             lock (_netLock)
             {
+                _hostPeers.TryGetValue(peer, out info);
                 _hostPeers.Remove(peer);
                 _endpointToPeerId.Remove(endpoint.ToString());
             }
             BroadcastReliableFromHost($"LEAVE|{peer}");
-            HandleLeaveLocal(peer);
+            if (info == null || !ReserveOpenPeer(info)) HandleLeaveLocal(peer);
         }
 
         private void OnOpenRelayFailed(string reason)
@@ -163,6 +186,12 @@ namespace CS2Prototype.Multiplayer
         {
             bool valid=TryParseInviteCode(_lastJoinedInviteCode,out _,out var code);
             string player=LocalPlayerName,team=LocalTeam;
+            OpenGuestTicket resume = _openPresentedTicket ?? _openGuestTicket;
+            if (resume != null && _openPresentedTicket == null)
+            {
+                resume.Kills = LocalOnlineKills;
+                resume.Deaths = LocalOnlineDeaths;
+            }
             Disconnect();
             if (!valid || _reconnectAttempts >= 3)
             {
@@ -171,6 +200,7 @@ namespace CS2Prototype.Multiplayer
                 return;
             }
             _reconnectAttempts++;
+            _openRetryTicket = resume;
             _openRetryCode=code;
             _openRetryName=player;
             _openRetryTeam=team;
@@ -182,10 +212,11 @@ namespace CS2Prototype.Multiplayer
         private void TickOpenRelayBridge()
         {
             double now=Time.realtimeSinceStartupAsDouble;
+            TickOpenReservations(now);
             if (_openRetryCode != null && now >= _openRetryAt)
             {
                 string code=_openRetryCode,name=_openRetryName,team=_openRetryTeam;
-                StartOpenRelayMatch(false,code,name,team,"mirage");
+                StartOpenRelayMatch(false,code,name,team,"mirage",resume:_openRetryTicket);
             }
             else if (_openHandshakeDeadline>0 && now >= _openHandshakeDeadline)
             {
@@ -198,6 +229,7 @@ namespace CS2Prototype.Multiplayer
 
         private void CloseOpenRelayBridge()
         {
+            ClearOpenReservations();
             _openRetryCode=_openRetryName=_openRetryTeam=null;
             _openHandshakeDeadline=_openRetryAt=0;
             _openClientEndpoints.Clear();

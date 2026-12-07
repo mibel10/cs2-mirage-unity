@@ -308,7 +308,7 @@ namespace CS2Prototype.Combat
                 if (hud != null) hud.TriggerDamageFlash();
 
                 ProceduralAudio audio = UnityEngine.Object.FindFirstObjectByType<ProceduralAudio>();
-                if (audio != null) audio.PlaySound(SoundType.BombBeep, Mathf.Lerp(0.25f, 1f, blindAmount));
+                if (audio != null) audio.PlaySound(SoundType.UtilityFlash, Mathf.Lerp(0.25f, 1f, blindAmount));
             }
 
             return blindAmount;
@@ -329,7 +329,7 @@ namespace CS2Prototype.Combat
             if (tinnitusVolume > 0f)
             {
                 ProceduralAudio audio = UnityEngine.Object.FindFirstObjectByType<ProceduralAudio>();
-                if (audio != null) audio.PlaySound(SoundType.BombBeep, tinnitusVolume);
+                if (audio != null) audio.PlaySound(SoundType.UtilityFlash, tinnitusVolume);
             }
 
             return applied;

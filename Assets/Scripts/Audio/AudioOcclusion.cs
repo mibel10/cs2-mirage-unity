@@ -36,23 +36,27 @@ namespace CS2Prototype.Audio
         public float beepInterval = 1.0f;
         public bool isLastTenSeconds = false;
 
-        public float UpdateBeep(float timeRemaining, float dt)
+        public static float IntervalFor(float remaining, float duration, bool lastPhase)
         {
+            duration = Mathf.Max(.1f, duration);
+            float phase = Mathf.Clamp01(remaining / duration);
+            // Slow/search, active, then urgent; continuous at both boundaries.
+            if (!lastPhase) return Mathf.Lerp(.20f, 1.04f, phase);
+            if (phase <= .25f) return Mathf.Lerp(.115f, .46f, phase * 4f);
+            if (phase <= .60f) return Mathf.Lerp(.46f, .76f, (phase - .25f) / .35f);
+            return Mathf.Lerp(.76f, 1.04f, (phase - .60f) / .40f);
+        }
+
+        public float UpdateBeep(float timeRemaining, float dt, float duration = 40f)
+        {
+            if (!float.IsFinite(timeRemaining) || !float.IsFinite(dt) || timeRemaining <= 0f || dt < 0f) return -1f;
             _timer -= dt;
-            if (isLastTenSeconds && timeRemaining <= 10f)
-            {
-                beepInterval = Mathf.Lerp(0.12f, 0.5f, timeRemaining / 10f);
-            }
-            else
-            {
-                beepInterval = Mathf.Lerp(0.2f, 1.0f, timeRemaining / 40f);
-            }
-            if (_timer <= 0f)
-            {
-                _timer = beepInterval;
-                return beepInterval;
-            }
-            return -1f;
+            beepInterval = IntervalFor(timeRemaining, duration, isLastTenSeconds);
+            if (_timer > 0f) return -1f;
+            // Retain a small frame overshoot without replaying missed samples
+            // in a burst when the game resumes after a hitch.
+            _timer = Mathf.Max(beepInterval * .5f, _timer + beepInterval);
+            return beepInterval;
         }
     }
 

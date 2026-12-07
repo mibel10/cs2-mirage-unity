@@ -98,6 +98,22 @@ namespace CS2Prototype.Combat
             return mesh;
         }
 
+        public static void Prewarm(int count = 4)
+        {
+            if (!PrepareAssets()) return;
+            for (int i = Pool.Count - 1; i >= 0; i--)
+                if (Pool[i] == null) Pool.RemoveAt(i);
+            count = Mathf.Clamp(count, 0, Capacity);
+            while (Pool.Count < count)
+            {
+                var node = new GameObject("Pooled surface impact");
+                node.SetActive(false);
+                var entry = node.AddComponent<BulletImpact>();
+                entry.Build();
+                Pool.Add(entry);
+            }
+        }
+
         public static void Spawn(Vector3 position, Vector3 normal, bool isFleshHit, Collider collider = null)
         {
             if (!Finite(position) || !Finite(normal) || normal.sqrMagnitude < .01f || !PrepareAssets()) return;

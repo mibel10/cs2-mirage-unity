@@ -5,6 +5,14 @@ namespace CS2Prototype.Multiplayer
 {
     public enum MirageMatchPool { Open, Protected }
 
+    internal static class MirageMatchRevision
+    {
+        // Not a proof of identity: just version negotiation. This revision adds
+        // host-authoritative ground C4, smoke feedback and open Relay resume.
+        internal const ushort Version = 2;
+        internal const string LegacyHello = "MIRAGE2";
+    }
+
     /// <summary>A mode preference, not proof of protection. Admission requires the SDK.</summary>
     public static class MirageMatchPoolSelection
     {

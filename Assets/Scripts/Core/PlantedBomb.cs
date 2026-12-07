@@ -98,12 +98,11 @@ namespace CS2Prototype.Core
             // Accelerating CS2 C4 beep interval driven by C4BipController
             if (_bipController != null)
             {
-                float beep = _bipController.UpdateBeep(TimeRemaining, Time.deltaTime);
+                float beep = _bipController.UpdateBeep(TimeRemaining, Time.deltaTime, fuseDuration);
                 if (beep > 0f)
                 {
                     _ledFlashTimer = 0.08f;
                     _audio?.PlaySoundAtPoint(SoundType.BombBeep, transform.position, 0.85f);
-                    _audio?.PlaySound(SoundType.BombBeep, 0.35f);
                 }
             }
 

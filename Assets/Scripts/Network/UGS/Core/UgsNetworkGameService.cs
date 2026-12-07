@@ -184,6 +184,8 @@ namespace CS2Prototype.Network.UGS.Core
                 return false;
             }
 #endif
+            // Let NGO reject mixed protocol builds before any gameplay messages or peer verification.
+            networkManager.NetworkConfig.ProtocolVersion = MirageMatchRevision.Version;
             SubscribeNetworkCallbacks();
             if (!networkManager.StartHost())
             {
@@ -285,6 +287,8 @@ namespace CS2Prototype.Network.UGS.Core
                 return false;
             }
 #endif
+            // Let NGO reject mixed protocol builds before any gameplay messages or peer verification.
+            networkManager.NetworkConfig.ProtocolVersion = MirageMatchRevision.Version;
             SubscribeNetworkCallbacks();
             if (!networkManager.StartClient())
             {

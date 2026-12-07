@@ -105,6 +105,12 @@ namespace CS2Prototype.UI
         private float _fpsTimer;
         private float _radarTimer;
         private GameManager _radarGame;
+        private MapDefinition _shownMap;
+        private MirageRadarPlan _radarPlan;
+        private Text _radarLabel, _radarA, _radarB, _objectiveIcon, _netPanel;
+        private int _shownDeck = int.MinValue;
+        private float _nextNetworkRead;
+        internal const string NetPanelPreference = "mirage.hud.network";
 
         internal void BindRadar(GameManager game) => _radarGame = game;
         private int _fpsFrames;
@@ -118,6 +124,7 @@ namespace CS2Prototype.UI
             ApplyVisualSettings();
             InitializeVoiceChatIntegration();
             gameObject.AddComponent<MirageHudExtras>().Bind(this);
+            PrepareCompetitiveHud();
         }
 
         private void OnDestroy()
@@ -397,6 +404,11 @@ namespace CS2Prototype.UI
             }
             UpdateSpeedometer();
             UpdateFpsCounter();
+            if (Time.unscaledTime >= _nextNetworkRead)
+            {
+                _nextNetworkRead = Time.unscaledTime + .5f;
+                UpdateNetworkPanel();
+            }
         }
 
         private void UpdateFpsCounter()
@@ -448,8 +460,9 @@ namespace CS2Prototype.UI
             UpdateRoundInfo(roundNumber, timeRemaining, ctScore, tScore);
             if (ctScoreText != null) ctScoreText.text = ctScore.ToString();
             if (tScoreText != null) tScoreText.text = tScore.ToString();
-            if (ctAliveText != null) ctAliveText.text = $"{ctAlive} ALIVE";
-            if (tAliveText != null) tAliveText.text = $"{tAlive} ALIVE";
+            bool teams = _radarGame == null || _radarGame.CurrentGameMode != GameMode.Deathmatch;
+            SetAliveCounter(ctAliveText, ctAlive, teams, new Color32(129, 204, 255, 255));
+            SetAliveCounter(tAliveText, tAlive, teams, new Color32(255, 204, 134, 255));
             if (bombPlantedBadge != null) bombPlantedBadge.SetActive(bombPlanted);
             if (bombPlanted != _previousBombPlanted)
             {
@@ -648,76 +661,188 @@ namespace CS2Prototype.UI
             killfeedText.text = sb.ToString();
         }
 
+        private static void SetAliveCounter(Text label, int count, bool visible, Color color)
+        {
+            if (label == null) return;
+            if (label.gameObject.activeSelf != visible) label.gameObject.SetActive(visible);
+            if (!visible) return;
+            string value = "● " + Mathf.Max(0, count);
+            if (label.text != value) label.text = value;
+            label.color = count > 0 ? color : new Color32(157, 159, 164, 255);
+        }
+
+        private void PrepareCompetitiveHud()
+        {
+            if (healthText != null)
+            {
+                healthText.fontStyle = FontStyle.Bold;
+                var parent = healthText.transform.parent;
+                if (parent != null && parent.Find("HPLabel")?.GetComponent<Text>() is Text hp) hp.text = "VIDA";
+                if (parent != null && parent.Find("ArmorLabel")?.GetComponent<Text>() is Text vest) vest.text = "COLETE";
+            }
+            if (ammoText != null) ammoText.fontStyle = FontStyle.Bold;
+            if (armorText != null) armorText.fontStyle = FontStyle.Bold;
+            if (radarContainer == null) return;
+
+            // The scene's original baked wall rectangles all depict Mirage, including on other maps.
+            foreach (Transform child in radarContainer)
+                if (child.name.StartsWith("Map_", System.StringComparison.Ordinal)) child.gameObject.SetActive(false);
+            _radarLabel = radarContainer.Find("RadarLabel")?.GetComponent<Text>();
+
+            var pane = new GameObject("Estrutura real do mapa", typeof(RectTransform),
+                typeof(CanvasRenderer), typeof(MirageRadarPlan));
+            var area = (RectTransform)pane.transform;
+            area.SetParent(radarContainer, false);
+            area.SetSiblingIndex(0);
+            area.anchorMin = Vector2.zero;
+            area.anchorMax = Vector2.one;
+            area.offsetMin = new Vector2(8f, 20f);
+            area.offsetMax = new Vector2(-8f, -8f);
+            _radarPlan = pane.GetComponent<MirageRadarPlan>();
+            _radarPlan.raycastTarget = false;
+
+            Font font = _radarLabel != null ? _radarLabel.font : healthText?.font;
+            var center = new Vector2(.5f, .5f);
+            _radarA = MirageHudExtras.AddLabel(radarContainer, "Objetivo A", font, 14, center,
+                Vector2.zero, new Vector2(22f, 19f), TextAnchor.MiddleCenter);
+            _radarB = MirageHudExtras.AddLabel(radarContainer, "Objetivo B", font, 14, center,
+                Vector2.zero, new Vector2(22f, 19f), TextAnchor.MiddleCenter);
+            _radarA.text = "A";
+            _radarB.text = "B";
+            _radarA.color = _radarB.color = new Color32(255, 218, 140, 225);
+            _radarA.transform.SetSiblingIndex(1);
+            _radarB.transform.SetSiblingIndex(2);
+            if (radarBombIcon != null)
+            {
+                _objectiveIcon = MirageHudExtras.AddLabel(radarBombIcon, "C4 state glyph", font, 13, center,
+                    Vector2.zero, new Vector2(28f, 22f), TextAnchor.MiddleCenter);
+                _objectiveIcon.color = new Color32(25, 29, 36, 255);
+                _objectiveIcon.fontStyle = FontStyle.Bold;
+            }
+
+            _netPanel = MirageHudExtras.AddLabel(radarContainer, "Diagnóstico de conexão", font, 13,
+                new Vector2(0f, 0f), new Vector2(114f, -27f), new Vector2(228f, 43f), TextAnchor.MiddleLeft);
+            _netPanel.color = new Color32(196, 232, 251, 255);
+            _netPanel.gameObject.SetActive(false);
+            var outline = _netPanel.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color32(7, 16, 24, 236);
+            outline.effectDistance = new Vector2(1, -1);
+        }
+
+        private void UpdateNetworkPanel()
+        {
+            if (_netPanel == null) return;
+            var net = OnlineMultiplayerManager.Instance;
+            bool visible = PlayerPrefs.GetInt(NetPanelPreference, 0) != 0 && net != null && net.IsOnlineActive;
+            if (_netPanel.gameObject.activeSelf != visible) _netPanel.gameObject.SetActive(visible);
+            if (!visible) return;
+
+            var t = net.Telemetry;
+            string first = t.HasPingSample ? $"RTT {t.PingMs:F0} ms   ·   Jitter {t.JitterMs:F0} ms" : "RTT: aguardando amostras";
+            string second = t.HasPacketLossSample ? $"Sondas expiradas {t.PacketLossPercent:F0}%" : "Perda de sondas: sem amostra";
+            _netPanel.text = first + "\n" + second;
+        }
+
         private void UpdateRadar()
         {
             if (radarContainer == null) return;
-
             if (_playerTransform == null)
             {
-                GameObject p = GameObject.FindWithTag("Player");
-                if (p != null) _playerTransform = p.transform;
+                var player = GameObject.FindWithTag("Player");
+                if (player != null) _playerTransform = player.transform;
+            }
+
+            var map = _radarGame != null ? _radarGame.ActiveMap : null;
+            if (_shownMap != map)
+            {
+                _shownMap = map;
+                _shownDeck = int.MinValue;
+                _radarPlan?.Bind(map);
+            }
+            int deck = _playerTransform != null && _radarPlan != null
+                ? _radarPlan.SetDeck(_playerTransform.position) : 0;
+            if (deck != _shownDeck && _radarLabel != null)
+            {
+                _shownDeck = deck;
+                _radarLabel.text = (map != null ? map.displayName : "RADAR") +
+                    (deck > 0 ? "   ▲ ALTO" : deck < 0 ? "   ▼ BAIXO" : "");
             }
 
             float halfW = Mathf.Max(0f, (radarContainer.rect.width * .5f) - 8f);
-            float halfH = Mathf.Max(0f, (radarContainer.rect.height * .5f) - 8f);
+            float halfH = Mathf.Max(0f, (radarContainer.rect.height * .5f) - 14f);
+            UpdateSiteLabel(_radarA, map?.bombSiteA, deck, halfW, halfH);
+            UpdateSiteLabel(_radarB, map?.bombSiteB, deck, halfW, halfH);
             EnsureRadarCapacity();
-
-            // Plot in the selected map's playable footprint.
             if (radarPlayerArrow != null && _playerTransform != null)
             {
                 radarPlayerArrow.anchoredPosition = WorldToRadarPos(_playerTransform.position, halfW, halfH);
                 radarPlayerArrow.localRotation = Quaternion.Euler(0f, 0f, -_playerTransform.eulerAngles.y);
             }
-
-            // Plot Planted C4 Icon if planted
             if (radarBombIcon != null)
             {
                 PlantedBomb bomb = _radarGame != null ? _radarGame.ActiveBomb : null;
-                if (bomb != null && !bomb.IsFinished)
+                Vector3 dropped = default;
+                bool planted = bomb != null && !bomb.IsFinished;
+                bool loose = !planted && _radarGame != null && _radarGame.TryGetRadarDroppedC4(out dropped) &&
+                    _playerTransform != null && (_playerTransform.position - dropped).sqrMagnitude <= 18f * 18f &&
+                    !Physics.Linecast(_playerTransform.position + Vector3.up * 1.4f, dropped + Vector3.up * .35f,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                radarBombIcon.gameObject.SetActive(planted || loose);
+                if (planted || loose)
                 {
-                    radarBombIcon.gameObject.SetActive(true);
-                    radarBombIcon.anchoredPosition = WorldToRadarPos(bomb.transform.position, halfW, halfH);
-                }
-                else
-                {
-                    radarBombIcon.gameObject.SetActive(false);
-                }
-            }
-
-            // Plot Alive Bots on radar using static BotAI.ActiveBots registry (zero per-frame FindObjectsByType!)
-            if (radarBotDots != null && radarBotDots.Length > 0)
-            {
-                var bots = BotAI.ActiveBots;
-                int dotIdx = 0;
-
-                for (int i = 0; i < bots.Count && dotIdx < radarBotDots.Length; i++)
-                {
-                    BotAI bot = bots[i];
-                    if (bot == null || !bot.IsAliveForRadar) continue;
-
-                    radarBotDots[dotIdx].gameObject.SetActive(true);
-                    radarBotDots[dotIdx].anchoredPosition = WorldToRadarPos(bot.transform.position, halfW, halfH);
-                    dotIdx++;
-                }
-
-                if (OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsOnlineActive)
-                {
-                    foreach (var kv in OnlineMultiplayerManager.Instance.RemotePlayers)
+                    radarBombIcon.anchoredPosition = WorldToRadarPos(planted ? bomb.transform.position : dropped, halfW, halfH);
+                    radarBombIcon.localRotation = Quaternion.Euler(0, 0, planted ? 45 : 0);
+                    if (radarBombIcon.TryGetComponent<Image>(out var icon))
+                        icon.color = planted ? new Color32(255, 116, 82, 255) : new Color32(240, 217, 140, 255);
+                    if (_objectiveIcon != null)
                     {
-                        if (dotIdx >= radarBotDots.Length) break;
-                        RemotePlayerAvatar av = kv.Value;
-                        if (av == null || !av.isAlive) continue;
-                        radarBotDots[dotIdx].gameObject.SetActive(true);
-                        radarBotDots[dotIdx].anchoredPosition = WorldToRadarPos(av.transform.position, halfW, halfH);
-                        dotIdx++;
+                        _objectiveIcon.text = planted ? "!" : "C4";
+                        _objectiveIcon.rectTransform.localRotation = Quaternion.Euler(0, 0, planted ? -45 : 0);
                     }
                 }
-
-                for (int i = dotIdx; i < radarBotDots.Length; i++)
-                {
-                    if (radarBotDots[i] != null) radarBotDots[i].gameObject.SetActive(false);
-                }
             }
+
+            if (radarBotDots == null || radarBotDots.Length == 0) return;
+            int dot = 0;
+            // Bots in local matches are opponents; only training can display every bot.
+            if (_radarGame != null && _radarGame.IsTrainingMode)
+                foreach (var bot in BotAI.ActiveBots)
+                    if (dot < radarBotDots.Length && bot != null && bot.IsAliveForRadar)
+                        PlaceRadarDot(radarBotDots[dot++], bot.transform.position, deck, halfW, halfH);
+            var net = OnlineMultiplayerManager.Instance;
+            if (net != null && net.IsOnlineActive &&
+                (_radarGame == null || _radarGame.CurrentGameMode != GameMode.Deathmatch))
+                foreach (var avatar in net.RemotePlayers.Values)
+                {
+                    if (dot >= radarBotDots.Length) break;
+                    if (avatar == null || !avatar.isAlive || avatar.team != net.LocalTeam) continue;
+                    PlaceRadarDot(radarBotDots[dot++], avatar.transform.position, deck, halfW, halfH);
+                }
+            for (; dot < radarBotDots.Length; dot++)
+                if (radarBotDots[dot] != null) radarBotDots[dot].gameObject.SetActive(false);
+        }
+
+        private void UpdateSiteLabel(Text label, Transform site, int deck, float halfW, float halfH)
+        {
+            if (label == null) return;
+            label.gameObject.SetActive(site != null);
+            if (site == null) return;
+            label.rectTransform.anchoredPosition = WorldToRadarPos(site.position, halfW, halfH);
+            label.color = new Color32(255, 218, 140, _radarPlan != null && deck != _radarPlan.FloorFor(site.position)
+                ? (byte)110 : (byte)240);
+        }
+
+        private void PlaceRadarDot(RectTransform dot, Vector3 point, int deck, float halfW, float halfH)
+        {
+            if (dot == null) return;
+            dot.gameObject.SetActive(true);
+            dot.anchoredPosition = WorldToRadarPos(point, halfW, halfH);
+            int floor = _radarPlan != null ? _radarPlan.FloorFor(point) - deck : 0;
+            dot.localRotation = Quaternion.Euler(0, 0, floor == 0 ? 0 : 45);
+            dot.sizeDelta = floor == 0 ? new Vector2(9, 9) : new Vector2(7, 7);
+            if (dot.TryGetComponent<Image>(out var image))
+                image.color = floor > 0 ? new Color32(186, 229, 255, 180) : floor < 0
+                    ? new Color32(116, 136, 215, 155) : new Color32(101, 206, 255, 255);
         }
 
         private void EnsureRadarCapacity()
@@ -741,7 +866,7 @@ namespace CS2Prototype.UI
             Rect bounds = map != null ? map.RadarWorldBounds : new Rect(-42f, -40f, 84f, 80f);
             float nx = Mathf.InverseLerp(bounds.xMin, bounds.xMax, worldPos.x) * 2f - 1f;
             float ny = Mathf.InverseLerp(bounds.yMin, bounds.yMax, worldPos.z) * 2f - 1f;
-            return new Vector2(nx * halfW, ny * halfH);
+            return new Vector2(nx * halfW, ny * halfH + 6f);
         }
     }
 }

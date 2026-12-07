@@ -42,6 +42,27 @@ namespace CS2Prototype.Core
         private static bool _jumpBufferedDown;
         private static bool _fireBufferedDown;
 
+        private static int _ignoreGameplayThroughFrame = -1;
+        private static bool _waitForFireRelease;
+        public static bool HasGameplayFocus => Application.isFocused &&
+            Time.frameCount > _ignoreGameplayThroughFrame;
+
+        internal static void ResetOnFocusChange()
+        {
+            _ignoreGameplayThroughFrame = Time.frameCount + 1;
+            _jumpPressedAt = _firePressedAt = float.NegativeInfinity;
+            _jumpBufferFrame = _fireBufferFrame = -1;
+            _jumpBufferedDown = _fireBufferedDown = false;
+            _lastTriggerFrame = -1;
+            _rtDownThisFrame = _ltDownThisFrame = false;
+            _waitForFireRelease = true;
+            // A trigger already held while focus changes is not a fresh click.
+            _prevRtHeld = _prevLtHeld = true;
+            TouchMoveAxis = Vector2.zero;
+            TouchFireHeld = TouchInteractHeld = TouchWalkHeld = TouchScoreboardHeld = false;
+            ConsumeTouchOneShots();
+        }
+
         public static bool IsTouchUIActive => GameSettingsManager.TouchControlsMode == 1 ||
                                               (GameSettingsManager.TouchControlsMode == 0 && Application.isMobilePlatform);
 
@@ -104,19 +125,32 @@ namespace CS2Prototype.Core
             return new Vector2(mx, my);
         }
 
+        private static bool FireRearmed()
+        {
+            if (!_waitForFireRelease) return true;
+            bool mouseHeld = !IsTouchUIActive && Input.GetMouseButton(0);
+            if (mouseHeld || _prevRtHeld || TouchFireHeld) return false;
+            _waitForFireRelease = false;
+            return true;
+        }
+
         public static bool GetFireHeld()
         {
+            if (!HasGameplayFocus) return false;
             UpdateXboxTriggers();
+            if (!FireRearmed()) return false;
             bool mouse = !IsTouchUIActive && Input.GetMouseButton(0);
             return mouse || _prevRtHeld || TouchFireHeld;
         }
 
         public static bool GetFireDown()
         {
+            if (!HasGameplayFocus) return false;
             if (_fireBufferFrame == Time.frameCount)
                 return _fireBufferedDown;
 
             UpdateXboxTriggers();
+            if (!FireRearmed()) return false;
             bool mouse = !IsTouchUIActive && Input.GetMouseButtonDown(0);
             bool rawDown = mouse || _rtDownThisFrame || TouchFireDown;
 
@@ -135,6 +169,7 @@ namespace CS2Prototype.Core
 
         public static bool GetAltFireDown()
         {
+            if (!HasGameplayFocus) return false;
             UpdateXboxTriggers();
             bool mouse = !IsTouchUIActive && Input.GetMouseButtonDown(1);
             return mouse || _ltDownThisFrame || TouchAltFireDown;
@@ -142,6 +177,7 @@ namespace CS2Prototype.Core
 
         public static bool GetJumpDown()
         {
+            if (!HasGameplayFocus) return false;
             if (_jumpBufferFrame == Time.frameCount)
                 return _jumpBufferedDown;
 

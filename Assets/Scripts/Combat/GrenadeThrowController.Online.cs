@@ -141,19 +141,20 @@ namespace CS2Prototype.Combat
             allowance.SpentMask |= bit;
 
             int id = ++nextHostThrow;
-            float power = Strength(strength == 0, strength == 1);
-            Vector3 velocity = aim.normalized * OnlineLaunchForce * power + Vector3.up * Mathf.Lerp(.7f, 2f, power);
-            if (peer == net.LocalPeerId) NoteAcceptedThrow(kind);
+            Vector3 velocity = LaunchVector(strength, aim, OnlineLaunchForce);
+            if (peer == net.LocalPeerId) NoteAcceptedThrow(kind, strength);
             SpawnProjectile(kind, source, position, velocity,
                 burst => HostDetonate(round, id, peer, kind, burst));
             net.BroadcastOnlineUtilityLaunch(round, id, peer, (int)kind, position, velocity);
             return true;
         }
 
-        private void NoteAcceptedThrow(UtilityType kind)
+        private void NoteAcceptedThrow(UtilityType kind, int strength = -1)
         {
             inventory.Use(kind);
-            hud?.ShowWarningToast(RadioCallouts.GetCallout(kind), new Color(1f, .85f, .2f));
+            string label = strength < 0 ? RadioCallouts.GetCallout(kind) :
+                RadioCallouts.GetCallout(kind) + " • " + ThrowModeLabel((ThrowMode)strength);
+            hud?.ShowWarningToast(label, new Color(1f, .85f, .2f));
         }
 
         private bool HostStillAuthoritative(int round, out OnlineMultiplayerManager net)
@@ -179,11 +180,11 @@ namespace CS2Prototype.Combat
             {
                 case UtilityType.Smoke:
                     GrenadeSmoke.Spawn(position);
-                    audio?.PlaySoundAtPoint(SoundType.BombBeep, position, .65f);
+                    audio?.PlaySoundAtPoint(SoundType.UtilitySmoke, position, .65f);
                     break;
                 case UtilityType.Flash:
                     GrenadeBehavior.ApplyFlash(position);
-                    audio?.PlaySoundAtPoint(SoundType.BombBeep, position, .9f);
+                    audio?.PlaySoundAtPoint(SoundType.UtilityFlash, position, .9f);
                     break;
                 case UtilityType.HE:
                     GrenadeSmoke.DisplaceBlast(position);
@@ -191,7 +192,7 @@ namespace CS2Prototype.Combat
                     break;
                 case UtilityType.Molotov:
                     FireArea.Spawn(position, PlayerName(ownerId), true, fire);
-                    audio?.PlaySoundAtPoint(SoundType.BombBeep, position, .55f);
+                    audio?.PlaySoundAtPoint(SoundType.UtilityIgnite, position, .55f);
                     break;
             }
         }

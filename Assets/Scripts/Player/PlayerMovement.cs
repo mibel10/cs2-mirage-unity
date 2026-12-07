@@ -17,10 +17,13 @@ namespace CS2Prototype.Player
         public float groundFriction = 5.6f;
         public float groundAccelerate = 8.5f;
         public float stopSpeed = 2.0f;
+        [Range(1f, 3f)] public float releaseBraking = 1.65f;
+        [Range(1f, 3f)] public float counterAcceleration = 1.85f;
 
         [Header("Air-Strafing & Bhopping")]
         public float airAccelerate = 85f;
         public float airWishSpeedCap = 1.15f;
+        [Range(45f, 540f)] public float airTurnDegreesPerSecond = 270f;
         public float maxBhopSpeed = 10.8f;     // ~435 u/s bhop cap
         public float jumpForce = 6.1f;
         public float gravity = -19.8f;
@@ -48,6 +51,28 @@ namespace CS2Prototype.Player
         private float _weaponSpeedMultiplier = 1f;
         private bool _inputEnabled = true;
         private bool _movementFrozen;
+        private bool _cursorLockRequested;
+        private int _movementSampleFrame = -1;
+        private float _landingDip;
+        private bool _resolvingMove;
+        private Vector3 _wallClippedVelocity;
+        private TrainingLadder _trainingLadder;
+        private GameManager _ladderGame;
+        private bool _climbingLadder, _mountFromFloor, _mountFromDeck, _ladderExitTop, _ladderStartedAtTop;
+        private float _ladderRungTravel, _ladderRemountAt;
+        internal string TrainingLadderHint
+        {
+            get
+            {
+                if (_climbingLadder) return _ladderStartedAtTop
+                    ? "ESCADA · Frente desce • Trás sobe • Salto solta"
+                    : "ESCADA · Frente sobe • Trás desce • Salto solta";
+                if (!LadderAvailable) return null;
+                return TrainingLadder.Entry(_trainingLadder.Frame.InverseTransformPoint(transform.position),
+                    _trainingLadder.Frame.InverseTransformDirection(transform.forward).z) != 0
+                    ? "ESCADA · Olhe para a escada e avance" : null;
+            }
+        }
         private float _jumpBufferTimer;
         private float _groundedGraceTimer;
         private float _tagElapsed, _tagDuration, _strideDistance, _capsuleFootOffset;
@@ -85,7 +110,7 @@ namespace CS2Prototype.Player
                 if (!IsPhysicallyGrounded) return 1.5f;
                 // CS2 counter-strafe sweet spot: below 34% of weapon max speed (~85 u/s) = 100% accurate!
                 float maxWepSpeed = runSpeed * _weaponSpeedMultiplier;
-                float accurateThreshold = maxWepSpeed * 0.34f;
+                float accurateThreshold = AccuracySpeedThreshold(maxWepSpeed);
                 if (CurrentHorizontalSpeed <= accurateThreshold) return 0f;
                 float normalized = Mathf.InverseLerp(accurateThreshold, maxWepSpeed, CurrentHorizontalSpeed);
                 if (IsCrouching) normalized *= 0.25f;
@@ -110,10 +135,18 @@ namespace CS2Prototype.Player
             SetCursorLocked(_inputEnabled);
         }
 
-        private void Update()
+        private void Update() => PrepareForWeaponSample();
+
+        public void PrepareForWeaponSample()
         {
-            if (!_inputEnabled)
+            // Whether movement or the weapon component Updates first, a shot sees
+            // the same frame's actual position, speed and view angle, only once.
+            if (_movementSampleFrame == Time.frameCount || _cc == null || !_cc.enabled) return;
+            _movementSampleFrame = Time.frameCount;
+            if (!_inputEnabled || !CrossPlatformInput.HasGameplayFocus)
             {
+                _jumpBufferTimer = 0f;
+                if (_climbingLadder && LadderAvailable) return;
                 ApplyPassivePhysics();
                 return;
             }
@@ -123,9 +156,23 @@ namespace CS2Prototype.Player
             HandleCrouchVisuals();
         }
 
+        private void OnApplicationFocus(bool focused)
+        {
+            CrossPlatformInput.ResetOnFocusChange();
+            _jumpBufferTimer = 0f;
+            ApplyCursorState();
+        }
+
         public void SetCursorLocked(bool locked)
         {
-            bool shouldLock = locked && !CrossPlatformInput.IsTouchUIActive;
+            _cursorLockRequested = locked;
+            ApplyCursorState();
+        }
+
+        private void ApplyCursorState()
+        {
+            bool shouldLock = _cursorLockRequested && _inputEnabled && Application.isFocused &&
+                !CrossPlatformInput.IsTouchUIActive && isActiveAndEnabled;
             Cursor.lockState = shouldLock ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !shouldLock;
         }
@@ -149,7 +196,13 @@ namespace CS2Prototype.Player
         public void SetMovementFrozen(bool frozen)
         {
             _movementFrozen = frozen;
-            if (frozen) _horizontalVelocity = Vector3.zero;
+            if (frozen)
+            {
+                _horizontalVelocity = Vector3.zero;
+                _currentPlanarSpeed = 0f;
+                _jumpBufferTimer = 0f;
+                LeaveLadder();
+            }
         }
 
         public void AddRecoilKick(float pitchKick, float yawKick)
@@ -211,9 +264,11 @@ namespace CS2Prototype.Player
             _recoilYaw = 0f;
             _jumpBufferTimer = 0f;
             _groundedGraceTimer = 0.1f;
+            LeaveLadder();
             _tagElapsed = _tagDuration = 0f;
             _tagStartMultiplier = 1f;
             _strideDistance = 0f;
+            _landingDip = 0f;
             if (_cc != null) _cc.enabled = true;
         }
 
@@ -246,10 +301,13 @@ namespace CS2Prototype.Player
             }
 
             IsCrouching = CrossPlatformInput.GetCrouchHeld() || !CanStand();
-            IsWalking = CrossPlatformInput.GetWalkHeld() && !IsCrouching;
-            if (CrossPlatformInput.GetJumpDown()) _jumpBufferTimer = Mathf.Max(PhysicsSlice, jumpBufferWindow);
-
+            bool walking = CrossPlatformInput.GetWalkHeld() && !IsCrouching;
+            if (walking != IsWalking) _strideDistance = 0f;
+            IsWalking = walking;
+            bool jump = CrossPlatformInput.GetJumpDown();
             Vector2 move = CrossPlatformInput.GetMoveAxis();
+            if (MoveOnLadder(move, jump)) return;
+            if (jump) _jumpBufferTimer = Mathf.Max(PhysicsSlice, jumpBufferWindow);
             Vector3 wish = transform.right * move.x + transform.forward * move.y;
             wish.y = 0f;
             float strength = Mathf.Clamp01(wish.magnitude);
@@ -264,6 +322,111 @@ namespace CS2Prototype.Player
             if (slices == 0) return;
             dt /= slices;
             for (int i = 0; i < slices; i++) Step(direction, strength, maxSpeed, dt);
+        }
+
+        private bool LadderAvailable => _trainingLadder != null && _trainingLadder.isActiveAndEnabled &&
+            _ladderGame != null && _ladderGame.IsTrainingMode && !_ladderGame.IsOnlineMatch;
+
+        internal void SetTrainingLadder(TrainingLadder ladder, GameManager mode)
+        {
+            if (_trainingLadder == ladder && _ladderGame == mode) return;
+            LeaveLadder();
+            _trainingLadder = ladder;
+            _ladderGame = mode;
+        }
+
+        private void LeaveLadder()
+        {
+            if (_climbingLadder) _ladderRemountAt = Time.time + .25f;
+            _climbingLadder = _mountFromFloor = _mountFromDeck = _ladderExitTop = _ladderStartedAtTop = false;
+            _ladderRungTravel = 0f;
+        }
+
+        private bool MoveOnLadder(Vector2 axes, bool jump)
+        {
+            if (!LadderAvailable)
+            {
+                LeaveLadder();
+                return false;
+            }
+            Transform frame = _trainingLadder.Frame;
+            Vector3 local = frame.InverseTransformPoint(transform.position);
+            if (!_climbingLadder)
+            {
+                if (jump || IsCrouching || axes.y < .35f || Time.time < _ladderRemountAt) return false;
+                int entry = TrainingLadder.Entry(local, frame.InverseTransformDirection(transform.forward).z);
+                if (entry == 0) return false;
+                _climbingLadder = true;
+                _mountFromFloor = entry == 1;
+                _mountFromDeck = _ladderStartedAtTop = entry == 2;
+                _ladderRungTravel = 0f;
+                _horizontalVelocity = Vector3.zero;
+            }
+
+            float dt = Mathf.Clamp(Time.deltaTime, 0f, .06f);
+            if (dt <= 0f) return true;
+            if (jump || Mathf.Abs(axes.x) > .78f)
+            {
+                _horizontalVelocity = jump ? -frame.forward * 2f : frame.right * Mathf.Sign(axes.x) * 2f;
+                _verticalVelocity = jump ? 2.2f : 0f;
+                LeaveLadder();
+                return true;
+            }
+            _jumpBufferTimer = _groundedGraceTimer = _strideDistance = 0f;
+            _verticalVelocity = 0f;
+            _currentPlanarSpeed = 0f;
+            const float laneZ = -.48f;
+            Vector3 target;
+            if (_mountFromFloor)
+            {
+                target = new Vector3(0f, .04f, laneZ);
+            }
+            else if (_mountFromDeck)
+            {
+                target = new Vector3(0f, TrainingLadder.Height, laneZ);
+            }
+            else if (_ladderExitTop)
+            {
+                target = new Vector3(0f, TrainingLadder.Height, .78f);
+            }
+            else
+            {
+                // W descends when mounting while looking outward from the deck.
+                float vertical = axes.y * (_ladderStartedAtTop ? -1f : 1f);
+                float h = TrainingLadder.ClimbHeight(local.y, vertical, dt * TagMovementMultiplier);
+                target = new Vector3(0f, h, laneZ);
+                if (local.y >= TrainingLadder.Height - .025f && vertical > .14f)
+                    _ladderExitTop = true;
+                else if (h <= .041f && vertical < -.14f)
+                {
+                    LeaveLadder();
+                    return true;
+                }
+            }
+
+            // Crossing the upper lip remains a CharacterController move. Failed
+            // clearance leaves the player at the last valid pose, never clips.
+            Vector3 delta = frame.TransformPoint(target) - transform.position;
+            Vector3 before = transform.position;
+            _cc.Move(Vector3.ClampMagnitude(delta, 3.4f * dt));
+            Vector3 moved = transform.position - before;
+            bool transition = _mountFromFloor || _mountFromDeck || _ladderExitTop;
+            if (Vector3.Distance(transform.position, frame.TransformPoint(target)) < .055f)
+            {
+                if (_mountFromFloor) _mountFromFloor = false;
+                else if (_mountFromDeck) _mountFromDeck = false;
+                else if (_ladderExitTop && target.z > 0f) LeaveLadder();
+            }
+            if (!transition)
+            {
+                _ladderRungTravel += Mathf.Abs(moved.y);
+                if (_ladderRungTravel >= TrainingLadder.RungSpacing)
+                {
+                    _ladderRungTravel -= TrainingLadder.RungSpacing;
+                    _audio?.PlayFootstep(SurfaceType.Metal, transform.position, .42f, local: true, pace: FootstepPace.Ladder);
+                }
+            }
+            return true;
         }
 
         private void Step(Vector3 direction, float inputStrength, float groundSpeed, float dt)
@@ -283,7 +446,7 @@ namespace CS2Prototype.Player
             else if (grounded)
             {
                 _verticalVelocity = -2f;
-                ApplyGroundFriction(dt);
+                ApplyGroundFriction(dt, inputStrength < 0.001f ? releaseBraking : 1f);
                 float limit = groundSpeed * TagMovementMultiplier;
                 GroundAccelerate(direction, limit * inputStrength, groundAccelerate, dt);
                 if (_horizontalVelocity.sqrMagnitude > limit * limit)
@@ -297,16 +460,21 @@ namespace CS2Prototype.Player
 
             _jumpBufferTimer = Mathf.Max(0f, _jumpBufferTimer - dt);
             _horizontalVelocity = Vector3.ClampMagnitude(_horizontalVelocity, Mathf.Max(0f, maxBhopSpeed));
+            float landingSpeed = -(_verticalVelocity + gravity * dt);
             float planarDistance = MoveCapsule(dt);
+            if (!grounded && !jumped && IsPhysicallyGrounded)
+                Land(landingSpeed);
 
-            if (grounded && !jumped && IsPhysicallyGrounded && !IsWalking && !IsCrouching &&
+            if (grounded && !jumped && IsPhysicallyGrounded && !IsCrouching &&
                 CurrentHorizontalSpeed > 0.65f)
             {
+                float stride = IsWalking ? 1.25f : 1.75f;
                 _strideDistance += planarDistance;
-                if (_strideDistance >= 1.75f)
+                if (_strideDistance >= stride)
                 {
-                    _audio?.PlayFootstep(_currentSurface, transform.position, 0.35f, local: true);
-                    _strideDistance -= 1.75f;
+                    _audio?.PlayFootstep(_currentSurface, transform.position,
+                        IsWalking ? .12f : .35f, local: true, pace: IsWalking ? FootstepPace.Walk : FootstepPace.Run);
+                    _strideDistance -= stride;
                 }
             }
             else _strideDistance = 0f;
@@ -317,7 +485,11 @@ namespace CS2Prototype.Player
             Vector3 before = transform.position;
             float dy = _verticalVelocity * dt + gravity * 0.5f * dt * dt;
             _verticalVelocity += gravity * dt;
-            CollisionFlags collisions = _cc.Move(_horizontalVelocity * dt + Vector3.up * dy);
+            _wallClippedVelocity = _horizontalVelocity;
+            _resolvingMove = true;
+            CollisionFlags collisions;
+            try { collisions = _cc.Move(_horizontalVelocity * dt + Vector3.up * dy); }
+            finally { _resolvingMove = false; }
             if ((collisions & CollisionFlags.Above) != 0 && _verticalVelocity > 0f)
                 _verticalVelocity = 0f;
             if ((collisions & CollisionFlags.Below) != 0 && _verticalVelocity < 0f)
@@ -325,23 +497,60 @@ namespace CS2Prototype.Player
             Vector3 moved = transform.position - before;
             moved.y = 0f;
             float distance = moved.magnitude;
+            if ((collisions & CollisionFlags.Sides) != 0 && distance < _horizontalVelocity.magnitude * dt * .98f)
+                _horizontalVelocity = _wallClippedVelocity;
             _currentPlanarSpeed = distance / dt;
             return distance;
         }
 
-        private void ApplyGroundFriction(float dt)
+        private void OnControllerColliderHit(ControllerColliderHit hit)
+        {
+            if (_resolvingMove) _wallClippedVelocity = ClipWallVelocity(_wallClippedVelocity, hit.normal);
+        }
+
+        internal static Vector3 ClipWallVelocity(Vector3 velocity, Vector3 contactNormal)
+        {
+            if (Mathf.Abs(contactNormal.y) >= .59f) return velocity;
+            Vector3 normal = new(contactNormal.x, 0f, contactNormal.z);
+            if (normal.sqrMagnitude < .001f) return velocity;
+            normal.Normalize();
+            float into = Vector3.Dot(velocity, normal);
+            return into < 0f ? velocity - normal * into : velocity;
+        }
+
+        private void Land(float speed)
+        {
+            float strength = LandingStrength(speed);
+            if (strength <= 0f) return;
+            _landingDip = Mathf.Max(_landingDip, .11f * strength);
+            _audio?.PlayFootstep(_currentSurface, transform.position, .17f + .37f * strength,
+                local: true, pace: FootstepPace.Landing);
+            _strideDistance = 0f;
+        }
+
+        internal static float LandingStrength(float speed) => Mathf.InverseLerp(3.2f, 11f, speed);
+
+        internal static float AccuracySpeedThreshold(float weaponTopSpeed) => Mathf.Max(0f, weaponTopSpeed) * .34f;
+
+        internal static float BrakedSpeed(float speed, float stop, float friction, float dt)
+        {
+            if (speed < .05f) return 0f;
+            friction = Mathf.Max(0f, friction);
+            dt = Mathf.Max(0f, dt);
+            stop = Mathf.Max(.01f, stop);
+            if (friction <= 0f) return speed;
+            // Integrate the exponential section, then the linear low-speed ramp.
+            float toStop = speed > stop ? Mathf.Log(speed / stop) / friction : 0f;
+            float value = dt < toStop ? speed * Mathf.Exp(-friction * dt)
+                : Mathf.Max(0f, Mathf.Min(stop, speed) - stop * friction * (dt - toStop));
+            return value < .05f ? 0f : value;
+        }
+
+        private void ApplyGroundFriction(float dt, float response)
         {
             float speed = _horizontalVelocity.magnitude;
-            if (speed < 0.05f)
-            {
-                _horizontalVelocity = Vector3.zero;
-                return;
-            }
-
-            float control = speed < stopSpeed ? stopSpeed : speed;
-            float drop = control * groundFriction * _surfaceFrictionMultiplier * dt;
-            float newSpeed = Mathf.Max(0f, speed - drop);
-            _horizontalVelocity *= (newSpeed / speed);
+            float next = BrakedSpeed(speed, stopSpeed, groundFriction * _surfaceFrictionMultiplier * response, dt);
+            _horizontalVelocity = next > 0f ? _horizontalVelocity * (next / speed) : Vector3.zero;
         }
 
         private void GroundAccelerate(Vector3 wishDir, float wishSpeed, float accel, float dt)
@@ -352,10 +561,16 @@ namespace CS2Prototype.Player
             float addSpeed = wishSpeed - currentSpeed;
             if (addSpeed <= 0f) return;
 
-            // Extra counter-strafe responsiveness when reversing direction
-            float accelMult = Vector3.Dot(_horizontalVelocity.normalized, wishDir) < -0.25f ? 1.85f : 1.0f;
+            // Stronger braking proportional to the component that actually opposes input.
+            float accelMult = CounterAccelerationScale(currentSpeed, _horizontalVelocity.magnitude, counterAcceleration);
             float accelSpeed = Mathf.Min(accel * accelMult * dt * wishSpeed, addSpeed);
             _horizontalVelocity += wishDir * accelSpeed;
+        }
+
+        internal static float CounterAccelerationScale(float projectedSpeed, float currentSpeed, float maximum)
+        {
+            float opposition = Mathf.Clamp01(-projectedSpeed / Mathf.Max(.01f, currentSpeed));
+            return Mathf.Lerp(1f, Mathf.Max(1f, maximum), opposition);
         }
 
         private void AirAccelerate(Vector3 wishDir, float wishSpeedCap, float accel, float dt)
@@ -367,7 +582,28 @@ namespace CS2Prototype.Player
             if (addSpeed <= 0f) return;
 
             float accelSpeed = Mathf.Min(accel * wishSpeedCap * dt, addSpeed);
-            _horizontalVelocity += wishDir * accelSpeed;
+            _horizontalVelocity = AirTurn(_horizontalVelocity, wishDir, accelSpeed,
+                Mathf.Clamp(airTurnDegreesPerSecond, 45f, 540f) * Mathf.Deg2Rad * dt);
+        }
+
+        internal static Vector3 AirTurn(Vector3 velocity, Vector3 wishDir, float impulse, float maxRadians)
+        {
+            float speed = velocity.magnitude;
+            if (speed <= .10f) return velocity + wishDir * impulse;
+            Vector3 bearing = velocity / speed;
+            float opposing = -Vector3.Dot(bearing, wishDir);
+            // Opposite input uses its first impulse to brake to zero instead of
+            // jumping through zero into a 180-degree velocity change.
+            if (opposing > 0f) impulse = Mathf.Min(impulse, speed / opposing);
+            Vector3 next = velocity + wishDir * impulse;
+            float nextSpeed = next.magnitude;
+            if (nextSpeed <= .001f) return Vector3.zero;
+            Vector3 nextBearing = next / nextSpeed;
+            float cosAngle = Mathf.Clamp(Vector3.Dot(bearing, nextBearing), -1f, 1f);
+            float cosLimit = Mathf.Cos(maxRadians);
+            if (cosAngle >= cosLimit) return next;
+            Vector3 lateral = (nextBearing - bearing * cosAngle).normalized;
+            return (bearing * cosLimit + lateral * Mathf.Sin(maxRadians)) * Mathf.Min(speed, nextSpeed);
         }
 
         private void ApplyPassivePhysics()
@@ -375,8 +611,11 @@ namespace CS2Prototype.Player
             float dt = Mathf.Clamp(Time.deltaTime, 0f, PhysicsSlice * MaxPhysicsSlices);
             _tagElapsed = Mathf.Min(_tagDuration, _tagElapsed + dt);
             if (dt <= 0f) return;
-            ApplyGroundFriction(dt);
-            if (IsPhysicallyGrounded) _verticalVelocity = -2f;
+            if (IsPhysicallyGrounded)
+            {
+                ApplyGroundFriction(dt, releaseBraking);
+                _verticalVelocity = -2f;
+            }
             MoveCapsule(dt);
         }
 
@@ -405,6 +644,13 @@ namespace CS2Prototype.Player
 
         private void HandleCrouchVisuals()
         {
+            // Movement may have carried the capsule under a low ceiling since
+            // input sampling. Revalidate before expanding at the new position.
+            if (!IsCrouching && !CanStand())
+            {
+                IsCrouching = true;
+                IsWalking = false;
+            }
             float targetHeight = IsCrouching ? crouchHeight : standingHeight;
             float blend = 1f - Mathf.Exp(-Mathf.Max(0f, crouchLerpSpeed) * Time.deltaTime);
             float nextHeight = Mathf.Max(_cc.radius * 2f, Mathf.Lerp(_cc.height, targetHeight, blend));
@@ -420,8 +666,9 @@ namespace CS2Prototype.Player
             if (cameraTransform != null)
             {
                 float targetCamY = IsCrouching ? crouchCamY : standingCamY;
+                _landingDip = Mathf.MoveTowards(_landingDip, 0f, .64f * Time.deltaTime);
                 Vector3 camPos = cameraTransform.localPosition;
-                camPos.y = Mathf.Lerp(camPos.y, targetCamY, blend);
+                camPos.y = Mathf.Lerp(camPos.y, targetCamY - _landingDip, blend);
                 cameraTransform.localPosition = camPos;
             }
         }

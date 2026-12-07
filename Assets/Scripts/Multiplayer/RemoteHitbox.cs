@@ -3,7 +3,7 @@ using UnityEngine;
 namespace CS2Prototype.Multiplayer
 {
     /// <summary>
-    /// Attached to Head (4x) and Body (1x) colliders of RemotePlayerAvatar so local shots register against online friends.
+    /// Attached to the animated body parts of RemotePlayerAvatar; region rules are shared with offline hitboxes.
     /// </summary>
     public class RemoteHitbox : MonoBehaviour
     {

@@ -38,7 +38,70 @@ namespace CS2Prototype.Core
             public Func<bool> Undo;
         }
 
+        public enum LocalRoundPhase { Idle, Warmup, BuyFreeze, Live, PostRound, MatchOver, ProtectedHold }
+        public LocalRoundPhase CurrentRoundPhase
+        {
+            get
+            {
+                if (!_matchSessionRunning) return LocalRoundPhase.Idle;
+                if (HoldForProtectedReconnect) return LocalRoundPhase.ProtectedHold;
+                if (IsTrainingMode || (IsOnlineMatch && _onlineIsWarmup && _roundActive)) return LocalRoundPhase.Warmup;
+                if (IsOnlineMatch)
+                {
+                    if (_onlineRoundEnded) return LocalRoundPhase.PostRound;
+                    if (_onlineIsFreeze) return LocalRoundPhase.BuyFreeze;
+                    return _roundActive ? LocalRoundPhase.Live : LocalRoundPhase.Idle;
+                }
+                if (CurrentGameMode == GameMode.Deathmatch)
+                    return _roundActive ? LocalRoundPhase.Live :
+                        RoundNumber > 0 ? LocalRoundPhase.MatchOver : LocalRoundPhase.Idle;
+                return MatchRules.Phase switch
+                {
+                    MatchPhase.FreezeTime or MatchPhase.OvertimeFreeze => LocalRoundPhase.BuyFreeze,
+                    MatchPhase.Live or MatchPhase.BombPlanted => LocalRoundPhase.Live,
+                    MatchPhase.RoundEnd or MatchPhase.Halftime => LocalRoundPhase.PostRound,
+                    MatchPhase.MatchEnd => LocalRoundPhase.MatchOver,
+                    _ => LocalRoundPhase.Idle
+                };
+            }
+        }
+
         private PurchaseReceipt _lastPurchase;
+        private bool _purchaseInProgress;
+        private int _lastPurchaseFrame = -1;
+        private float _freezeRemaining;
+
+        private bool BeginPurchase()
+        {
+            if (_purchaseInProgress || _lastPurchaseFrame == Time.frameCount) return false;
+            _purchaseInProgress = true;
+            return true;
+        }
+
+        private void FinishPurchase(bool completed)
+        {
+            if (completed) _lastPurchaseFrame = Time.frameCount;
+            _purchaseInProgress = false;
+        }
+
+        [Header("Zona de compra")]
+        [SerializeField, Range(3f, 18f)] private float buyZoneRadius = 8f;
+        internal static bool WithinBuyZone(Vector3 position, Vector3 center, float radius)
+        {
+            Vector3 offset = position - center;
+            return Mathf.Abs(offset.y) <= 2.8f && offset.x * offset.x + offset.z * offset.z <= radius * radius;
+        }
+
+        public bool InBuyZone
+        {
+            get
+            {
+                if (IsFreeBuyMode) return true;
+                var spawn = _playerTeam == "T" && tSpawnPoint != null ? tSpawnPoint : playerSpawnPoint;
+                return spawn != null && _playerMovement != null &&
+                    WithinBuyZone(_playerMovement.transform.position, spawn.position, buyZoneRadius);
+            }
+        }
         private float _buyEndsAt = float.NegativeInfinity;
         private bool Alive => _playerHealth != null && !_playerHealth.IsDead;
         private bool IsFreeBuyMode => IsTrainingMode || (_roundActive &&
@@ -61,11 +124,10 @@ namespace CS2Prototype.Core
             }
         }
 
-        public bool CanPlayerFire => Alive && !HoldForProtectedReconnect && (IsTrainingMode ||
-            (_roundActive && (!IsOnlineMatch || (!_onlineIsFreeze && !_onlineRoundEnded))));
+        public bool CanPlayerFire => Alive && (CurrentRoundPhase is LocalRoundPhase.Warmup or LocalRoundPhase.Live);
         public float BuySecondsRemaining => !Alive || HoldForProtectedReconnect || (IsOnlineMatch && _onlineRoundEnded) ? 0f :
             IsFreeBuyMode ? float.PositiveInfinity : Mathf.Max(0f, _buyEndsAt - Time.time);
-        public bool CanBuyEquipment => BuySecondsRemaining > 0f;
+        public bool CanBuyEquipment => BuySecondsRemaining > 0f && InBuyZone;
         public bool CanRefundLastPurchase
         {
             get
@@ -103,6 +165,7 @@ namespace CS2Prototype.Core
         private void ResetBuyWindow()
         {
             _buyEndsAt = float.NegativeInfinity;
+            _freezeRemaining = 0f;
             _lastPurchase = null;
         }
 
@@ -126,28 +189,38 @@ namespace CS2Prototype.Core
 
         private IEnumerator RunBuyFreezeCountdown(float seconds)
         {
-            float remaining = Mathf.Clamp(seconds, 0f, 30f);
+            _freezeRemaining = Mathf.Clamp(seconds, 0f, 30f);
             int last = -1;
-            while (remaining > 0f)
+            while (_freezeRemaining > 0f)
             {
                 if (HoldForProtectedReconnect)
                 {
                     yield return null;
                     continue;
                 }
-                int visible = Mathf.CeilToInt(remaining);
+                int visible = Mathf.CeilToInt(_freezeRemaining);
                 if (visible != last)
                 {
-                    _hud?.ShowRoundBanner($"COMPRA • INÍCIO EM {visible}s  [B]", new Color(.95f, .72f, .22f));
+                    RefreshScoreboards(visible, false);
+                    _hud?.ShowRoundBanner($"COMPRA • INÍCIO EM {visible}s", new Color(.95f, .72f, .22f));
                     _audio?.PlaySound(SoundType.ScopeClick, .5f);
                     last = visible;
                 }
                 yield return null;
-                if (!HoldForProtectedReconnect) remaining -= Time.deltaTime;
+                if (!HoldForProtectedReconnect) _freezeRemaining -= Time.deltaTime;
             }
+            _freezeRemaining = 0f;
         }
 
         public bool TryBuyWeapon(WeaponId id)
+        {
+            if (!BeginPurchase()) return false;
+            bool completed = false;
+            try { return completed = PurchaseWeapon(id); }
+            finally { FinishPurchase(completed); }
+        }
+
+        private bool PurchaseWeapon(WeaponId id)
         {
             if (!CanBuyEquipment || _weaponController == null) return false;
             WeaponDefinition def = WeaponDatabase.GetDefinition(id);
@@ -170,6 +243,14 @@ namespace CS2Prototype.Core
         }
 
         private bool TryPurchaseArmor(bool body, bool helmet)
+        {
+            if (!BeginPurchase()) return false;
+            bool completed = false;
+            try { return completed = PurchaseArmor(body, helmet); }
+            finally { FinishPurchase(completed); }
+        }
+
+        private bool PurchaseArmor(bool body, bool helmet)
         {
             if (!CanBuyEquipment) return false;
             var current = PlayerArmor ?? new ArmorSystem();
@@ -204,6 +285,15 @@ namespace CS2Prototype.Core
         }
 
         public bool TryRefundLastPurchase(out int amount)
+        {
+            amount = 0;
+            if (!BeginPurchase()) return false;
+            bool completed = false;
+            try { return completed = RefundPurchase(out amount); }
+            finally { FinishPurchase(completed); }
+        }
+
+        private bool RefundPurchase(out int amount)
         {
             amount = 0;
             if (!CanRefundLastPurchase) return false;

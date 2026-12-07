@@ -29,6 +29,9 @@ namespace CS2Prototype.Weapons
             public int stamp;
             public bool used;
             public float nextFireTime;
+            public float bloomAfterShot;
+            public float lastShotAt = float.NegativeInfinity;
+            public int shotSequence;
             public GameObject viewModel;
         }
 
@@ -43,8 +46,11 @@ namespace CS2Prototype.Weapons
         private float _reloadStarted, _reloadCommitAt, _reloadEnd;
         private bool _reloadCommitted;
         private int _sprayIndex;
-        private float _lastShotTime = float.NegativeInfinity;
         private float _recoilBloom;
+        private Vector2 _viewKick;
+        private float _scopeStart, _scopeFromFov, _scopeToFov, _scopeDuration;
+        private Material _muzzleMaterial;
+        private Mesh _knifeBladeMesh;
         private bool _isReloading;
         private int _scopeLevel;
         private bool _canShoot = true;
@@ -86,7 +92,8 @@ namespace CS2Prototype.Weapons
             Time.time >= _equipReadyTime && Time.time >= _nextFireTime &&
             _sprayIndex == 0 && _recoilBloom <= 0.015f &&
             (_movement == null || (_movement.IsPhysicallyGrounded && _movement.MovementInaccuracyFactor <= 0.01f)) &&
-            (!ActiveWeapon.def.hasScope || _scopeLevel != 0);
+            (!ActiveWeapon.def.hasScope || ScopeSettled);
+        private bool ScopeSettled => _scopeLevel > 0 && Time.time >= _scopeStart + _scopeDuration;
         public WeaponFireMode CurrentFireMode => ActiveWeapon != null
             ? ResolveFireMode(ActiveWeapon.def) : WeaponFireMode.SemiAuto;
         public float EquipProgress => ActiveWeapon == null ? 0f :
@@ -144,6 +151,7 @@ namespace CS2Prototype.Weapons
             if (playerCamera != null) defaultFov = playerCamera.fieldOfView;
             ApplyViewModelHand();
             EnsureDefaultLoadout();
+            PrewarmShotPresentation();
             UpdateHUD();
         }
 
@@ -151,11 +159,26 @@ namespace CS2Prototype.Weapons
         {
             CancelReload();
             _burstRemaining = 0;
+            SetScopeLevel(0);
+            _scopeDuration = 0f;
+            if (playerCamera != null) playerCamera.fieldOfView = defaultFov;
         }
 
         private void OnDestroy()
         {
             ResetHitStop();
+            if (_muzzleMaterial != null) Destroy(_muzzleMaterial);
+            if (_knifeBladeMesh != null) Destroy(_knifeBladeMesh);
+            if (_matSteel != null) Destroy(_matSteel);
+            if (_matChrome != null) Destroy(_matChrome);
+            if (_matPolymer != null) Destroy(_matPolymer);
+            if (_matWood != null) Destroy(_matWood);
+            if (_matBakelite != null) Destroy(_matBakelite);
+            if (_matAwpGreen != null) Destroy(_matAwpGreen);
+            if (_matSleeve != null) Destroy(_matSleeve);
+            if (_matGlove != null) Destroy(_matGlove);
+            if (_matLens != null) Destroy(_matLens);
+            if (_matTracer != null) Destroy(_matTracer);
             if (_matCuff != null) Destroy(_matCuff);
             if (_matStitch != null) Destroy(_matStitch);
             if (_matGrip != null) Destroy(_matGrip);
@@ -188,6 +211,7 @@ namespace CS2Prototype.Weapons
         private void Update()
         {
             RecoverRecoil();
+            UpdateScopeTransition();
             UpdateTracerPool();
 
             if (_muzzleFlashObj != null && _muzzleFlashObj.activeSelf && Time.time >= _muzzleFlashHideTime)
@@ -196,7 +220,14 @@ namespace CS2Prototype.Weapons
             }
 
             if (!_canShoot) return;
+            if (!CrossPlatformInput.HasGameplayFocus)
+            {
+                _burstRemaining = 0;
+                AdvanceReload();
+                return;
+            }
 
+            _movement?.PrepareForWeaponSample();
             HandleWeaponSwitching();
             bool controllerInteract = Input.GetKeyDown(KeyCode.JoystickButton2);
             bool objectiveOwnsButton = _presentationGame != null && _presentationGame.HasObjectiveInteraction;
@@ -305,9 +336,7 @@ namespace CS2Prototype.Weapons
             ResetHitStop();
             CancelReload();
             _burstRemaining = 0;
-            _sprayIndex = 0;
-            _recoilBloom = 0f;
-            _lastShotTime = float.NegativeInfinity;
+            _viewKick = Vector2.zero;
             _inspectTimer = 0f;
             SetScopeLevel(0);
 
@@ -315,6 +344,7 @@ namespace CS2Prototype.Weapons
             _equipStartedTime = Time.time;
             _equipReadyTime = _equipStartedTime + DrawTimeCalculator.Calculate(ActiveWeapon.def);
             _nextFireTime = ActiveWeapon.nextFireTime;
+            RecoverRecoil();
             _audio?.PlaySound(SoundType.WeaponEquip, 0.50f);
             if (weaponHolder != null)
             {
@@ -515,10 +545,16 @@ namespace CS2Prototype.Weapons
 
         private void SetScopeLevel(int level)
         {
-            _scopeLevel = level;
-            if (playerCamera != null)
+            if (_scopeLevel != level)
             {
-                playerCamera.fieldOfView = level == 0 ? defaultFov : (level == 1 ? scopeFov1 : scopeFov2);
+                _scopeLevel = level;
+                if (playerCamera != null)
+                {
+                    _scopeFromFov = playerCamera.fieldOfView;
+                    _scopeToFov = level == 0 ? defaultFov : (level == 1 ? scopeFov1 : scopeFov2);
+                    _scopeStart = Time.time;
+                    _scopeDuration = level == 0 ? .10f : .13f;
+                }
             }
 
             if (_movement != null)
@@ -532,6 +568,14 @@ namespace CS2Prototype.Weapons
             }
 
             _hud?.SetScopeOverlay(level > 0);
+        }
+
+        private void UpdateScopeTransition()
+        {
+            if (playerCamera == null || _scopeDuration <= 0f) return;
+            float progress = (Time.time - _scopeStart) / _scopeDuration;
+            playerCamera.fieldOfView = ShotPresentation.ScopeEase(_scopeFromFov, _scopeToFov, progress);
+            if (progress >= 1f) _scopeDuration = 0f;
         }
 
         private void HandleReloadInput(bool includeController)
@@ -686,7 +730,7 @@ namespace CS2Prototype.Weapons
             float cadence = 1f / Mathf.Max(0.1f, def.fireRate);
             if (mode == WeaponFireMode.Burst) cadence *= _burstRemaining > 0 ? 0.44f : 2.2f;
             _nextFireTime = ActiveWeapon.nextFireTime = Time.time + cadence;
-            _lastShotTime = Time.time;
+            ActiveWeapon.lastShotAt = Time.time;
 
             _audio?.PlaySound(def.fireSound, 0.85f);
             if (OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsOnlineActive)
@@ -695,27 +739,26 @@ namespace CS2Prototype.Weapons
             }
 
             float moveFactor = _movement != null ? _movement.MovementInaccuracyFactor : 0f;
-            float baseSpread = (def.hasScope && _scopeLevel == 0) ? def.unscopedSpread : def.standingSpread;
-            if (_movement != null && _movement.IsCrouching && _movement.IsPhysicallyGrounded)
-            {
-                baseSpread *= def.crouchSpreadMultiplier;
-            }
-
-            float airPenalty = (_movement != null && !_movement.IsPhysicallyGrounded) ? def.airSpreadPenalty : 0f;
-            if (airPenalty > 0f) moveFactor = 0f; // the airborne penalty already covers this state
-            float totalSpreadDeg = baseSpread + (moveFactor * def.moveSpreadPenalty) + airPenalty + _recoilBloom;
-
-            Vector2 sprayAngle = Vector2.zero;
-            if (def.sprayPattern != null && def.sprayPattern.Length > 0)
-            {
-                int idx = Mathf.Clamp(_sprayIndex, 0, def.sprayPattern.Length - 1);
-                sprayAngle = def.sprayPattern[idx];
-                _sprayIndex++;
-            }
+            float totalSpreadDeg = ShotPresentation.Spread(def, ScopeSettled,
+                _movement == null || _movement.IsPhysicallyGrounded, _movement != null && _movement.IsCrouching,
+                moveFactor, _recoilBloom);
+            int shotIndex = _sprayIndex;
+            Vector2 sprayAngle = ShotPresentation.Pattern(def, shotIndex);
+            ActiveWeapon.shotSequence = _sprayIndex = Mathf.Min(256, shotIndex + 1);
 
             Vector3 shotDir = CalculateSpreadDirection(AimRotation, totalSpreadDeg, sprayAngle);
             Ray ray = new Ray(playerCamera.transform.position, shotDir);
-            GrenadeSmoke.DisplaceShot(ray.origin, ray.direction, def.range);
+            var smokeNetwork = OnlineMultiplayerManager.Instance;
+            if (smokeNetwork != null && smokeNetwork.IsOnlineActive)
+            {
+                if (GrenadeSmoke.HasActive)
+                {
+                    if (_presentationGame == null) _presentationGame = FindFirstObjectByType<GameManager>();
+                    smokeNetwork.SubmitSmokeShot(_presentationGame, ray.origin, ray.direction, def.range);
+                }
+            }
+            else
+                GrenadeSmoke.DisplaceShot(ray.origin, ray.direction, def.range);
             Vector3 tracerStart = weaponHolder != null
                 ? weaponHolder.TransformPoint(new Vector3(0f, 0.03f, 0.45f))
                 : playerCamera.transform.position + playerCamera.transform.forward * 0.5f;
@@ -775,18 +818,15 @@ namespace CS2Prototype.Weapons
 
             SpawnBulletTracer(tracerStart, tracerEnd);
 
-            float patternYawKick = (def.sprayPattern != null && def.sprayPattern.Length > 0)
-                ? sprayAngle.x * 0.22f
-                : 0f;
-            float yawKick = patternYawKick + Random.Range(-def.recoilYawVariance, def.recoilYawVariance);
-            _movement?.AddRecoilKick(def.recoilPitch, yawKick);
-            float bloom = mode == WeaponFireMode.Fanning ? 1.25f : 1f;
-            _recoilBloom = Mathf.Min(_recoilBloom + def.recoilBloomPerShot * bloom, def.maxRecoilBloom);
+            float yawKick = sprayAngle.x * .14f + Random.Range(-def.recoilYawVariance, def.recoilYawVariance) * .28f;
+            _movement?.AddRecoilKick(def.recoilPitch * .68f, yawKick);
+            _viewKick.x = Mathf.Min(6f, _viewKick.x + def.recoilPitch * .76f);
+            _viewKick.y = Mathf.Clamp(_viewKick.y + yawKick * 1.25f, -3f, 3f);
+            ActiveWeapon.bloomAfterShot = _recoilBloom = Mathf.Min(_recoilBloom +
+                ShotPresentation.AddedBloom(def, shotIndex, mode), def.maxRecoilBloom);
 
             if (weaponHolder != null)
             {
-                float kickZ = def.hasScope ? -0.10f : (def.isAutomatic ? -0.055f : -0.075f);
-                weaponHolder.localPosition = _holderBasePos + new Vector3(0f, 0.018f, kickZ);
                 float flashZ = def.id == WeaponId.AWP ? 0.85f
                     : (def.id == WeaponId.Scout ? 0.76f
                     : (def.id == WeaponId.AK47 || def.id == WeaponId.M4A4 ? 0.65f : 0.35f));
@@ -802,9 +842,6 @@ namespace CS2Prototype.Weapons
         }
 
         private readonly RaycastHit[] _hitscanHits = new RaycastHit[32];
-        private static readonly System.Collections.Generic.IComparer<RaycastHit> HitscanDistance =
-            System.Collections.Generic.Comparer<RaycastHit>.Create((a, b) => a.distance.CompareTo(b.distance));
-
         private bool TryHitscanRaycast(Ray ray, float range, out RaycastHit bestHit, out Hitbox bestHitbox, out RemoteHitbox bestRemoteHitbox)
         {
             bestHit = default;
@@ -820,66 +857,25 @@ namespace CS2Prototype.Weapons
                 count = hits.Length;
             }
             if (count == 0) return false;
-            System.Array.Sort(hits, 0, count, HitscanDistance);
+            float nearest = float.PositiveInfinity;
             for (int i = 0; i < count; i++)
             {
-                Collider col = hits[i].collider;
-                if (col == null) continue;
-
-                // Ignore the player's own colliders and bot CharacterController movement capsules
-                if (col.transform.root == transform) continue;
-                if (col is CharacterController) continue;
-
-                Hitbox hb = col.GetComponent<Hitbox>();
-                if (hb != null)
-                {
-                    if (!hb.isHead)
-                    {
-                        for (int j = i + 1; j < count && hits[j].distance - hits[i].distance < 0.45f; j++)
-                        {
-                            Hitbox nextHb = hits[j].collider != null ? hits[j].collider.GetComponent<Hitbox>() : null;
-                            if (nextHb != null && nextHb.isHead && nextHb.targetHealth == hb.targetHealth)
-                            {
-                                bestHit = hits[j];
-                                bestHitbox = nextHb;
-                                return true;
-                            }
-                        }
-                    }
-
-                    bestHit = hits[i];
-                    bestHitbox = hb;
-                    return true;
-                }
-
-                RemoteHitbox rhb = col.GetComponent<RemoteHitbox>();
-                if (rhb != null)
-                {
-                    if (!rhb.isHead)
-                    {
-                        for (int j = i + 1; j < hits.Length && hits[j].distance - hits[i].distance < 0.45f; j++)
-                        {
-                            RemoteHitbox nextRhb = hits[j].collider != null ? hits[j].collider.GetComponent<RemoteHitbox>() : null;
-                            if (nextRhb != null && nextRhb.isHead && nextRhb.ownerAvatar == rhb.ownerAvatar)
-                            {
-                                bestHit = hits[j];
-                                bestRemoteHitbox = nextRhb;
-                                return true;
-                            }
-                        }
-                    }
-
-                    bestHit = hits[i];
-                    bestRemoteHitbox = rhb;
-                    return true;
-                }
-
-                // Solid world wall/crate stops the bullet
-                bestHit = hits[i];
-                return true;
+                var candidate = hits[i];
+                Collider col = candidate.collider;
+                if (col == null || candidate.distance >= nearest ||
+                    col.transform.IsChildOf(transform) || col is CharacterController) continue;
+                Hitbox local = col.GetComponent<Hitbox>();
+                RemoteHitbox remote = col.GetComponent<RemoteHitbox>();
+                if (local != null && local.targetHealth != null && local.targetHealth.IsDead) continue;
+                if (remote != null && (remote.ownerAvatar == null || !remote.ownerAvatar.isAlive)) continue;
+                bestHit = candidate;
+                bestHitbox = local;
+                bestRemoteHitbox = remote;
+                nearest = candidate.distance;
             }
-
-            return false;
+            // Never look beyond the nearest solid surface, and never consider
+            // stale entries outside the actual NonAlloc result count.
+            return !float.IsPositiveInfinity(nearest);
         }
 
         private Vector3 ApplyWallbang(WeaponDefinition def, Ray ray, RaycastHit wallHit, float wallThicknessEstimate, float baseDamage)
@@ -933,25 +929,37 @@ namespace CS2Prototype.Weapons
         private readonly float[] _tracerHideTimes = new float[12];
         private int _tracerCursor;
 
+        public void PrewarmShotPresentation()
+        {
+            EnsureViewModelMaterials();
+            for (int i = 0; i < _tracerPool.Length; i++) EnsureTracer(i);
+            EnsureMuzzleFlash();
+            BulletImpact.Prewarm();
+        }
+
+        private LineRenderer EnsureTracer(int idx)
+        {
+            var existing = _tracerPool[idx];
+            if (existing != null) return existing;
+            var node = new GameObject("PooledBulletTracer_" + idx);
+            node.transform.SetParent(transform, false);
+            var line = node.AddComponent<LineRenderer>();
+            line.useWorldSpace = true;
+            line.positionCount = 2;
+            line.startWidth = 0.018f;
+            line.endWidth = 0.008f;
+            line.sharedMaterial = _matTracer;
+            line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            line.enabled = false;
+            return _tracerPool[idx] = line;
+        }
+
         private void SpawnBulletTracer(Vector3 start, Vector3 end)
         {
             EnsureViewModelMaterials();
             int idx = _tracerCursor;
             _tracerCursor = (_tracerCursor + 1) % _tracerPool.Length;
-
-            LineRenderer lr = _tracerPool[idx];
-            if (lr == null)
-            {
-                GameObject tracerObj = new GameObject("PooledBulletTracer_" + idx);
-                lr = tracerObj.AddComponent<LineRenderer>();
-                lr.positionCount = 2;
-                lr.startWidth = 0.018f;
-                lr.endWidth = 0.008f;
-                lr.sharedMaterial = _matTracer;
-                lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                _tracerPool[idx] = lr;
-            }
-
+            LineRenderer lr = EnsureTracer(idx);
             lr.SetPosition(0, start);
             lr.SetPosition(1, end);
             lr.enabled = true;
@@ -984,12 +992,11 @@ namespace CS2Prototype.Weapons
         private void RecoverRecoil()
         {
             if (ActiveWeapon == null) return;
-            float sinceShot = Time.time - _lastShotTime;
-            float hold = ActiveWeapon.def.sprayResetDelay;
-            if (sinceShot < hold) return;
-            _sprayIndex = 0;
-            float dt = Mathf.Min(Time.deltaTime, sinceShot - hold);
-            _recoilBloom = Mathf.MoveTowards(_recoilBloom, 0f, ActiveWeapon.def.recoilRecoverySpeed * dt);
+            var weapon = ActiveWeapon;
+            float elapsed = Time.time - weapon.lastShotAt;
+            _sprayIndex = ShotPresentation.SequenceAfter(elapsed, weapon.def.sprayResetDelay, weapon.shotSequence);
+            _recoilBloom = ShotPresentation.RecoveredBloom(weapon.bloomAfterShot, elapsed,
+                weapon.def.recoilRecoverySpeed, 1f / Mathf.Max(.1f, weapon.def.fireRate));
         }
 
         private void AnimateViewModel()
@@ -1026,16 +1033,19 @@ namespace CS2Prototype.Weapons
             else if (EquipProgress < 1f)
             {
                 float dip = 1f - Mathf.SmoothStep(0f, 1f, EquipProgress);
-                targetPos += new Vector3(0f, -0.18f * dip, -0.04f * dip);
-                targetRot *= Quaternion.Euler(20f * dip, 0f, 6f * dip);
+                bool compact = ActiveWeapon.def.slot != WeaponSlot.Primary;
+                targetPos += new Vector3((compact ? -.045f : .025f) * dip, (compact ? -.135f : -.22f) * dip,
+                    (compact ? -.025f : -.065f) * dip);
+                targetRot *= Quaternion.Euler((compact ? 24f : 17f) * dip, 0f, (compact ? 17f : -9f) * dip);
             }
 
-            if (_movement != null && !_isReloading)
+            if (!_isReloading)
             {
-                Vector2 visual = _movement.VisualRecoil;
-                targetPos.z -= visual.x * 0.005f;
-                targetRot *= Quaternion.Euler(-visual.x, visual.y * 0.55f, -visual.y * 0.18f);
+                targetPos.z -= _viewKick.x * .014f;
+                targetPos.y += _viewKick.x * .0025f;
+                targetRot *= Quaternion.Euler(-_viewKick.x * 1.65f, _viewKick.y * .72f, -_viewKick.y * .28f);
             }
+            _viewKick *= Mathf.Exp(-Time.deltaTime * 16f);
             if (_inspectTimer > 0f && ActiveWeapon != null)
             {
                 float progress = 1f - Mathf.Clamp01(_inspectTimer / InspectDuration);
@@ -1069,31 +1079,35 @@ namespace CS2Prototype.Weapons
             Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start, up, x)) *
             (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(down, end, x)));
 
+        private void EnsureMuzzleFlash()
+        {
+            if (_muzzleFlashObj != null || weaponHolder == null) return;
+            Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ??
+                Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+            if (shader == null) return;
+            _muzzleFlashObj = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            _muzzleFlashObj.name = "MuzzleFlash";
+            var collider = _muzzleFlashObj.GetComponent<Collider>();
+            if (collider != null)
+            {
+                collider.enabled = false;
+                Destroy(collider);
+            }
+            _muzzleFlashObj.transform.SetParent(weaponHolder, false);
+            _muzzleFlashObj.transform.localScale = new Vector3(.11f, .11f, .16f);
+            _muzzleMaterial = new Material(shader) { color = new Color(1f, .78f, .25f) };
+            _muzzleFlashObj.GetComponent<Renderer>().sharedMaterial = _muzzleMaterial;
+            _muzzleFlashObj.SetActive(false);
+        }
+
         private void TriggerMuzzleFlash(float forwardOffset)
         {
-            if (_muzzleFlashObj == null && weaponHolder != null)
-            {
-                _muzzleFlashObj = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                _muzzleFlashObj.name = "MuzzleFlash";
-                Destroy(_muzzleFlashObj.GetComponent<Collider>());
-                _muzzleFlashObj.transform.SetParent(weaponHolder, false);
-                _muzzleFlashObj.transform.localScale = new Vector3(0.11f, 0.11f, 0.16f);
-
-                Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
-                if (shader == null) shader = Shader.Find("Unlit/Color");
-                if (shader == null) shader = Shader.Find("Standard");
-                Material flashMat = new Material(shader);
-                flashMat.color = new Color(1f, 0.78f, 0.25f);
-                _muzzleFlashObj.GetComponent<Renderer>().sharedMaterial = flashMat;
-            }
-
-            if (_muzzleFlashObj != null)
-            {
-                _muzzleFlashObj.transform.localPosition = new Vector3(0f, 0.03f, forwardOffset);
-                _muzzleFlashObj.transform.localRotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
-                _muzzleFlashObj.SetActive(true);
-                _muzzleFlashHideTime = Time.time + 0.045f;
-            }
+            EnsureMuzzleFlash();
+            if (_muzzleFlashObj == null) return;
+            _muzzleFlashObj.transform.localPosition = new Vector3(0f, .03f, forwardOffset);
+            _muzzleFlashObj.transform.localRotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+            _muzzleFlashObj.SetActive(true);
+            _muzzleFlashHideTime = Time.time + .045f;
         }
 
         private void TriggerHitFeedback(float damage)
@@ -1313,7 +1327,7 @@ namespace CS2Prototype.Weapons
                 bladeObj.transform.localPosition = new Vector3(0f, 0.014f, 0.082f);
                 MeshFilter mf = bladeObj.AddComponent<MeshFilter>();
                 MeshRenderer mr = bladeObj.AddComponent<MeshRenderer>();
-                mf.sharedMesh = BuildKarambitBladeMesh();
+                mf.sharedMesh = _knifeBladeMesh ??= BuildKarambitBladeMesh();
                 mr.sharedMaterial = karambitBladeMat;
             }
             else if (def.id == WeaponId.Glock)

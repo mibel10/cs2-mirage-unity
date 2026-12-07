@@ -29,6 +29,16 @@ namespace CS2Prototype.Combat
 
     public static class HitboxMultipliers
     {
+        /// <summary>Fallback for characters represented by a movement capsule rather than limb colliders.</summary>
+        public static HitboxRegion RegionFromCapsule(Collider capsule, Vector3 impact)
+        {
+            if (capsule == null) return HitboxRegion.UpperChest;
+            Bounds bounds = capsule.bounds;
+            float h = Mathf.InverseLerp(bounds.min.y, bounds.max.y, impact.y);
+            return h > .85f ? HitboxRegion.Head : h < .43f ? HitboxRegion.LeftLeg
+                : h < .57f ? HitboxRegion.Abdomen : HitboxRegion.UpperChest;
+        }
+
         public static float GetMultiplier(HitboxRegion region)
         {
             switch (region)

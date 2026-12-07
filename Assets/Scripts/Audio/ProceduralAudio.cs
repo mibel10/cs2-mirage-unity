@@ -42,13 +42,20 @@ namespace CS2Prototype.Audio
         PrismArm,
         PrismShift,
         TrainWarning,
-        TrainRoll
+        TrainRoll,
+        UtilitySmoke,
+        UtilityFlash,
+        UtilityIgnite,
+        LadderStep,
+        LandStep
     }
 
     /// <summary>
     /// Generates and caches procedural AudioClips at runtime via AudioClip.Create.
     /// Zero external audio assets required.
     /// </summary>
+    public enum FootstepPace { Run, Walk, Ladder, Landing }
+
     public class ProceduralAudio : MonoBehaviour
     {
         private const int SampleRate = 44100;
@@ -64,6 +71,7 @@ namespace CS2Prototype.Audio
         public static event System.Action<Vector3, float> LocalNoise;
         private int _nextVoice;
         private int _nextLocalVoice;
+        private uint _stepSequence;
         private readonly Dictionary<SoundType, AudioClip> _clips = new Dictionary<SoundType, AudioClip>();
         private AudioSource _globalSource;
         internal MapSoundscape MapAmbience { private get; set; }
@@ -133,6 +141,11 @@ namespace CS2Prototype.Audio
                 SoundType.WeaponEquip => CreateStepClip("SFX_EquipmentEquip", .10f, 970f, .59f, .24f),
                 SoundType.ReloadSeat => CreateStepClip("SFX_ReloadSeat", .115f, 620f, .71f, .32f),
                 SoundType.KillChime => CreateToneClip("SFX_KillChime", 0.14f, 880f, 1320f, 0.22f, false),
+                SoundType.UtilitySmoke => CreateStepClip("SFX_UtilitySmoke", .24f, 92f, .88f, .15f),
+                SoundType.UtilityFlash => CreateToneClip("SFX_UtilityFlash", .085f, 2650f, 1450f, .23f, false),
+                SoundType.UtilityIgnite => CreateStepClip("SFX_UtilityIgnite", .15f, 82f, .94f, .13f),
+                SoundType.LadderStep => CreateStepClip("SFX_StepLadder", .15f, 710f, .72f, .48f),
+                SoundType.LandStep => CreateStepClip("SFX_StepLanding", .15f, 88f, .68f, .32f),
                 SoundType.BombBeep => CreateToneClip("SFX_BombBeep", 0.09f, 2950f, 2950f, 0.30f, false),
                 SoundType.BombExplode => CreateGunshotClip("SFX_BombExplode", 1.15f, 95f, 22f, 1.0f, 0.95f),
                 SoundType.BombDefuseStart => CreateToneClip("SFX_DefuseStart", 0.16f, 660f, 990f, 0.26f, false),
@@ -164,13 +177,18 @@ namespace CS2Prototype.Audio
                 PlayVoice(SoundType.ShotMechanism, Vector3.zero, volume * .20f, false);
         }
 
-        public void PlayFootstep(SurfaceType surface, Vector3 position, float volume, bool local = false)
+        public void PlayFootstep(SurfaceType surface, Vector3 position, float volume, bool local = false,
+            FootstepPace pace = FootstepPace.Run)
         {
             if (!isActiveAndEnabled || !float.IsFinite(volume) || volume <= 0f) return;
+            bool silentWalk = pace == FootstepPace.Walk;
+            if (silentWalk && !local) return;
+            float gaitGain = silentWalk ? .43f : 1f;
             surface = ResolveSurface(surface, position);
-            if (local)
+            if (local && !silentWalk)
                 LocalNoise?.Invoke(position + Vector3.up * .75f, Mathf.Clamp01(volume) * 24f);
-            SoundType clip = surface switch
+            SoundType clip = pace == FootstepPace.Ladder ? SoundType.LadderStep :
+                pace == FootstepPace.Landing ? SoundType.LandStep : surface switch
             {
                 SurfaceType.Metal => SoundType.StepMetal,
                 SurfaceType.Wood => SoundType.StepWood,
@@ -180,7 +198,7 @@ namespace CS2Prototype.Audio
             };
             if (!CanPlay(volume)) return;
             RefreshListener();
-            PlayVoice(clip, position + Vector3.up * .45f, volume, !local);
+            PlayVoice(clip, position + Vector3.up * .25f, volume * gaitGain, !local, pace);
         }
 
         internal static SurfaceType ClassifySurface(string name, SurfaceType fallback)
@@ -227,7 +245,8 @@ namespace CS2Prototype.Audio
                 Physics.Raycast(_listener.transform.position, Vector3.up, 9f, ~0, QueryTriggerInteraction.Ignore);
         }
 
-        private void PlayVoice(SoundType type, Vector3 position, float volume, bool spatial)
+        private void PlayVoice(SoundType type, Vector3 position, float volume, bool spatial,
+            FootstepPace pace = FootstepPace.Run)
         {
             var voices = spatial ? _spatial : _local;
             int next = spatial ? _nextVoice : _nextLocalVoice;
@@ -298,10 +317,21 @@ namespace CS2Prototype.Audio
             if (_tails[filter] != null)
                 _tails[filter].enabled = _listenerCovered && (spatial || IsGunfire(type));
             voice.clip = clip;
-            voice.pitch = IsStep(type) ? Random.Range(.94f, 1.07f) : 1f;
+            float pitch = 1f;
+            if (IsStep(type))
+            {
+                // Narrow timbre variations preserve material and distance cues.
+                // Do not advance Unity's global random stream from audio playback.
+                uint step = unchecked(++_stepSequence * 1664525u + 1013904223u);
+                float t = (step >> 16 & 255u) / 255f;
+                float center = pace == FootstepPace.Landing ? .94f : pace == FootstepPace.Walk ? .98f : 1f;
+                pitch = center + (t - .5f) * .056f;
+                volume *= Mathf.Lerp(.96f, 1.04f, (step >> 24) / 255f);
+            }
+            voice.pitch = pitch;
             voice.volume = Mathf.Clamp01(volume);
             voice.priority = priority;
-            if (MapAmbience != null && (IsStep(type) && sourceDistance <= 28f ||
+            if (MapAmbience != null && (IsStep(type) && pace != FootstepPace.Walk && sourceDistance <= 28f ||
                 priority == 20 || priority == 35))
                 MapAmbience.DuckForCue();
             voice.Play();
@@ -310,14 +340,16 @@ namespace CS2Prototype.Audio
         private static bool IsGunfire(SoundType type) => type == SoundType.BotShot ||
             ((int)type >= (int)SoundType.GlockShot && (int)type <= (int)SoundType.AwpShot);
         private static bool IsStep(SoundType type) =>
-            type is SoundType.Footstep or SoundType.StepMetal or SoundType.StepWood or SoundType.StepSand or SoundType.StepMud;
+            type is SoundType.Footstep or SoundType.StepMetal or SoundType.StepWood or SoundType.StepSand or SoundType.StepMud
+                or SoundType.LadderStep or SoundType.LandStep;
         internal static int SpatialPriority(SoundType type) => type switch
         {
             SoundType.BombBeep or SoundType.BombExplode or SoundType.BombDefuseStart => 20,
             SoundType.ObservatoryWarning or SoundType.TideWarning or SoundType.TrainWarning or SoundType.PrismArm => 35,
             SoundType.ObservatoryDrive or SoundType.TideSluice or SoundType.TrainRoll or SoundType.PrismShift => 80,
             SoundType.ShotMechanism => 135,
-            SoundType.Footstep or SoundType.StepMetal or SoundType.StepWood or SoundType.StepSand or SoundType.StepMud => 45,
+            SoundType.Footstep or SoundType.StepMetal or SoundType.StepWood or SoundType.StepSand or SoundType.StepMud
+                or SoundType.LadderStep or SoundType.LandStep => 40,
             SoundType.Reload or SoundType.ReloadSeat or SoundType.WeaponEquip or SoundType.WeaponPickup or SoundType.WeaponDrop => 90,
             _ => 125
         };

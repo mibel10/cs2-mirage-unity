@@ -121,6 +121,7 @@ namespace CS2Prototype.Multiplayer
             switch (cmd)
             {
                 case "UTIL_REQ":
+                case "SMOKE_SHOT_REQ":
                     return _relayGameplayPeerCapable && GetPeerIdByEndpoint(sender) > 1;
                 case "STATE":
                 case "SHOOT":

@@ -50,5 +50,14 @@ namespace CS2Prototype.Core
         public Color ambientGround = new Color(0.18f, 0.16f, 0.14f);
         public Color fogColor = new Color(0.68f, 0.64f, 0.58f);
         public float fogDensity = 0.0055f;
+
+        /// Lift only underlit ambient colors, without adding lights or changing sun/shadow direction.
+        internal static Color AmbientReadability(Color color, float minLuminance)
+        {
+            float luminance = color.r * .2126f + color.g * .7152f + color.b * .0722f;
+            float lift = Mathf.Max(0f, minLuminance - luminance);
+            return new Color(Mathf.Clamp01(color.r + lift), Mathf.Clamp01(color.g + lift),
+                Mathf.Clamp01(color.b + lift), color.a);
+        }
     }
 }

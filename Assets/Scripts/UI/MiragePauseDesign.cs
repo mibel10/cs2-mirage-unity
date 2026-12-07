@@ -106,11 +106,12 @@ namespace CS2Prototype.UI
             if(title==null) return;
             bool online=game?.IsOnlineMatch==true || OnlineMultiplayerManager.Instance?.IsOnlineActive==true;
             title.text=online?"MENU DA PARTIDA":"PAUSA";
-            mode.text=online?"●  ONLINE  /  PARTIDA EM ANDAMENTO":"●  MODO LOCAL  /  PAUSADO";
+            mode.text=online?"●  AO VIVO  /  MENU NÃO PAUSA":"●  SESSÃO LOCAL  /  PAUSADA";
+            mode.color = online ? Gold : Teal;
             string map=game?.ActiveMap?.displayName ?? "MIRAGE";
             int round=game?.RoundNumber ?? 0;
             context.text=round>0?$"{map}   ·   RODADA {round:00}":map;
-            note.text=online?"Abrir este menu não pausa os outros jogadores.":"Volte quando estiver pronto.";
+            note.text=online?"A rodada continua. Feche este menu para voltar aos controles.":"A sessão local está pausada. Continue quando estiver pronto.";
         }
     }
 }

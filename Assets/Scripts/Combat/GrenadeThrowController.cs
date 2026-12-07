@@ -43,7 +43,7 @@ namespace CS2Prototype.Combat
         private void Update()
         {
             MaintainOnlineUtilityInventory();
-            if (Time.timeScale == 0f || (menu != null && menu.IsInMenuOrPaused) ||
+            if (!Application.isFocused || Time.timeScale == 0f || (menu != null && menu.IsInMenuOrPaused) ||
                 (shop != null && shop.IsOpen) || (health != null && health.IsDead))
                 return;
             if (Input.GetKeyDown(KeyCode.Alpha4) || Input.GetKeyDown(KeyCode.G)) TryThrow(UtilityType.Smoke);
@@ -52,7 +52,28 @@ namespace CS2Prototype.Combat
             else if (Input.GetKeyDown(KeyCode.Alpha7)) TryThrow(UtilityType.Molotov);
         }
 
-        internal static float Strength(bool shortThrow, bool mediumThrow) => shortThrow ? 0.30f : mediumThrow ? 0.64f : 1f;
+        private enum ThrowMode { Short, Medium, Long }
+        internal static float Strength(bool shortThrow, bool mediumThrow) => StrengthFor(
+            shortThrow ? ThrowMode.Short : mediumThrow ? ThrowMode.Medium : ThrowMode.Long);
+        private static float StrengthFor(ThrowMode mode) => mode switch
+        {
+            ThrowMode.Short => .30f,
+            ThrowMode.Medium => .64f,
+            _ => 1f
+        };
+        private static string ThrowModeLabel(ThrowMode mode) => mode switch
+        {
+            ThrowMode.Short => "CURTO",
+            ThrowMode.Medium => "MÉDIO",
+            _ => "LONGO"
+        };
+        // Same arc contract in the authoritative launcher and offline practice.
+        internal static Vector3 LaunchVector(int mode, Vector3 forward, float force)
+        {
+            var profile = (ThrowMode)Mathf.Clamp(mode, 0, 2);
+            float arc = profile == ThrowMode.Short ? .6f : profile == ThrowMode.Medium ? 1.65f : 2.55f;
+            return forward.normalized * Mathf.Max(1f, force) * StrengthFor(profile) + Vector3.up * arc;
+        }
 
         private void Notice(string message)
         {
@@ -68,9 +89,10 @@ namespace CS2Prototype.Combat
             bool shortThrow = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
             bool mediumThrow = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             Transform aim = throwOrigin != null ? throwOrigin : transform;
+            ThrowMode mode = shortThrow ? ThrowMode.Short : mediumThrow ? ThrowMode.Medium : ThrowMode.Long;
             if (game.IsOnlineMatch)
             {
-                TryOnlineThrow(type, shortThrow ? 0 : mediumThrow ? 1 : 2, aim.forward);
+                TryOnlineThrow(type, (int)mode, aim.forward);
                 return;
             }
             if (!game.IsTrainingMode && !inventory.Use(type))
@@ -80,14 +102,9 @@ namespace CS2Prototype.Combat
             }
 
             nextThrow = Time.time + .32f;
-            float strength = Strength(shortThrow, mediumThrow);
-            string style = strength < .4f ? "CURTO" : strength < .9f ? "MÉDIO" : "LONGO";
-            hud?.ShowWarningToast(RadioCallouts.GetCallout(type) + " • " + style, new Color(1f, 0.85f, 0.2f));
+            hud?.ShowWarningToast(RadioCallouts.GetCallout(type) + " • " + ThrowModeLabel(mode), new Color(1f, 0.85f, 0.2f));
             audio?.PlaySound(SoundType.WeaponDropPickup, 0.8f);
-
-
-            SpawnProjectile(type, gameObject, aim.position,
-                aim.forward * Mathf.Max(1f, throwForce) * strength + Vector3.up * Mathf.Lerp(0.7f, 2f, strength));
+            SpawnProjectile(type, gameObject, aim.position, LaunchVector((int)mode, aim.forward, throwForce));
         }
 
         private static GrenadeBehavior SpawnProjectile(UtilityType type, GameObject owner, Vector3 position,
@@ -236,11 +253,11 @@ namespace CS2Prototype.Combat
             {
                 case UtilityType.Smoke:
                     GrenadeSmoke.Spawn(pos);
-                    audio?.PlaySoundAtPoint(SoundType.BombBeep, pos, 0.65f);
+                    audio?.PlaySoundAtPoint(SoundType.UtilitySmoke, pos, 0.65f);
                     break;
                 case UtilityType.Flash:
                     ApplyFlash(pos);
-                    audio?.PlaySoundAtPoint(SoundType.BombBeep, pos, .9f);
+                    audio?.PlaySoundAtPoint(SoundType.UtilityFlash, pos, .9f);
                     break;
                 case UtilityType.HE:
                     GrenadeSmoke.DisplaceBlast(pos);
@@ -250,7 +267,7 @@ namespace CS2Prototype.Combat
                 case UtilityType.Molotov:
                 case UtilityType.Incendiary:
                     FireArea.Spawn(pos, source);
-                    audio?.PlaySoundAtPoint(SoundType.BombBeep, pos, .55f);
+                    audio?.PlaySoundAtPoint(SoundType.UtilityIgnite, pos, .55f);
                     break;
             }
             Destroy(gameObject);
@@ -297,6 +314,8 @@ namespace CS2Prototype.Combat
         public float duration = 7f;
         private float expiry, nextTick;
         private string source;
+        private float nextSmokeCheck;
+        private bool extinguished;
         private LineRenderer rim;
         private bool visualOnly;
         private Action<FireArea, float> fixedDamage;
@@ -369,12 +388,23 @@ namespace CS2Prototype.Combat
         {
             float now = Time.time;
             if (now >= expiry) { enabled = false; Destroy(gameObject); return; }
+            if (!extinguished && now >= nextSmokeCheck)
+            {
+                nextSmokeCheck = now + .12f;
+                if (GrenadeSmoke.Extinguishes(this, now))
+                {
+                    extinguished = true;
+                    expiry = Mathf.Min(expiry, now + .30f);
+                    FindFirstObjectByType<ProceduralAudio>()?.PlaySoundAtPoint(
+                        SoundType.UtilitySmoke, transform.position, .40f);
+                }
+            }
             if (rim != null)
             {
                 float alpha = Mathf.Clamp01((expiry - now) * 2f);
                 rim.startColor = rim.endColor = new Color(1f, .34f + .14f * Mathf.Sin(now * 8f), .063f, alpha);
             }
-            if ((visualOnly && fixedDamage == null) || now < nextTick) return;
+            if (extinguished || (visualOnly && fixedDamage == null) || now < nextTick) return;
             const float interval = .24f;
             nextTick = now + interval;
             if (fixedDamage != null)

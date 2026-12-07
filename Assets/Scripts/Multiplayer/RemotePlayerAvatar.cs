@@ -1,4 +1,6 @@
 using UnityEngine;
+using CS2Prototype.Audio;
+using CS2Prototype.Combat;
 
 namespace CS2Prototype.Multiplayer
 {
@@ -16,10 +18,15 @@ namespace CS2Prototype.Multiplayer
         public int deaths;
 
         private Vector3 _targetPos;
+        internal Vector3 LastNetworkPosition => _targetPos;
         private float _targetYaw;
         private bool _targetCrouch;
+        internal float SmokeShotPoseYaw => _targetYaw;
+        internal bool SmokeShotPoseCrouched => _targetCrouch;
         private GameObject _visualRoot;
-        private Transform _upperBody;
+        private Transform _upperBody, _heldProp;
+        private Vector3 _propRest;
+        private float _propKick;
         private readonly Transform[] _thighs = new Transform[2];
         private readonly Transform[] _shins = new Transform[2];
         private readonly Transform[] _boots = new Transform[2];
@@ -69,49 +76,36 @@ namespace CS2Prototype.Multiplayer
             _visualRoot = new GameObject("Visuals");
             _visualRoot.transform.SetParent(transform, false);
 
-            // Body Hitbox (1x)
-            GameObject bodyHit = new GameObject("RemoteBodyHitbox");
-            bodyHit.transform.SetParent(_visualRoot.transform, false);
-            bodyHit.transform.localPosition = new Vector3(0f, 0.70f, 0f);
-            BoxCollider bc = bodyHit.AddComponent<BoxCollider>();
-            bc.size = new Vector3(0.56f, 1.38f, 0.36f);
-            RemoteHitbox bodyRh = bodyHit.AddComponent<RemoteHitbox>();
-            bodyRh.ownerAvatar = this;
-            bodyRh.isHead = false;
-            bodyRh.damageMultiplier = 1f;
-
             _upperBody = new GameObject("UpperBodyPose").transform;
             _upperBody.SetParent(_visualRoot.transform,false);
             _upperBody.localPosition = new Vector3(0f,.95f,0f);
-            MakePart(PrimitiveType.Capsule,"Torso",_upperBody,new Vector3(0f,.17f,0f),new Vector3(.43f,.29f,.27f),matShirt);
-            MakePart(PrimitiveType.Cube,"Vest",_upperBody,new Vector3(0f,.20f,.02f),new Vector3(.44f,.40f,.30f),matVest);
+            MakePart(PrimitiveType.Capsule,"Torso",_upperBody,new Vector3(0f,.17f,0f),new Vector3(.43f,.29f,.27f),matShirt,HitboxRegion.UpperChest);
+            MakePart(PrimitiveType.Cube,"Vest",_upperBody,new Vector3(0f,.20f,.02f),new Vector3(.44f,.40f,.30f),matVest,HitboxRegion.UpperChest);
             for (int i=0;i<2;i++)
             {
                 float side = i==0 ? -1f : 1f;
-                _thighs[i]=MakePart(PrimitiveType.Capsule,"Thigh"+i,_visualRoot.transform,Vector3.zero,new Vector3(.17f,.20f,.18f),matPants);
-                _shins[i]=MakePart(PrimitiveType.Capsule,"Shin"+i,_visualRoot.transform,Vector3.zero,new Vector3(.14f,.20f,.16f),matPants);
-                _boots[i]=MakePart(PrimitiveType.Sphere,"Boot"+i,_visualRoot.transform,Vector3.zero,new Vector3(.16f,.12f,.25f),matVest);
+                var legRegion = i == 0 ? HitboxRegion.LeftLeg : HitboxRegion.RightLeg;
+                var armRegion = i == 0 ? HitboxRegion.LeftArm : HitboxRegion.RightArm;
+                _thighs[i]=MakePart(PrimitiveType.Capsule,"Thigh"+i,_visualRoot.transform,Vector3.zero,new Vector3(.17f,.20f,.18f),matPants,legRegion);
+                _shins[i]=MakePart(PrimitiveType.Capsule,"Shin"+i,_visualRoot.transform,Vector3.zero,new Vector3(.14f,.20f,.16f),matPants,legRegion);
+                _boots[i]=MakePart(PrimitiveType.Sphere,"Boot"+i,_visualRoot.transform,Vector3.zero,new Vector3(.16f,.12f,.25f),matVest,legRegion);
                 var arm=MakePart(PrimitiveType.Capsule,"Sleeve"+i,_upperBody,new Vector3(side*.23f,.15f,.14f),
-                    new Vector3(.135f,.18f,.14f),matShirt);
+                    new Vector3(.135f,.18f,.14f),matShirt,armRegion);
                 arm.localRotation=Quaternion.Euler(65,0,side*25);
                 MakePart(PrimitiveType.Sphere,"Grip"+i,_upperBody,new Vector3(side*.16f,.19f,.30f),
-                    new Vector3(.105f,.10f,.105f),matVest);
+                    new Vector3(.105f,.10f,.105f),matVest,armRegion);
             }
-            MakePart(PrimitiveType.Cube,"Gun",_upperBody,new Vector3(.17f,.23f,.42f),new Vector3(.078f,.094f,.57f),matVest);
+            _propRest = new Vector3(.17f,.23f,.42f);
+            _heldProp = MakePart(PrimitiveType.Cube,"Gun",_upperBody,_propRest,new Vector3(.078f,.094f,.57f),matVest);
 
             // Head Hitbox (4x)
             GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             head.name = "RemoteHeadHitbox";
-            head.transform.SetParent(_visualRoot.transform, false);
-            head.transform.localPosition = new Vector3(0f, 1.58f, 0f);
+            head.transform.SetParent(_upperBody, false);
+            head.transform.localPosition = new Vector3(0f, .63f, 0f);
             head.transform.localScale = new Vector3(0.30f, 0.33f, 0.30f);
             head.GetComponent<Renderer>().sharedMaterial = matHead;
-            SphereCollider sc = head.GetComponent<SphereCollider>();
-            if (sc != null) sc.radius = 0.65f;
-            RemoteHitbox headRh = head.AddComponent<RemoteHitbox>();
-            headRh.ownerAvatar = this;
-            headRh.isHead = true;
-            headRh.damageMultiplier = 4f;
+            AttachRegion(head, HitboxRegion.Head);
 
             // Team color headband / visor for instant friend/enemy readability
             MakePart(PrimitiveType.Cube, "TeamBand", head.transform, new Vector3(0f, 0.32f, 0.02f), new Vector3(1.06f, 0.24f, 1.06f), matAccent);
@@ -127,16 +121,42 @@ namespace CS2Prototype.Multiplayer
             return m;
         }
 
-        private Transform MakePart(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Material mat)
+        private Transform MakePart(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale,
+            Material mat, HitboxRegion? region = null)
         {
             GameObject go = GameObject.CreatePrimitive(type);
             go.name = name;
-            Destroy(go.GetComponent<Collider>());
+            if (region.HasValue) AttachRegion(go, region.Value);
+            else if (go.TryGetComponent<Collider>(out var collider))
+            {
+                collider.enabled = false;
+                Destroy(collider);
+            }
             go.transform.SetParent(parent, false);
             go.transform.localPosition = pos;
             go.transform.localScale = scale;
             go.GetComponent<Renderer>().sharedMaterial = mat;
             return go.transform;
+        }
+
+        private void AttachRegion(GameObject part, HitboxRegion region)
+        {
+            RemoteHitbox hit = part.AddComponent<RemoteHitbox>();
+            hit.ownerAvatar = this;
+            hit.isHead = region == HitboxRegion.Head;
+            hit.damageMultiplier = HitboxMultipliers.GetMultiplier(region);
+        }
+
+        internal void PlayShotPose(SoundType sound)
+        {
+            if (!isAlive) return;
+            float strength = sound switch
+            {
+                SoundType.GlockShot => .43f, SoundType.DeagleShot => .66f,
+                SoundType.M4a4Shot => .52f, SoundType.Ak47Shot => .62f,
+                SoundType.ScoutShot => .69f, SoundType.AwpShot => .85f, _ => 0f
+            };
+            _propKick = Mathf.Max(_propKick, strength);
         }
 
         public void ApplyNetworkState(Vector3 pos, float yaw, bool crouch, float hp, bool alive, int k, int d)
@@ -164,7 +184,7 @@ namespace CS2Prototype.Multiplayer
             transform.position = snapped ? _targetPos : Vector3.Lerp(before,_targetPos,1f-Mathf.Exp(-16f*dt));
             Quaternion targetRot = Quaternion.Euler(0f,_targetYaw,0f);
             transform.rotation = snapped ? targetRot : Quaternion.Slerp(transform.rotation,targetRot,1f-Mathf.Exp(-16f*dt));
-            if (_visualRoot == null || !isAlive) { _hadPose=false; _planarMotion=Vector3.zero; return; }
+            if (_visualRoot == null || !isAlive) { _hadPose=false; _planarMotion=Vector3.zero; _propKick=0f; return; }
 
             float y = Mathf.Lerp(_visualRoot.transform.localScale.y,_targetCrouch?.70f:1f,1f-Mathf.Exp(-12f*dt));
             _visualRoot.transform.localScale = new Vector3(1f,y,1f);
@@ -235,6 +255,12 @@ namespace CS2Prototype.Multiplayer
                 }
             }
             _hadPose=true;
+            if (_heldProp != null)
+            {
+                _heldProp.localPosition = _propRest + new Vector3(0f, .012f*_propKick, -.06f*_propKick);
+                _heldProp.localRotation = Quaternion.Euler(-9f*_propKick, 0f, 2f*_propKick);
+            }
+            _propKick *= Mathf.Exp(-16f * dt);
             if (_upperBody != null)
             {
                 Quaternion lean=Quaternion.Euler(Mathf.Clamp(local.z*1.2f,-8f,8f),0f,Mathf.Clamp(-local.x*1.85f,-11f,11f));

@@ -22,6 +22,12 @@ namespace CS2Prototype.UI
         private Text brand, sub, sceneTag, heroName;
         private RectTransform hero, heroArt, heroBand;
         private GameManager game;
+        private MainMenuController controller;
+        private MapDefinition capturedMap;
+        private RenderTexture arenaCapture;
+        private Camera captureCamera;
+        private bool capturePending;
+        private float captureReadyAt;
         private float nextHeroUpdate;
         private Button[] tabs;
         private RectTransform[] pages;
@@ -56,6 +62,7 @@ namespace CS2Prototype.UI
 
         private void Initialize(MainMenuController menu)
         {
+            controller = menu;
             root = transform as RectTransform;
             nav = transform.Find("TopNavBar") as RectTransform;
             footer = transform.Find("BottomStatusBar") as RectTransform;
@@ -122,8 +129,8 @@ namespace CS2Prototype.UI
             string[] keys = { "JOGAR", "ONLINE", "EQUIPAMENTO", "AJUSTES", "CONTROLES" };
             for (int i = 0; i < tabs.Length; i++) ButtonStyle(tabs[i], keys[i], Tile);
 
-            Label(pages[0], "PlayHeader", "PARTIDA LOCAL", 39, Chalk);
-            Label(pages[0], "PlaySub", "01  /  OPERAÇÃO OFFLINE", 15, Gold);
+            Label(pages[0], "PlayHeader", "JOGAR", 39, Chalk);
+            Label(pages[0], "PlaySub", "LOCAL  /  PARTIDA COM BOTS OU TREINO", 15, Gold);
             Label(pages[0], "DiffLabel", "DIFICULDADE DOS BOTS", 15, Muted);
             Paint(pages[0]?.Find("MapCard"), Ink);
             MirageMenuPalette.Style(menu.startMatchBtn, "INICIAR PARTIDA", Gold, Ink);
@@ -151,10 +158,14 @@ namespace CS2Prototype.UI
         {
             if (root == null || pages == null) return;
             if (root.rect != lastRect) Layout();
+            if (capturePending && Time.unscaledTime >= captureReadyAt && captureCamera != null)
+                captureCamera.enabled = false;
             if (heroName != null && Time.unscaledTime>=nextHeroUpdate)
             {
                 nextHeroUpdate=Time.unscaledTime+.25f;
-                heroName.text=game?.ActiveMap?.displayName ?? "MIRAGE";
+                var map = game?.ActiveMap;
+                heroName.text = map?.displayName ?? "MIRAGE";
+                PresentArenaCapture(map);
             }
 
             int next = -1;
@@ -171,7 +182,73 @@ namespace CS2Prototype.UI
                 fades[activePage].alpha = Mathf.MoveTowards(fades[activePage].alpha, 1f, Time.unscaledDeltaTime * 2f);
         }
 
-        private void OnDisable() { ResetFade(); activePage = -1; }
+        private void PresentArenaCapture(MapDefinition map)
+        {
+            bool wants = controller != null && (controller.IsMapCatalogOpen || (hero != null &&
+                hero.gameObject.activeInHierarchy && (activePage == 0 || activePage == 1)));
+            if (!wants || map == null || controller.menuCamera == null ||
+                !controller.menuCamera.gameObject.activeInHierarchy) return;
+            if (capturePending)
+            {
+                if (Time.unscaledTime < captureReadyAt) return;
+                captureCamera.enabled = false;
+                capturePending = false;
+                if (capturedMap != map) capturedMap = null;
+            }
+            if (capturedMap != map)
+            {
+                if (arenaCapture == null)
+                {
+                    arenaCapture = new RenderTexture(480, 270, 16) { name = "Captura de arena", useMipMap = false };
+                    if (!arenaCapture.Create()) { Destroy(arenaCapture); arenaCapture = null; return; }
+                }
+                if (captureCamera == null)
+                {
+                    var cameraNode = new GameObject("Câmera de prévia da arena", typeof(Camera));
+                    cameraNode.transform.SetParent(transform, false);
+                    captureCamera = cameraNode.GetComponent<Camera>();
+                }
+                captureCamera.CopyFrom(controller.menuCamera);
+                captureCamera.targetTexture = arenaCapture;
+                captureCamera.rect = new Rect(0, 0, 1, 1);
+                captureCamera.depth = -100f;
+                captureCamera.depthTextureMode = DepthTextureMode.None;
+                captureCamera.allowMSAA = false;
+                captureCamera.useOcclusionCulling = false;
+                var pivot = map.menuCamCenter;
+                captureCamera.transform.position = pivot + new Vector3(map.menuCamRadius * .73f,
+                    map.menuCamHeight + 1.5f, map.menuCamRadius * -.69f);
+                captureCamera.transform.LookAt(pivot);
+                captureCamera.enabled = true;
+                captureReadyAt = Time.unscaledTime + .03f;
+                capturePending = true;
+                capturedMap = map;
+                controller.ShowArenaCapture(null);
+                return;
+            }
+            controller.ShowArenaCapture(arenaCapture);
+            if (heroArt != null && heroArt.TryGetComponent<RawImage>(out var raw))
+            {
+                raw.texture = arenaCapture;
+                raw.enabled = arenaCapture != null;
+                sceneTag.text = activePage == 1 ? "ARENA SELECIONADA   /   ONLINE" : "CAPTURA DA ARENA   /   LOCAL";
+            }
+        }
+
+        private void OnDisable()
+        {
+            ResetFade();
+            activePage = -1;
+            if (captureCamera != null) captureCamera.enabled = false;
+            if (capturePending) capturedMap = null;
+            capturePending = false;
+        }
+
+        private void OnDestroy()
+        {
+            if (captureCamera != null) captureCamera.targetTexture = null;
+            if (arenaCapture != null) { arenaCapture.Release(); Destroy(arenaCapture); }
+        }
 
         private void ResetFade()
         {

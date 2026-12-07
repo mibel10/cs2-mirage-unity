@@ -166,6 +166,7 @@ namespace CS2Prototype.Core
             map.bombSiteA = Site("A", siteA[i], true);
             map.bombSiteB = Site("B", siteB[i], false);
             BuildWaypoints(root);
+            BuildOpeningCover();
             Sign("CT   /   A →", new Vector3(0,2.5f,-33.8f), 180, C(110,201,255));
             Sign("← B   /   T", new Vector3(0,2.5f,33.8f), 0, C(255,182,104));
             Sign(map.displayName, new Vector3(0,3.23f,-33.8f),180,Color.white,.105f);
@@ -179,6 +180,21 @@ namespace CS2Prototype.Core
                 case Arena.DocaNove: BuildDoca(mechanism); break;
                 case Arena.Prisma: BuildPrisma(mechanism); break;
                 case Arena.Horizonte: BuildHorizonte(mechanism); break;
+            }
+        }
+
+        // Stagger the first protected stop on the long flanks. It doesn't touch
+        // the spawn exits, the gate volumes, or the two outer through routes.
+        private void BuildOpeningCover()
+        {
+            float x = Kind is Arena.Astrolabio or Arena.Prisma ? 22.5f : 20.5f;
+            float z = Kind is Arena.DocaNove or Arena.Horizonte ? 25.5f : 23.5f;
+            Vector3 size = Kind is Arena.Horizonte or Arena.Prisma
+                ? new Vector3(2.3f, 1.45f, 2.6f) : new Vector3(2.6f, 1.62f, 2.25f);
+            for (int sign = -1; sign <= 1; sign += 2)
+            {
+                Crate("Cobertura de abertura no flanco CT", new Vector3(sign * x, 0, -z), size);
+                Crate("Cobertura de abertura no flanco T", new Vector3(sign * (x + 1), 0, z), size);
             }
         }
 
