@@ -28,7 +28,7 @@ struct Prefs {
 
 enum Event {
     Catalog(Result<Option<Candidate>>),
-    Installed(Result<Installed>),
+    Installed(Result<(Installed, Option<String>)>),
     Verified(Result<()>),
     Recovered(Result<Installed>),
     CleanupPreview(Result<store::CleanupPlan>),
@@ -44,6 +44,13 @@ struct State {
     available: Option<Candidate>,
     installed: Option<Installed>,
     child: Option<Child>,
+    game_running: bool,
+    #[cfg(windows)]
+    next_game_probe: Instant,
+    #[cfg(windows)]
+    handoff_until: Option<Instant>,
+    #[cfg(windows)]
+    consecutive_probe_errors: u8,
     operation: Option<Arc<Operation>>,
     cleanup: Option<(Instant, store::CleanupPlan)>,
     local_probe: std::cell::RefCell<Option<(Instant, PathBuf, LocalProbe)>>,
@@ -93,13 +100,11 @@ impl State {
                 return *status;
             }
         }
+        let managed_ready = self.installed.as_ref().is_some_and(|v| store::unity_player_ready(&store::game_path(&self.folder, v)).is_ok());
         let status = LocalProbe {
-            game: self.game_folder().is_some_and(|p| p.join("CS2Tactical.exe").is_file()),
-            protected: self.protected_folder().is_some_and(|p| {
-                ["CS2Tactical.exe", "start_protected_game.exe", "EasyAntiCheat/Settings.json"]
-                    .iter().all(|name| p.join(name).is_file())
-            }),
-            recover: self.installed.is_none() && store::recovery_available(&self.folder),
+            game: self.game_folder().is_some(),
+            protected: self.protected_folder().is_some(),
+            recover: !managed_ready && store::recovery_available(&self.folder),
             bundle_eac: self.bundled_eac_test(),
         };
         *self.local_probe.borrow_mut() = Some((now, self.folder.clone(), status));
@@ -107,23 +112,31 @@ impl State {
     }
 
     fn busy(&self) -> bool {
-        self.checking || self.operation.is_some() || self.child.is_some()
+        self.checking || self.operation.is_some() || self.game_busy()
+    }
+    fn game_busy(&self) -> bool {
+        if self.child.is_some() || self.game_running { return true; }
+        #[cfg(windows)]
+        if self.handoff_until.is_some() { return true; }
+        false
     }
     fn bundled_eac_test(&self) -> bool {
-        self.bundle.join("CS2Tactical.exe").is_file()
-            && self.bundle.join("CS2Tactical.exe.eac").is_file()
+        store::protected_player_ready(&self.bundle).is_ok()
     }
     fn game_folder(&self) -> Option<PathBuf> {
         self.installed.as_ref().map(|v| store::game_path(&self.folder, v))
-            .or_else(|| self.bundle.join("CS2Tactical.exe").is_file().then(|| self.bundle.clone()))
+            .filter(|p| store::unity_player_ready(p).is_ok())
+            .or_else(|| store::unity_player_ready(&self.bundle).is_ok().then(|| self.bundle.clone()))
     }
     fn protected_folder(&self) -> Option<PathBuf> {
-        if self.bundled_eac_test() { Some(self.bundle.clone()) } else { self.game_folder() }
+        if self.bundled_eac_test() { return Some(self.bundle.clone()); }
+        self.installed.as_ref().map(|v| store::game_path(&self.folder, v))
+            .filter(|p| store::protected_player_ready(p).is_ok())
     }
     fn paint(&self, ui: &MirageWindow) {
         let local = self.inspect_local();
-        ui.set_can_play(cfg!(windows) && self.operation.is_none() && self.child.is_none() && local.game);
-        ui.set_can_protected(cfg!(windows) && self.operation.is_none() && self.child.is_none() && local.protected);
+        ui.set_can_play(cfg!(windows) && self.operation.is_none() && !self.game_busy() && local.game);
+        ui.set_can_protected(cfg!(windows) && self.operation.is_none() && !self.game_busy() && local.protected);
         ui.set_can_install(!self.busy() && self.available.is_some());
         ui.set_can_verify(!self.busy() && self.installed.is_some());
         ui.set_can_recover(!self.busy() && local.recover);
@@ -233,7 +246,7 @@ impl State {
         });
     }
     fn recover(&mut self) {
-        if self.busy() || self.installed.is_some() || !store::recovery_available(&self.folder) {
+        if self.busy() || !self.inspect_local().recover {
             return;
         }
         let folder = self.folder.clone();
@@ -300,11 +313,11 @@ impl State {
             Event::Installed(result) => {
                 self.operation = None;
                 match result {
-                    Ok(v) => {
-                        self.status = format!(
+                    Ok((v, warning)) => {
+                        self.status = warning.unwrap_or_else(|| format!(
                             "{} instalada. Para EAC, instale o serviço oficial neste PC.",
                             v.tag
-                        );
+                        ));
                         self.installed = Some(v);
                         self.progress = 1.;
                     }
@@ -363,13 +376,14 @@ impl State {
     fn play(&mut self, protected: bool) {
         #[cfg(windows)]
         {
-            if self.operation.is_some() || self.child.is_some() {
+            if self.operation.is_some() || self.game_busy() {
                 return;
             }
             let Some(folder) = (if protected { self.protected_folder() } else { self.game_folder() }) else {
                 return;
             };
-            if let Err(err) = store::unity_player_ready(&folder) {
+            let readiness = if protected { store::protected_player_ready(&folder) } else { store::unity_player_ready(&folder) };
+            if let Err(err) = readiness {
                 self.status = format!("Instalação incompleta: {err:#}");
                 return;
             }
@@ -388,6 +402,8 @@ impl State {
             {
                 Ok(child) => {
                     self.child = Some(child);
+                    self.handoff_until = protected.then(|| Instant::now() + Duration::from_secs(15));
+                    self.next_game_probe = Instant::now();
                     self.status = if protected {
                         "Conectando à Epic. Se o navegador abrir, conclua o login por lá."
                     } else {
@@ -405,22 +421,69 @@ impl State {
         }
     }
     fn poll_child(&mut self) -> bool {
-        let Some(child) = &mut self.child else {
-            return false;
-        };
-        match child.try_wait() {
-            Ok(None) => return false,
-            Ok(Some(exit)) if exit.success() => {
-                self.status = "Processo do jogo ou inicializador encerrado.".into()
-            }
-            Ok(Some(exit)) => self.status = format!("O processo terminou com erro ({exit})."),
-            Err(e) => {
-                self.status = format!("Não consegui consultar o jogo: {e}");
-                return true;
+        let mut changed = false;
+        if let Some(child) = &mut self.child {
+            match child.try_wait() {
+                Ok(None) => {}
+                Ok(Some(exit)) => {
+                    self.child = None;
+                    #[cfg(windows)]
+                    let awaiting_handoff = self.handoff_until.is_some();
+                    #[cfg(not(windows))]
+                    let awaiting_handoff = false;
+                    if !awaiting_handoff {
+                        self.status = if exit.success() { "O jogo foi encerrado.".into() }
+                                      else { format!("O processo terminou com erro ({exit}).") };
+                    }
+                    changed = true;
+                }
+                Err(e) => {
+                    // The Child may be unqueryable, but independent image-path
+                    // detection can still track the actual game.
+                    self.child = None;
+                    self.status = format!("Não consegui consultar o processo inicial: {e}");
+                    changed = true;
+                }
             }
         }
-        self.child = None;
-        true
+        #[cfg(windows)]
+        {
+            let now = Instant::now();
+            if now >= self.next_game_probe {
+                self.next_game_probe = now + Duration::from_secs(1);
+                let installed = self.installed.as_ref().map(|v| store::game_path(&self.folder, v));
+                let roots = std::iter::once(self.bundle.as_path()).chain(installed.as_deref().filter(|p| *p != self.bundle.as_path()));
+                let mut detected = false;
+                let mut uncertain = false;
+                for root in roots {
+                    if !root.join("CS2Tactical.exe").is_file() { continue; }
+                    match launch::already_running(root) {
+                        Ok(true) => { detected = true; break; }
+                        Ok(false) => {}
+                        Err(_) => uncertain = true,
+                    }
+                }
+                self.consecutive_probe_errors = if uncertain && !detected { self.consecutive_probe_errors.saturating_add(1) } else { 0 };
+                if detected != self.game_running && (detected || !uncertain || self.consecutive_probe_errors >= 3) {
+                    self.game_running = detected;
+                    if self.child.is_none() && self.handoff_until.is_none() && self.operation.is_none() && !self.checking {
+                        self.status = if detected { "Mirage já aberto.".into() } else if uncertain {
+                            "Não consegui confirmar se o Mirage ainda está aberto.".into()
+                        } else { "O jogo foi encerrado.".into() };
+                    }
+                    changed = true;
+                }
+                if self.handoff_until.is_some_and(|until| now >= until) && self.child.is_none() {
+                    self.handoff_until = None;
+                    if !self.game_running {
+                        self.status = if uncertain { "Não consegui confirmar se o Mirage está aberto; confira antes de tentar novamente.".into() }
+                            else { "O inicializador encerrou sem abrir o Mirage. Confira o Easy Anti-Cheat e tente novamente.".into() };
+                    }
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
     fn prefs(&mut self, prefs: Prefs) -> bool {
         match store::save_json(&self.app_root, "settings.json", &prefs) {
@@ -536,6 +599,13 @@ pub fn run() -> Result<()> {
         available: None,
         installed,
         child: None,
+        game_running: false,
+        #[cfg(windows)]
+        next_game_probe: Instant::now(),
+        #[cfg(windows)]
+        handoff_until: None,
+        #[cfg(windows)]
+        consecutive_probe_errors: 0,
         operation: None,
         cleanup: None,
         local_probe: Default::default(),

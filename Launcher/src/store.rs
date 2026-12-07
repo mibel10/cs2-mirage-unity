@@ -8,7 +8,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -20,7 +20,7 @@ const MAX_EXPANDED: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_FILE_COUNT: usize = 50_000;
 const INVENTORY: &str = "mirage-launcher-inventory.json";
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Release {
     tag_name: String,
     draft: bool,
@@ -30,7 +30,7 @@ struct Release {
     body: Option<String>,
     assets: Vec<Asset>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Asset {
     id: u64,
     name: String,
@@ -99,22 +99,45 @@ fn client() -> Result<Client> {
 }
 
 pub fn check(beta: bool) -> Result<Option<Candidate>> {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Vec<Release>, bool)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(cached) = cache.lock() {
+        if let Some((at, releases, truncated)) = cached.as_ref() {
+            if at.elapsed() < Duration::from_secs(30) {
+                return select_bounded(releases.clone(), beta, *truncated);
+            }
+        }
+    }
     let client = client()?;
+    let deadline = Instant::now() + Duration::from_secs(20);
     let mut releases = Vec::new();
+    let mut truncated = true;
     for page in 1..=5 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        ensure!(!remaining.is_zero(), "consulta ao catálogo excedeu o tempo total");
         let response = client
             .get(format!("{API}?per_page=30&page={page}"))
-            .timeout(Duration::from_secs(15))
+            .timeout(remaining.min(Duration::from_secs(12)))
             .send()?
             .error_for_status()?;
         let batch: Vec<Release> = serde_json::from_reader(response.take(2_000_000))?;
         let last = batch.len() < 30;
         releases.extend(batch);
         if last {
+            truncated = false;
             break;
         }
     }
-    select(releases, beta)
+    if let Ok(mut cached) = cache.lock() {
+        *cached = Some((Instant::now(), releases.clone(), truncated));
+    }
+    select_bounded(releases, beta, truncated)
+}
+
+fn select_bounded(releases: Vec<Release>, beta: bool, truncated: bool) -> Result<Option<Candidate>> {
+    let result = select(releases, beta)?;
+    ensure!(result.is_some() || !truncated, "nenhum pacote compatível nas páginas consultadas; catálogo parcial");
+    Ok(result)
 }
 
 fn select(mut releases: Vec<Release>, beta: bool) -> Result<Option<Candidate>> {
@@ -291,8 +314,17 @@ pub fn unity_player_ready(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "desktop")]
+pub fn protected_player_ready(dir: &Path) -> Result<()> {
+    unity_player_ready(dir)?;
+    for file in ["start_protected_game.exe", "CS2Tactical.exe.eac", "EasyAntiCheat/Settings.json"] {
+        ensure!(nonempty_plain(&dir.join(file)), "pacote EAC sem {file}");
+    }
+    Ok(())
+}
+
 pub fn recovery_available(root: &Path) -> bool {
-    root.join("active-recovery.json").is_file()
+    recovery_record(root).and_then(|v| unity_player_ready(&game_path(root, &v))).is_ok()
 }
 
 #[cfg(test)]
@@ -300,10 +332,16 @@ pub fn recover_selection(root: &Path, cancel: &AtomicBool) -> Result<Installed> 
     recover_selection_with_commit(root, cancel, || !cancel.load(Ordering::Acquire))
 }
 
+fn recovery_record(root: &Path) -> Result<Installed> {
+    let v: Installed = json(&root.join("active-recovery.json"), 16384)?;
+    ensure!(v.id != 0 && v.dir.starts_with(&format!("{}-", v.id)) && component_ok(&v.dir),
+        "registro de recuperação inválido");
+    Ok(v)
+}
+
 pub fn recover_selection_with_commit(root: &Path, cancel: &AtomicBool, commit: impl FnOnce() -> bool) -> Result<Installed> {
     let lock = install_lock(root)?;
-    let v: Installed = json(&root.join("active-recovery.json"), 16384)?;
-    ensure!(v.dir.starts_with(&format!("{}-", v.id)) && component_ok(&v.dir), "registro de recuperação inválido");
+    let v = recovery_record(root)?;
     verify(root, &v, cancel)?;
     ensure!(commit(), "operação cancelada");
     save_json(root, "active.json", &v)?;
@@ -356,6 +394,7 @@ pub fn verify(root: &Path, v: &Installed, cancel: &AtomicBool) -> Result<()> {
 #[derive(Clone, Debug)]
 pub struct CleanupPlan {
     active: String,
+    fallback: Option<Installed>,
     entries: Vec<(Installed, u64)>,
 }
 impl CleanupPlan {
@@ -422,27 +461,34 @@ pub fn plan_cleanup(root: &Path, cancel: &AtomicBool) -> Result<CleanupPlan> {
     }
     candidates.sort_by(|a,b| b.0.cmp(&a.0).then(b.1.dir.cmp(&a.1.dir)));
     // Preserve a verified previous build, as well as the active and redundant marker.
-    if let Some(index) = candidates.iter().position(|(_,v,_)| v.id != active.id) {
-        candidates.remove(index);
-    }
-    Ok(CleanupPlan { active: active.dir,
+    let fallback = candidates.iter().position(|(_,v,_)| v.id != active.id)
+        .map(|index| candidates.remove(index).1);
+    Ok(CleanupPlan { active: active.dir, fallback,
         entries: candidates.into_iter().map(|(_,v,size)| (v,size)).collect() })
 }
 
 pub fn apply_cleanup(root: &Path, plan: &CleanupPlan, cancel: &AtomicBool,
     in_use: impl Fn(&Path)->io::Result<bool>, commit: impl FnOnce()->bool) -> Result<usize> {
     let _lock = install_lock(root)?;
-    let latest = plan_cleanup(root, cancel)?;
-    ensure!(latest.active == plan.active, "a versão ativa mudou; confira a limpeza novamente");
-    ensure!(commit(), "operação cancelada");
-    let mut removed = 0;
-    for (old, _) in &plan.entries {
-        let Some((v, _)) = latest.entries.iter().find(|(v,_)| v.dir == old.dir) else { continue; };
+    let active = selected(root)?.context("nenhuma instalação ativa para proteger")?;
+    ensure!(active.dir == plan.active, "a versão ativa mudou; confira a limpeza novamente");
+    let recovery = recovery_record(root).ok();
+    let independently_kept = plan.fallback.as_ref().or_else(|| recovery.as_ref()
+        .filter(|v| v.dir != active.dir && v.id != active.id));
+    let distinct_ok = independently_kept.is_some_and(|v| verify(root, v, cancel).is_ok());
+    let mut ready = Vec::new();
+    for (v, _) in &plan.entries {
+        ensure!(!cancel.load(Ordering::Acquire), "operação cancelada");
+        if v.dir == active.dir || recovery.as_ref().is_some_and(|r| r.dir == v.dir) ||
+            (!distinct_ok && v.id != active.id) { continue; }
         let path = game_path(root, v);
+        if !in_use(&path)? && pristine_bytes(root, v, cancel).is_ok() { ready.push(path); }
+    }
+    ensure!(!cancel.load(Ordering::Acquire) && commit(), "operação cancelada");
+    let mut removed = 0;
+    for path in ready {
         if in_use(&path)? { continue; }
-        // Never retry a partial deletion automatically, and never follow links.
-        // The plan checked the inventory, rechecked it under lock, and protects
-        // both the active and last distinct version.
+        // Only revalidated selected paths are removed; links are never followed.
         fs::remove_dir_all(&path)?;
         removed += 1;
     }
@@ -583,16 +629,16 @@ fn unpack(
     Ok(())
 }
 
-async fn wait_for_io<F: std::future::Future>(task: F, cancel: &AtomicBool) -> Result<F::Output> {
+const DOWNLOAD_IDLE: Duration = Duration::from_secs(25);
+
+async fn wait_for_io<F: std::future::Future>(task: F, cancel: &AtomicBool, idle: Duration, error: &str) -> Result<F::Output> {
     let mut task = std::pin::pin!(task);
     let started = Instant::now();
     loop {
         ensure!(!cancel.load(Ordering::Relaxed), "operação cancelada");
-        ensure!(
-            started.elapsed() < Duration::from_secs(25),
-            "conexão sem resposta"
-        );
-        if let Ok(out) = tokio::time::timeout(Duration::from_millis(150), task.as_mut()).await {
+        let remaining = idle.saturating_sub(started.elapsed());
+        ensure!(!remaining.is_zero(), "{error}");
+        if let Ok(out) = tokio::time::timeout(remaining.min(Duration::from_millis(150)), task.as_mut()).await {
             return Ok(out);
         }
     }
@@ -614,12 +660,13 @@ fn download(
             .redirect(redirects())
             .build()?;
         let request = client.get(release.url.clone()).send();
-        let mut response = wait_for_io(request, cancel).await??.error_for_status()?;
+        let mut response = wait_for_io(request, cancel, DOWNLOAD_IDLE, "servidor não respondeu ao pedido de download").await??.error_for_status()?;
         let mut h = Sha256::new();
         let mut received = 0u64;
         let started = Instant::now();
         let mut last = started;
-        while let Some(chunk) = wait_for_io(response.chunk(), cancel).await?? {
+        while let Some(chunk) = wait_for_io(response.chunk(), cancel, DOWNLOAD_IDLE,
+            "download sem receber dados por 25 segundos; tente novamente").await?? {
             received += chunk.len() as u64;
             ensure!(received <= release.size, "ZIP maior que o declarado");
             h.update(&chunk);
@@ -648,7 +695,7 @@ fn download(
 #[cfg(test)]
 pub fn install(root: &Path, release: &Candidate, cancel: &AtomicBool,
     progress: impl FnMut(f32, String)) -> Result<Installed> {
-    install_with_commit(root, release, cancel, progress, || !cancel.load(Ordering::Acquire))
+    install_with_commit(root, release, cancel, progress, || !cancel.load(Ordering::Acquire)).map(|(v, _)| v)
 }
 
 pub fn install_with_commit(
@@ -657,7 +704,7 @@ pub fn install_with_commit(
     cancel: &AtomicBool,
     mut progress: impl FnMut(f32, String),
     commit: impl FnOnce() -> bool,
-) -> Result<Installed> {
+) -> Result<(Installed, Option<String>)> {
     ensure!(root.is_absolute(), "use um caminho absoluto para instalar");
     let versions = root.join("versions");
     fs::create_dir_all(&versions)?;
@@ -674,9 +721,9 @@ pub fn install_with_commit(
             // version need not be downloaded or copied again.
             if verify(root, &active, cancel).is_ok() {
                 ensure!(commit(), "operação cancelada");
-                let _ = save_json(root, "active-recovery.json", &active);
+                let warning = record_recovery(root, &active);
                 progress(1.0, "Essa versão já estava instalada e íntegra.".into());
-                return Ok(active);
+                return Ok((active, warning));
             }
             ensure!(!cancel.load(Ordering::Relaxed), "operação cancelada");
         }
@@ -721,8 +768,20 @@ pub fn install_with_commit(
         return Err(e);
     }
     // This copy can restore only the last recorded selection after verifying its content.
-    let _ = save_json(root, "active-recovery.json", &installed);
-    Ok(installed)
+    let warning = record_recovery(root, &installed);
+    Ok((installed, warning))
+}
+
+fn record_recovery(root: &Path, installed: &Installed) -> Option<String> {
+    let mut failure = None;
+    for attempt in 0..3 {
+        match save_json(root, "active-recovery.json", installed) {
+            Ok(()) => return None,
+            Err(err) => failure = Some(err),
+        }
+        if attempt < 2 { std::thread::sleep(Duration::from_millis(100)); }
+    }
+    failure.map(|err| format!("Instalação mantida, mas não consegui salvar o registro para recuperação: {err:#}"))
 }
 
 #[cfg(test)]
@@ -730,6 +789,24 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn distinguishes_a_truncated_catalog_from_an_empty_catalog() {
+        assert!(select_bounded(Vec::new(), false, false).unwrap().is_none());
+        assert!(select_bounded(Vec::new(), false, true).is_err());
+    }
+
+    #[test]
+    fn stalled_download_future_times_out_and_remains_cancellable() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let cancel = AtomicBool::new(false);
+        let stalled = || std::future::pending::<()>();
+        let result = runtime.block_on(wait_for_io(stalled(), &cancel, Duration::from_millis(20), "conexão parada"));
+        assert!(result.unwrap_err().to_string().contains("conexão parada"));
+        cancel.store(true, Ordering::Release);
+        let result = runtime.block_on(wait_for_io(stalled(), &cancel, Duration::from_secs(25), "conexão parada"));
+        assert!(result.unwrap_err().to_string().contains("operação cancelada"));
+    }
 
     fn fixture_release(tag: &str, beta: bool, draft: bool, date: &str) -> Release {
         Release {
