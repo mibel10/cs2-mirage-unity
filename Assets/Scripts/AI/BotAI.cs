@@ -73,6 +73,12 @@ namespace CS2Prototype.AI
         private float _nextRouteEvaluation;
         private PlantedBomb _objective;
         private float _nextObjectiveLookup;
+        private BotNavigationGraph _navigation;
+        private readonly System.Collections.Generic.List<Vector3> _plannedRoute = new System.Collections.Generic.List<Vector3>(32);
+        private int _routeStep, _roundsInMagazine = 30, _burstRemaining;
+        private Vector3 _routeGoal, _coverPoint;
+        private float _reloadUntil, _nextBurst, _nextContactShare, _nextCoverSearch, _plantProgress;
+        private bool _hasCover;
 
         internal static float ReactionSeconds(float fireInterval, int profile)
         {
@@ -85,8 +91,12 @@ namespace CS2Prototype.AI
         public void Initialize(string botName, Transform[] waypoints, Transform playerTarget, bool freeForAll = false)
         {
             _botName = botName;
+            MirageOperatorModel.ReplaceBot(gameObject, botName?.StartsWith("CT_", StringComparison.Ordinal) == true);
             gameObject.name = botName;
             _waypoints = waypoints;
+            _navigation = BotNavigationGraph.For(waypoints);
+            _plannedRoute.Clear(); _routeStep = 0;
+            _roundsInMagazine = 30; _reloadUntil = _nextBurst = 0; _plantProgress = 0;
             _playerTarget = playerTarget;
             _playerHealth = _playerTarget != null ? _playerTarget.GetComponent<HealthSystem>() : null;
             _humanTarget = _playerTarget;
@@ -158,7 +168,7 @@ namespace CS2Prototype.AI
             ActiveBots.Remove(this);
             ProceduralAudio.LocalNoise -= OnLocalNoise;
             if (_holdingDefuse && _objective != null && !_objective.IsFinished)
-                _objective.UpdateDefuse(false, 0f);
+                _objective.UpdateDefuse(false, 0f, GetInstanceID());
             _holdingDefuse = false;
         }
 
@@ -184,6 +194,10 @@ namespace CS2Prototype.AI
             }
 
             float now = Time.time;
+            if (_reloadUntil > 0f && now >= _reloadUntil)
+            {
+                _roundsInMagazine = 30; _reloadUntil = 0f; _burstRemaining = 0;
+            }
             if (now >= _nextPerception)
             {
                 _nextPerception = now + _scanSeconds;
@@ -196,12 +210,19 @@ namespace CS2Prototype.AI
                         _nextFightDecision = 0f;
                     }
                     Remember(_playerTarget.position, 2.8f);
+                    ShareObservedContact();
                 }
                 _seesPlayer = visible;
             }
 
+            bool urgentDefuse = _objective != null && !_objective.IsFinished &&
+                _botName?.StartsWith("CT_", StringComparison.Ordinal) == true &&
+                _objective.TimeRemaining <= _objective.defuseDuration + 1.2f;
+            if (urgentDefuse && TryPlayObjective()) return;
+            if (_reloadUntil > now && _hasLastKnown && TryMoveToCover()) return;
             if (_seesPlayer && _playerTarget != null && (_playerHealth == null || !_playerHealth.IsDead))
             {
+                _plantProgress = 0f;
                 LeaveDefuse();
                 EngagePlayer();
             }
@@ -239,6 +260,51 @@ namespace CS2Prototype.AI
             _lastKnownUntil = Time.time + seconds;
         }
 
+        private void ShareObservedContact()
+        {
+            if (Time.time < _nextContactShare || _freeForAll) return;
+            _nextContactShare = Time.time + .9f;
+            bool ct = _botName?.StartsWith("CT_", StringComparison.Ordinal) == true;
+            foreach (BotAI ally in ActiveBots)
+            {
+                if (ally == null || ally == this || ally._isDead || ally._seesPlayer ||
+                    (ally._botName?.StartsWith("CT_", StringComparison.Ordinal) == true) != ct ||
+                    (ally.transform.position - transform.position).sqrMagnitude > 18f * 18f) continue;
+                // Communicate the observed contact, not the opponent's future/live hidden pose.
+                ally.Remember(_lastKnown, 2.1f);
+            }
+        }
+
+        private bool TryMoveToCover()
+        {
+            if (!_hasLastKnown || _waypoints == null) return false;
+            if (Time.time >= _nextCoverSearch)
+            {
+                _nextCoverSearch = Time.time + 2.3f;
+                _hasCover = false;
+                float best = float.PositiveInfinity;
+                foreach (Transform point in _waypoints)
+                {
+                    if (point == null || Mathf.Abs(point.position.y - transform.position.y) > 1.5f) continue;
+                    float distance = (point.position - transform.position).sqrMagnitude;
+                    if (distance < 1 || distance > 13f * 13f ||
+                        BotNavigationGraph.WorldClear(point.position + Vector3.up * 1.35f, _lastKnown + Vector3.up * 1.35f)) continue;
+                    float score = distance + RoutePressure(point) * 3;
+                    if (score >= best) continue;
+                    best = score; _coverPoint = point.position; _hasCover = true;
+                }
+            }
+            if (!_hasCover) return false;
+            if ((transform.position - _coverPoint).sqrMagnitude > 1.1f)
+                AdvanceViaWaypoints(_coverPoint, chaseSpeed);
+            else
+            {
+                RotateTowards((_lastKnown - transform.position).normalized, 5);
+                ApplyGravityAndMove(Vector3.zero);
+            }
+            return true;
+        }
+
         private void OnLocalNoise(Vector3 position, float radius)
         {
             if (_isDead || _seesPlayer || radius <= 0f || _playerTarget == null ||
@@ -260,14 +326,17 @@ namespace CS2Prototype.AI
             if (isBombCarrier && !_hasPlanted && targetBombsite != null)
             {
                 Vector3 toSite = targetBombsite.position - transform.position;
-                if (Mathf.Abs(toSite.y) < 1.65f && toSite.sqrMagnitude < 8f)
+                if (BombInteractionRules.InSite(transform.position, targetBombsite.position, 2.6f) && _cc.isGrounded)
                 {
-                    _hasPlanted = true;
-                    isBombCarrier = false;
-                    OnBombPlantedByBot?.Invoke(transform.position, targetSiteName);
+                    _plantProgress = BombInteractionRules.Advance(_plantProgress, true, Time.deltaTime, BombInteractionRules.PlantSeconds);
                     ApplyGravityAndMove(Vector3.zero);
+                    if (_plantProgress >= 1)
+                    {
+                        _hasPlanted = true; isBombCarrier = false;
+                        OnBombPlantedByBot?.Invoke(transform.position, targetSiteName);
+                    }
                 }
-                else AdvanceViaWaypoints(targetBombsite.position, chaseSpeed);
+                else { _plantProgress = 0; AdvanceViaWaypoints(targetBombsite.position, chaseSpeed); }
                 return true;
             }
 
@@ -288,12 +357,12 @@ namespace CS2Prototype.AI
             if (ct && ClosestDefender(objectivePosition, _objective))
             {
                 Vector3 difference = objectivePosition - transform.position;
-                if (difference.sqrMagnitude < 6.25f && Mathf.Abs(difference.y) < 1.4f &&
+                if (BombInteractionRules.InSite(transform.position,objectivePosition,BombInteractionRules.DefuseRadius) &&
                     RouteOpen(objectivePosition, 2.6f))
                 {
                     _holdingDefuse = true;
                     ApplyGravityAndMove(Vector3.zero);
-                    _objective.UpdateDefuse(true, Time.deltaTime);
+                    _objective.UpdateDefuse(true, Time.deltaTime, GetInstanceID());
                 }
                 else
                 {
@@ -362,7 +431,7 @@ namespace CS2Prototype.AI
             if (!_holdingDefuse) return;
             _holdingDefuse = false;
             if (_objective != null && !_objective.IsFinished)
-                _objective.UpdateDefuse(false, 0f);
+                _objective.UpdateDefuse(false, 0f, GetInstanceID());
         }
 
         private bool RouteOpen(Vector3 target, float range)
@@ -377,6 +446,33 @@ namespace CS2Prototype.AI
         private void AdvanceViaWaypoints(Vector3 target, float speed)
         {
             Vector3 destination = target;
+            if (_navigation != null && !BotNavigationGraph.Walkable(transform.position, target))
+            {
+                if (Time.time >= _nextRouteEvaluation || (_routeGoal - target).sqrMagnitude > 9f)
+                {
+                    _nextRouteEvaluation = Time.time + .8f + _routeOffset * .07f;
+                    _routeGoal = target; _routeStep = 0;
+                    _navigation.Plan(transform.position, target, _plannedRoute, position =>
+                    {
+                        float pressure = 0;
+                        foreach (BotAI ally in ActiveBots)
+                            if (ally != null && ally != this && !ally._isDead &&
+                                (ally.transform.position - position).sqrMagnitude < 6f) pressure += 2.5f;
+                        return pressure;
+                    });
+                }
+                while (_routeStep < _plannedRoute.Count &&
+                    (_plannedRoute[_routeStep] - transform.position).sqrMagnitude < 1.2f) _routeStep++;
+                if (_routeStep < _plannedRoute.Count)
+                {
+                    Vector3 planned = _plannedRoute[_routeStep] - transform.position;
+                    planned.y = 0;
+                    Vector3 steer = ApplyObstacleAvoidance(planned.normalized);
+                    RotateTowards(steer, 7);
+                    ApplyGravityAndMove(steer * speed);
+                    return;
+                }
+            }
             if (_waypoints != null && _waypoints.Length > 0 && !RouteOpen(target, 24f))
             {
                 Vector3 here = transform.position;
@@ -549,10 +645,7 @@ namespace CS2Prototype.AI
                 toWp.y = 0f;
             }
 
-            Vector3 moveDir = toWp.normalized;
-            moveDir = ApplyObstacleAvoidance(moveDir);
-            RotateTowards(moveDir, 7f);
-            ApplyGravityAndMove(moveDir * patrolSpeed);
+            AdvanceViaWaypoints(wp != null ? wp.position : transform.position, patrolSpeed);
         }
 
         private void SelectPatrolWaypoint()
@@ -580,6 +673,15 @@ namespace CS2Prototype.AI
 
         private void EngagePlayer()
         {
+            if (_roundsInMagazine <= 0 && _reloadUntil <= 0)
+            {
+                _reloadUntil = Time.time + 2.2f; _burstRemaining = 0; _hasCover = false; _nextCoverSearch = 0;
+            }
+            if (_reloadUntil > Time.time)
+            {
+                if (!TryMoveToCover()) ApplyGravityAndMove(Vector3.zero);
+                return;
+            }
             Vector3 toPlayer = _playerTarget.position - transform.position;
             toPlayer.y = 0f;
             float dist = toPlayer.magnitude;
@@ -632,10 +734,15 @@ namespace CS2Prototype.AI
             float pace = _fightMove == FightMove.Advance ? chaseSpeed : patrolSpeed * .82f;
             ApplyGravityAndMove(intent.sqrMagnitude > .001f ? ApplyObstacleAvoidance(intent) * pace : Vector3.zero);
 
-            if (Time.time >= _nextFireTime && CanSeePlayer())
+            if (_burstRemaining == 0 && Time.time >= _nextBurst)
+                _burstRemaining = fireInterval > .65f ? 2 : 3;
+            if (_burstRemaining > 0 && Time.time >= _nextFireTime && CanSeePlayer())
             {
                 FireAtPlayer();
-                _nextFireTime = Time.time + fireInterval * Random.Range(0.8f, 1.3f);
+                _roundsInMagazine--; _burstRemaining--;
+                _nextFireTime = Time.time + Mathf.Clamp(fireInterval * .28f, .09f, .18f);
+                if (_burstRemaining == 0)
+                    _nextBurst = Time.time + fireInterval * Random.Range(1.6f, 2.2f);
             }
         }
 
@@ -645,11 +752,15 @@ namespace CS2Prototype.AI
             Vector3 targetPos = _playerTarget.position + Vector3.up * 1.25f;
             Vector3 dir = (targetPos - eyePos).normalized;
 
-            float yaw = Random.Range(-aimInaccuracyDeg, aimInaccuracyDeg);
-            float pitch = Random.Range(-aimInaccuracyDeg, aimInaccuracyDeg);
+            float settling = Mathf.Lerp(1.25f, .67f, Mathf.Clamp01((Time.time - _visibleSince) / 1.5f));
+            float movementPenalty = _cc.velocity.sqrMagnitude > 3f ? 1.3f : 1f;
+            float error = aimInaccuracyDeg * settling * movementPenalty;
+            float yaw = Random.Range(-error, error);
+            float pitch = Random.Range(-error, error);
             Vector3 spreadDir = Quaternion.Euler(pitch, yaw, 0f) * dir;
 
             _audio?.PlaySoundAtPoint(SoundType.BotShot, eyePos, 0.55f);
+            GetComponentInChildren<MirageOperatorModel>()?.PulseShot(.55f);
 
             if (!TryNearestOtherHit(eyePos, spreadDir, sightRange, out RaycastHit hit))
                 return;
@@ -719,6 +830,7 @@ namespace CS2Prototype.AI
         private void HandleDied(HealthSystem health, string attacker, string weapon, bool isHeadshot)
         {
             _isDead = true;
+            GetComponentInChildren<MirageOperatorModel>()?.Freeze();
             LeaveDefuse();
             if (_cc != null) _cc.enabled = false;
             foreach (Collider col in GetComponentsInChildren<Collider>())

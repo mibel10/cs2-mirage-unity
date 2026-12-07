@@ -157,7 +157,6 @@ namespace CS2Prototype.Core
         private readonly List<GameObject> _activeBots = new List<GameObject>();
         private int _aliveBots;
         private int _botRoundEpoch;
-        private readonly MaterialPropertyBlock _headbandTint = new MaterialPropertyBlock();
         private readonly Collider[] _respawnObstacles = new Collider[24];
         private int _killsThisRound;
         private float _lastPlayerHealth = 100f;
@@ -1448,23 +1447,6 @@ namespace CS2Prototype.Core
                         ai.targetBombsite = chosenSite;
                         ai.targetSiteName = siteName;
                         ai.OnBombPlantedByBot = HandleBombPlanted;
-                    }
-                }
-
-                // Tint CT bots blue headband so they look like Counter-Terrorists
-                if (!spawnTerroristBots)
-                {
-                    Transform hb = botObj.transform.Find("Head/Headband");
-                    if (hb != null)
-                    {
-                        Renderer r = hb.GetComponent<Renderer>();
-                        if (r != null)
-                        {
-                            r.GetPropertyBlock(_headbandTint);
-                            _headbandTint.SetColor("_Color", new Color(.20f, .62f, 1f));
-                            _headbandTint.SetColor("_BaseColor", new Color(.20f, .62f, 1f));
-                            r.SetPropertyBlock(_headbandTint);
-                        }
                     }
                 }
 
