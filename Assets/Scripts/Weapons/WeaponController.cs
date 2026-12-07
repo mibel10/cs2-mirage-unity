@@ -86,7 +86,8 @@ namespace CS2Prototype.Weapons
         private Material _matTracer;
 
         private WeaponInstance ActiveWeapon => _slots[_activeSlot];
-        public string ActiveWeaponDisplayName => ActiveWeapon != null ? ActiveWeapon.def.displayName : "Glock-18";
+        public string ActiveWeaponDisplayName => ActiveWeapon != null ?
+            (ActiveWeapon.def.isMelee ? KnifeLoadout.Name(KnifeLoadout.Selected) : ActiveWeapon.def.displayName) : "Glock-18";
         public bool FirstShotReady => _canShoot && ActiveWeapon != null && !ActiveWeapon.def.isMelee &&
             !_isReloading && _burstRemaining == 0 && ActiveWeapon.magAmmo > 0 &&
             Time.time >= _equipReadyTime && Time.time >= _nextFireTime &&
@@ -147,6 +148,7 @@ namespace CS2Prototype.Weapons
         {
             WeaponSkinManager.LoadSavedSkin();
             WeaponSkinManager.OnSkinChanged += HandleSkinChanged;
+            KnifeLoadout.Changed += HandleKnifeChanged;
             GameSettingsManager.OnSettingsChanged += ApplyViewModelHand;
             if (playerCamera != null) defaultFov = playerCamera.fieldOfView;
             ApplyViewModelHand();
@@ -183,6 +185,7 @@ namespace CS2Prototype.Weapons
             if (_matStitch != null) Destroy(_matStitch);
             if (_matGrip != null) Destroy(_matGrip);
             WeaponSkinManager.OnSkinChanged -= HandleSkinChanged;
+            KnifeLoadout.Changed -= HandleKnifeChanged;
             GameSettingsManager.OnSettingsChanged -= ApplyViewModelHand;
         }
 
@@ -206,6 +209,17 @@ namespace CS2Prototype.Weapons
                 _slots[i].viewModel = CreateProceduralViewModel(_slots[i].def);
                 if (_slots[i].viewModel != null) _slots[i].viewModel.SetActive(i == _activeSlot && _scopeLevel == 0);
             }
+            UpdateHUD();
+        }
+
+        private void HandleKnifeChanged(KnifeModelId model)
+        {
+            var knife = _slots[(int)WeaponSlot.Melee];
+            if (knife == null) return;
+            if (knife.viewModel != null) Destroy(knife.viewModel);
+            knife.viewModel = CreateProceduralViewModel(knife.def);
+            if (knife.viewModel != null) knife.viewModel.SetActive(_activeSlot == (int)WeaponSlot.Melee);
+            UpdateHUD();
         }
 
         private void Update()
@@ -1060,6 +1074,9 @@ namespace CS2Prototype.Weapons
             var current = ActiveWeapon;
             if (current != null && current.viewModel != null)
             {
+                var knifeRig = current.viewModel.GetComponent<MirageKnifeView>();
+                if (knifeRig != null) knifeRig.ApplyPose(EquipProgress,
+                    _inspectTimer > 0f ? 1f - _inspectTimer / InspectDuration : -1f);
                 if (_visualModel != current.viewModel)
                 {
                     _visualModel = current.viewModel;
@@ -1170,7 +1187,7 @@ namespace CS2Prototype.Weapons
         private void UpdateHUD()
         {
             if (_hud == null || ActiveWeapon == null) return;
-            _hud.UpdateWeaponInfo(ActiveWeapon.def.displayName, ActiveWeapon.magAmmo, ActiveWeapon.reserveAmmo, ActiveWeapon.def.isMelee);
+            _hud.UpdateWeaponInfo(ActiveWeaponDisplayName, ActiveWeapon.magAmmo, ActiveWeapon.reserveAmmo, ActiveWeapon.def.isMelee);
             string pName = _slots[0] != null ? _slots[0].def.displayName : "";
             string sName = _slots[1] != null ? _slots[1].def.displayName : "";
             _hud.UpdateWeaponSlots(pName, sName, _activeSlot);
@@ -1300,7 +1317,11 @@ namespace CS2Prototype.Weapons
             CreateLayeredSleeve(root.transform, "R", new Vector3(0.07f, -0.14f, -0.22f), new Vector3(0.075f, 0.075f, 0.34f), Quaternion.Euler(22f, -16f, 0f));
             CreateGripGlove(root.transform, "R", new Vector3(0.01f, -0.06f, -0.01f), new Vector3(0.065f, 0.065f, 0.09f), Quaternion.Euler(14f, 0f, 0f));
 
-            if (def.id == WeaponId.Knife)
+            if (def.id == WeaponId.Knife && KnifeLoadout.Selected != KnifeModelId.Karambit)
+            {
+                root.AddComponent<MirageKnifeView>().Build(KnifeLoadout.Selected, karambitBladeMat, _matSteel, _matPolymer);
+            }
+            else if (def.id == WeaponId.Knife)
             {
                 // Sleek Procedural Curved CS2 Karambit (Custom Curved Blade Mesh + Hollow Ring + Ergonomic Grip)
                 GameObject kRoot = new GameObject("KarambitMeshRoot");

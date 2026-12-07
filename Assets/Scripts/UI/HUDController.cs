@@ -573,7 +573,7 @@ namespace CS2Prototype.UI
             {
                 string.IsNullOrEmpty(primaryName) ? "---" : primaryName.ToUpper(),
                 string.IsNullOrEmpty(secondaryName) ? "---" : secondaryName.ToUpper(),
-                "KARAMBIT"
+                CS2Prototype.Weapons.KnifeLoadout.Name(CS2Prototype.Weapons.KnifeLoadout.Selected).ToUpperInvariant()
             };
 
             if (slotCardBgs != null && slotCardTexts != null)

@@ -11,11 +11,20 @@ namespace CS2Prototype.Weapons
         Fade = 2,
         Asiimov = 3,
         CrimsonWeb = 4,
-        GoldArabesque = 5
+        GoldArabesque = 5,
+        ArcticCircuit = 6,
+        CopperCarbon = 7,
+        VerdantCamo = 8,
+        Monochrome = 9,
+        NeonPulse = 10,
+        SolarFlare = 11,
+        VioletStorm = 12,
+        ReactorCore = 13
     }
 
     public static class WeaponSkinManager
     {
+        public const int Count = 14;
         public static WeaponSkinId ActiveSkin { get; private set; } = WeaponSkinId.Default;
         public static event Action<WeaponSkinId> OnSkinChanged;
 
@@ -26,11 +35,14 @@ namespace CS2Prototype.Weapons
         {
             if (_loaded) return;
             _loaded = true;
-            ActiveSkin = (WeaponSkinId)PlayerPrefs.GetInt("CS2_ActiveSkin", 0);
+            int saved = PlayerPrefs.GetInt("CS2_ActiveSkin", 0);
+            ActiveSkin = IsValid(saved) && CosmeticCaseInventory.Owns((WeaponSkinId)saved)
+                ? (WeaponSkinId)saved : WeaponSkinId.Default;
         }
 
         public static void SetSkin(WeaponSkinId skin)
         {
+            if (!IsValid((int)skin) || !CosmeticCaseInventory.Owns(skin)) return;
             _loaded = true;
             ActiveSkin = skin;
             PlayerPrefs.SetInt("CS2_ActiveSkin", (int)skin);
@@ -47,13 +59,21 @@ namespace CS2Prototype.Weapons
                 case WeaponSkinId.Asiimov: return "Asiimov";
                 case WeaponSkinId.CrimsonWeb: return "Crimson Web";
                 case WeaponSkinId.GoldArabesque: return "Gold Arabesque";
+                case WeaponSkinId.ArcticCircuit: return "Arctic Circuit";
+                case WeaponSkinId.CopperCarbon: return "Copper Carbon";
+                case WeaponSkinId.VerdantCamo: return "Verdant Camo";
+                case WeaponSkinId.Monochrome: return "Monochrome";
+                case WeaponSkinId.NeonPulse: return "Neon Pulse";
+                case WeaponSkinId.SolarFlare: return "Solar Flare";
+                case WeaponSkinId.VioletStorm: return "Violet Storm";
+                case WeaponSkinId.ReactorCore: return "Reactor Core";
                 default: return "Default (Factory New)";
             }
         }
 
         public static Material GetSkinMaterial(WeaponSkinId skin)
         {
-            if (skin == WeaponSkinId.Default) return null;
+            if (skin == WeaponSkinId.Default || !IsValid((int)skin)) return null;
             if (CachedMaterials.TryGetValue(skin, out Material existing) && existing != null) return existing;
 
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
@@ -78,7 +98,9 @@ namespace CS2Prototype.Weapons
 
         private static Texture2D BuildSkinTexture(WeaponSkinId skin, int size)
         {
-            Texture2D tex = new Texture2D(size, size, TextureFormat.RGB24, true);
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGB24, true) {
+                name = "Mirage finish: " + skin, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear
+            };
             for (int y = 0; y < size; y++)
             {
                 float ny = (float)y / size;
@@ -116,12 +138,58 @@ namespace CS2Prototype.Weapons
                             float g = Mathf.PerlinNoise(nx * 8f, ny * 8f) * 0.2f;
                             c = new Color(0.92f - g * 0.3f, 0.74f - g * 0.3f, 0.20f + g * 0.2f);
                             break;
+                        case WeaponSkinId.ArcticCircuit:
+                            bool circuit = (x % 28 < 3 && y % 37 < 28) || (y % 37 < 3 && x % 28 < 23);
+                            c = circuit ? new Color(.12f,.68f,.86f) : new Color(.77f,.86f,.89f);
+                            break;
+                        case WeaponSkinId.CopperCarbon:
+                            float weave = ((x / 5 + y / 5) % 2 == 0 ? .07f : .15f);
+                            c = (x + y) % 53 < 7 ? new Color(.79f,.38f,.18f) : new Color(weave, weave * 1.08f, weave * 1.16f);
+                            break;
+                        case WeaponSkinId.VerdantCamo:
+                            float leaf = Mathf.PerlinNoise(nx * 12, ny * 12);
+                            c = leaf < .36f ? new Color(.12f,.20f,.15f) : leaf > .59f ? new Color(.53f,.62f,.35f) : new Color(.24f,.39f,.24f);
+                            break;
+                        case WeaponSkinId.Monochrome:
+                            c = (x / 17 + y / 29) % 3 == 0 ? new Color(.83f,.86f,.88f) : new Color(.11f,.15f,.19f);
+                            break;
+                        case WeaponSkinId.NeonPulse:
+                            float pulse = Mathf.Abs(Mathf.Sin(nx * 22 + Mathf.Sin(ny * 11) * 2));
+                            c = pulse > .95f ? new Color(.23f,1,.74f) : new Color(.04f,.12f,.16f);
+                            break;
+                        case WeaponSkinId.SolarFlare:
+                            float flare = Mathf.PerlinNoise(nx * 5, ny * 7);
+                            c = Color.Lerp(new Color(.72f,.13f,.08f), new Color(1,.78f,.18f), flare);
+                            break;
+                        case WeaponSkinId.VioletStorm:
+                            float lightning = Mathf.Abs(Mathf.Sin(nx * 28 + Mathf.PerlinNoise(nx * 7, ny * 6) * 8));
+                            c = lightning > .975f ? new Color(.76f,.83f,1) : Color.Lerp(new Color(.13f,.05f,.29f), new Color(.50f,.20f,.66f), ny);
+                            break;
+                        case WeaponSkinId.ReactorCore:
+                            bool hazard = (x + y * 2) % 47 < 10;
+                            c = hazard ? new Color(.98f,.64f,.13f) : (x % 32 < 2 || y % 32 < 2)
+                                ? new Color(.29f,.88f,.71f) : new Color(.08f,.18f,.22f);
+                            break;
                     }
                     tex.SetPixel(x, y, c);
                 }
             }
-            tex.Apply();
+            tex.Apply(true, true);
             return tex;
         }
+
+        public static bool IsValid(int id) => id >= 0 && id < Count;
+
+        public static Color Accent(WeaponSkinId skin) => skin switch
+        {
+            WeaponSkinId.ReactorCore => new Color32(240,178,83,255),
+            WeaponSkinId.VioletStorm => new Color32(184,137,240,255),
+            WeaponSkinId.SolarFlare => new Color32(249,136,78,255),
+            WeaponSkinId.NeonPulse => new Color32(95,229,183,255),
+            WeaponSkinId.ArcticCircuit => new Color32(116,197,229,255),
+            WeaponSkinId.CopperCarbon => new Color32(198,125,85,255),
+            WeaponSkinId.VerdantCamo => new Color32(148,179,106,255),
+            _ => new Color32(171,184,200,255)
+        };
     }
 }
