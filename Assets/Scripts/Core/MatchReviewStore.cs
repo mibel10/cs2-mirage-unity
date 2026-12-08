@@ -79,8 +79,10 @@ namespace CS2Prototype.Core
             try
             {
                 if (new FileInfo(path).Length > MaxFileBytes) throw new InvalidDataException("Histórico de revisão excede 2 MiB.");
-                var journal = JsonUtility.FromJson<Journal>(File.ReadAllText(path));
-                if (journal == null || journal.version != MatchReviewRecord.SchemaVersion || journal.records == null)
+                // Campos ausentes não podem virar um diário vazio considerado saudável.
+                var journal = new Journal { version = 0, records = null };
+                JsonUtility.FromJsonOverwrite(File.ReadAllText(path), journal);
+                if (journal.version != MatchReviewRecord.SchemaVersion || journal.records == null)
                     throw new InvalidDataException("Versão de histórico indisponível.");
                 var ids = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var record in journal.records)

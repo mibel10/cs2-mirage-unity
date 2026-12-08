@@ -185,6 +185,8 @@ public static class MatchReviewTests
             Check(bad.Count == 1 && bad.Get(0).sessionId == "saved" && bad.LastError != null &&
                 File.ReadAllText(reviewPath) == "{broken-json", "Recover review backup without rewriting a corrupt primary on load");
             string goodBackup = File.ReadAllText(reviewPath + ".bak");
+            File.WriteAllText(reviewPath, "{}");
+            Check(new MatchReviewStore(reviewPath).Count == 1, "Empty object cannot hide the valid backup");
             Check(bad.Add(Completed("recovered")) && File.ReadAllText(reviewPath + ".bak") == goodBackup,
                 "Repair primary without promoting corrupt data over a healthy backup");
             string unavailable = Path.Combine(directory, "not-a-directory");
