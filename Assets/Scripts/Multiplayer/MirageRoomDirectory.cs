@@ -117,7 +117,16 @@ namespace CS2Prototype.Multiplayer
                 });
             if (string.IsNullOrEmpty(lobby?.Id)) throw new InvalidOperationException("A sala não foi criada.");
             var seat = new Seat { Id = lobby.Id, Player = AuthenticationService.Instance.PlayerId, RelayCode = code, Owner = true };
-            await BindAllocation(seat, allocation); return seat;
+            try
+            {
+                await BindAllocation(seat, allocation);
+                return seat;
+            }
+            catch
+            {
+                await Leave(seat);
+                throw;
+            }
         }
 
         internal static async Task<Seat> Join(string lobbyId)
@@ -147,6 +156,8 @@ namespace CS2Prototype.Multiplayer
         internal static async Task Maintain(Seat seat, int connected, RoomRules rules)
         {
             var lobby = LobbyService.Instance;
+            // A publicação dos metadados pode falhar sem impedir a renovação do lobby.
+            await lobby.SendHeartbeatPingAsync(seat.Id);
             if (rules != null)
                 await lobby.UpdateLobbyAsync(seat.Id, new UpdateLobbyOptions
                 {
@@ -159,7 +170,6 @@ namespace CS2Prototype.Multiplayer
                         { "rulesHash", Public(rules.Fingerprint()) },
                     }
                 });
-            await lobby.SendHeartbeatPingAsync(seat.Id);
         }
 
         internal static async Task Leave(Seat seat)

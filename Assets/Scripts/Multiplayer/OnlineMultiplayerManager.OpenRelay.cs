@@ -172,9 +172,14 @@ namespace CS2Prototype.Multiplayer
                 _hostPeers.Remove(peer);
                 _endpointToPeerId.Remove(endpoint.ToString());
             }
-            BroadcastReliableFromHost($"LEAVE|{peer}");
-            SetRoomPeerConnected(peer, false);
-            if (info == null || !ReserveOpenPeer(info)) HandleLeaveLocal(peer);
+            if (info != null && ReserveOpenPeer(info))
+                SetRoomPeerConnected(peer, false);
+            else
+            {
+                SetRoomPeerConnected(peer, false, remove: true);
+                HandleLeaveLocal(peer);
+                BroadcastReliableFromHost($"LEAVE|{peer}");
+            }
         }
 
         private void OnOpenRelayFailed(string reason)

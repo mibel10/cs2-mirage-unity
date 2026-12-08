@@ -19,6 +19,8 @@ namespace CS2Prototype.Multiplayer
         private RoomMatchSnapshot _roomMatch;
         private GameManager _roomGame;
         private readonly Dictionary<int, RoomAuthorityActor> _roomActors = new Dictionary<int, RoomAuthorityActor>();
+        // IDs crescem durante a sala; não recrie um ator removido por um snapshot fora de ordem.
+        private readonly HashSet<int> _roomDeparted = new HashSet<int>();
         private readonly Dictionary<int, RoomActorSnapshot> _roomViews = new Dictionary<int, RoomActorSnapshot>();
         private readonly Dictionary<string, double> _offerTimes = new Dictionary<string, double>();
         private readonly NetworkRateLimiter _roomRate = new NetworkRateLimiter();
@@ -72,7 +74,7 @@ namespace CS2Prototype.Multiplayer
             _roomGameplayReady = _roomOfferPending = false;
             _rulesRevision = _matchRevision = _localCommand = 0;
             _nextRoomSnapshot = _nextLocalPose = 0;
-            _roomActors.Clear(); _roomViews.Clear(); _offerTimes.Clear();
+            _roomActors.Clear(); _roomViews.Clear(); _roomDeparted.Clear(); _offerTimes.Clear();
             ResetRoomAuthority(); ClearContextPings();
             RoomChanged?.Invoke();
         }
@@ -225,10 +227,24 @@ namespace CS2Prototype.Multiplayer
         internal void SetRoomPeerConnected(int peer, bool connected, bool remove = false)
         {
             if (!IsHost || !_roomActors.TryGetValue(peer, out var actor)) return;
+            if (remove)
+            {
+                _roomActors.Remove(peer);
+                ForgetRoomPeer(peer);
+                BroadcastReliableFromHost("ROOM_DEPARTED|" + _roomSession + "|" + peer.ToString(CultureInfo.InvariantCulture));
+                return;
+            }
             actor.State.connected = connected; actor.State.loaded = connected && actor.State.loaded;
             actor.State.ready = false;
             PublishActor(actor);
-            if (remove) _roomActors.Remove(peer);
+        }
+
+        private void ForgetRoomPeer(int peer)
+        {
+            if (!_roomDeparted.Add(peer)) return;
+            _roomViews.Remove(peer);
+            HandleLeaveLocal(peer);
+            RoomChanged?.Invoke();
         }
 
         public bool TryStartRoomMatch(out string error)
@@ -252,7 +268,11 @@ namespace CS2Prototype.Multiplayer
             if (!IsHost || peer == LocalPeerId || !_hostPeers.TryGetValue(peer, out var info)) return false;
             SendReliableToEndpoint(info.endPoint, "REJECT|Você foi removido desta sala pelo anfitrião.");
             if (_matchRelay != null && _sessionPool == MirageMatchPool.Protected) { Disconnect(); return true; }
-            if (_matchRelay != null && _openEndpoints.TryGetValue(info.endPoint, out ulong id)) _matchRelay.DisconnectOpenMatchPeer(id);
+            if (_matchRelay != null && _openEndpoints.TryGetValue(info.endPoint, out ulong id))
+            {
+                _openLiveTickets.Remove(peer); // Expulsão é definitiva, não uma reserva de reconexão.
+                _matchRelay.DisconnectOpenMatchPeer(id);
+            }
             else if (_protectedPeers.TryGetValue(info.endPoint.ToString(), out var protectedPeer))
             { RejectProtectedPeer(protectedPeer); CloseProtectedPeerTransport(info.endPoint); }
             SetRoomPeerConnected(peer, false, true);
@@ -269,7 +289,7 @@ namespace CS2Prototype.Multiplayer
 
         private void ReceiveRoomActor(RoomActorSnapshot value)
         {
-            if (value == null || !value.IsValid(_roomRules)) return;
+            if (value == null || _roomDeparted.Contains(value.peer) || !value.IsValid(_roomRules)) return;
             if (_roomViews.TryGetValue(value.peer, out var old) && value.revision <= old.revision) return;
             if (_roomViews.Count >= 10 && !_roomViews.ContainsKey(value.peer)) return;
             _roomViews[value.peer] = value.Copy();
@@ -323,6 +343,9 @@ namespace CS2Prototype.Multiplayer
                 }
                 else if (command == "ROOM_OFFER" && p.Length == 3 && _roomRules != null && p[2] == _roomRules.Fingerprint())
                 { _roomOfferPending = true; SetStatus("Confira as regras e confirme a entrada."); RoomOfferReceived?.Invoke(); }
+                else if (command == "ROOM_DEPARTED" && p.Length == 3 && _roomSession != null && p[1] == _roomSession &&
+                    Int(p, 2, 2, int.MaxValue, out int departed) && departed != LocalPeerId)
+                    ForgetRoomPeer(departed);
                 else if (command == "ROOM_ACTOR" && p.Length == 3 && p[1] == _roomSession)
                     ReceiveRoomActor(RoomDecode<RoomActorSnapshot>(p[2]));
                 else if (command == "ROOM_MATCH" && p.Length == 2)

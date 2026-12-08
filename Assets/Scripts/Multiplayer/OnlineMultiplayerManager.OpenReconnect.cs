@@ -100,7 +100,7 @@ namespace CS2Prototype.Multiplayer
                 reserved.Round != game.RoundNumber || reserved.Ct != game.CtScore || reserved.T != game.TScore ||
                 reserved.Phase != game.CurrentRoundPhase)
             {
-                HandleLeaveLocal(reserved.Peer.peerId);
+                SetRoomPeerConnected(reserved.Peer.peerId, false, remove: true);
                 SendReliableToEndpoint(sender, "REJECT|A rodada mudou durante a reconexão. Entre novamente.");
                 return false;
             }
@@ -109,7 +109,7 @@ namespace CS2Prototype.Multiplayer
             reserved.Peer.openResumeUsed = true;
             if (!AdmitPeer(sender, reserved.Peer.name, reserved.Peer.team, openTicket: true, reservedOpenPeer: reserved.Peer))
             {
-                HandleLeaveLocal(reserved.Peer.peerId);
+                SetRoomPeerConnected(reserved.Peer.peerId, false, remove: true);
                 return false;
             }
             return true;
@@ -144,7 +144,7 @@ namespace CS2Prototype.Multiplayer
                 if (expired != null)
                     foreach (string key in expired)
                         if (_openReservations.Remove(key, out var reservation))
-                            HandleLeaveLocal(reservation.Peer.peerId);
+                            SetRoomPeerConnected(reservation.Peer.peerId, false, remove: true);
             }
             if (_openRoundSyncDeadline > 0d && _openRoundSyncDeadline <= now)
             {

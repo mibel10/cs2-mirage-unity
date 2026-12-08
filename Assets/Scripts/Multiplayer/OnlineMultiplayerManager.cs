@@ -1106,6 +1106,7 @@ namespace CS2Prototype.Multiplayer
         private void HandleJoinLocal(int peerId, string name, string team)
         {
             if (peerId == LocalPeerId) return;
+            if (_roomDeparted.Contains(peerId)) return;
             if (!RemotePlayers.ContainsKey(peerId))
             {
                 Vector3 sp = team == "CT" ? new Vector3(16f, 0.15f, -31f) : new Vector3(16f, 0.15f, 31f);
