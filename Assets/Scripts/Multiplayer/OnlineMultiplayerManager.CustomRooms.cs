@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using CS2Prototype.Core;
 
 namespace CS2Prototype.Multiplayer
 {
@@ -13,10 +14,12 @@ namespace CS2Prototype.Multiplayer
 
         // Deliberately no implementation for the protected pool: its transport and verified
         // trust decisions stay in the EAC flow. This API cannot fall back between pools.
-        internal bool CreateCustomRoom(string title, bool publicRoom, string player, string team, string map)
+        internal bool CreateCustomRoom(string title, bool publicRoom, string player, string team, string map, RoomRules rules = null)
         {
             if (MirageMatchPoolSelection.Current != MirageMatchPool.Open || IsConnecting || IsOnlineActive) return false;
-            StartOpenRelayMatch(true, "", player, team, map, publicRoom ? MirageRoomDirectory.RoomName(title) : null);
+            rules ??= RoomRules.ForPreset(RoomPreset.Competitive, map);
+            if (!RoomRules.TryValidate(rules, 10, out var valid, out _)) return false;
+            StartOpenRelayMatch(true, "", player, team, valid.map, publicRoom ? MirageRoomDirectory.RoomName(title) : null, rules: valid);
             return true;
         }
 
@@ -37,7 +40,7 @@ namespace CS2Prototype.Multiplayer
                     return;
                 }
                 _reconnectAttempts = 0;
-                StartOpenRelayMatch(false, seat.RelayCode, player, team, "mirage", roomSeat: seat);
+                StartOpenRelayMatch(false, seat.RelayCode, player, team, room.Map, roomSeat: seat, previewHash: room.RulesHash);
             }
             catch (Exception)
             {
@@ -53,7 +56,7 @@ namespace CS2Prototype.Multiplayer
             SetStatus("Publicando sala no catálogo da internet…");
             try
             {
-                var seat = await MirageRoomDirectory.Publish(title, CurrentMapId, relayCode);
+                var seat = await MirageRoomDirectory.Publish(title, _roomRules, relayCode, _matchRelay.MatchAllocationId);
                 if (this == null || generation != _sessionGeneration || MirageMatchPoolSelection.Current != MirageMatchPool.Open)
                 {
                     _ = MirageRoomDirectory.Leave(seat);
@@ -83,7 +86,7 @@ namespace CS2Prototype.Multiplayer
             int generation = _sessionGeneration;
             try
             {
-                await MirageRoomDirectory.Maintain(seat, count, count != _customLastCount);
+                await MirageRoomDirectory.Maintain(seat, count, _roomRules?.Copy());
                 if (this != null && generation == _sessionGeneration) _customLastCount = count;
             }
             catch (Exception)

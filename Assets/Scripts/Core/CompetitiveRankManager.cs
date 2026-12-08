@@ -59,7 +59,10 @@ namespace CS2Prototype.Core
     {
         public const int PlacementRequired = 5;
         private static CompetitiveProfileData _profile;
-        private static string SavePath => Path.Combine(Application.persistentDataPath, "competitive_profile.json");
+        private static bool _isolated;
+        private static string _isolatedPath;
+        private static string SavePath => _isolated ? _isolatedPath : Path.Combine(Application.persistentDataPath, "competitive_profile.json");
+        public static string LastPersistenceError { get; private set; }
 
         public static CompetitiveProfileData Profile
         {
@@ -110,6 +113,7 @@ namespace CS2Prototype.Core
             if (string.IsNullOrWhiteSpace(matchId)) return false;
 
             CompetitiveProfileData p = Profile;
+            NormalizeProfile(p);
             if (p.recordedMatchIds.Contains(matchId))
             {
                 return false; // Duplicate result rejected
@@ -159,6 +163,7 @@ namespace CS2Prototype.Core
         public static int ApplyAbandonPenalty(string matchId, string mapName)
         {
             CompetitiveProfileData p = Profile;
+            NormalizeProfile(p);
             if (!string.IsNullOrEmpty(matchId) && p.recordedMatchIds.Contains(matchId)) return 0;
             if (!string.IsNullOrEmpty(matchId)) p.recordedMatchIds.Add(matchId);
 
@@ -174,6 +179,8 @@ namespace CS2Prototype.Core
                 mmrDelta = penalty,
                 mmrAfter = p.mmr
             });
+            Trim(p.recordedMatchIds, 200);
+            if (p.history.Count > 30) p.history.RemoveRange(30, p.history.Count - 30);
             Save();
             return penalty;
         }
@@ -196,31 +203,115 @@ namespace CS2Prototype.Core
 
         public static void Load()
         {
+            CompetitiveProfileData loaded = null;
+            LastPersistenceError = null;
             try
             {
-                if (File.Exists(SavePath))
+                if (SavePath != null && File.Exists(SavePath))
                 {
+                    if (new FileInfo(SavePath).Length > 1024 * 1024) throw new InvalidDataException("Perfil excede 1 MiB.");
                     string json = File.ReadAllText(SavePath);
-                    _profile = JsonUtility.FromJson<CompetitiveProfileData>(json);
+                    loaded = JsonUtility.FromJson<CompetitiveProfileData>(json);
+                    if (loaded == null) throw new InvalidDataException("Perfil vazio.");
                 }
             }
-            catch { }
-            if (_profile == null) _profile = new CompetitiveProfileData();
+            catch (Exception ex) { LastPersistenceError = ex.Message; }
+            // Loading never rewrites the source. The next atomic save preserves it as .bak,
+            // including an invalid/legacy original, instead of silently deleting recovery data.
+            _profile = NormalizeProfile(loaded);
         }
 
         public static void Save()
         {
+            if (SavePath == null) return; // Isolated in-memory tests cannot touch a real user's profile.
             try
             {
-                string json = JsonUtility.ToJson(Profile, true);
-                File.WriteAllText(SavePath, json);
+                string json = JsonUtility.ToJson(NormalizeProfile(Profile), true);
+                string directory = Path.GetDirectoryName(SavePath);
+                if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+                string pending = SavePath + ".tmp";
+                File.WriteAllText(pending, json);
+                if (File.Exists(SavePath))
+                {
+                    File.Copy(SavePath, SavePath + ".bak", true);
+                    File.Replace(pending, SavePath, null);
+                }
+                else File.Move(pending, SavePath);
+                LastPersistenceError = null;
             }
-            catch { }
+            catch (Exception ex) { LastPersistenceError = ex.Message; }
         }
 
         public static void ResetForTesting()
         {
+            if (!_isolated) throw new InvalidOperationException("Use BeginIsolatedTesting antes de criar fixtures de rank.");
             _profile = new CompetitiveProfileData();
+        }
+
+        /// <summary>Normalizes incomplete/legacy JSON without erasing valid history or changing its IDs.</summary>
+        public static CompetitiveProfileData NormalizeProfile(CompetitiveProfileData profile)
+        {
+            var p = profile ?? new CompetitiveProfileData();
+            p.recordedMatchIds ??= new List<string>();
+            p.unlockedAchievements ??= new List<string>();
+            p.history ??= new List<MatchHistoryRecord>();
+            p.recordedMatchIds.RemoveAll(string.IsNullOrWhiteSpace);
+            p.unlockedAchievements.RemoveAll(string.IsNullOrWhiteSpace);
+            p.history.RemoveAll(item => item == null);
+            Trim(p.recordedMatchIds, 200);
+            Trim(p.unlockedAchievements, 256);
+            if (p.history.Count > 30) p.history.RemoveRange(30, p.history.Count - 30);
+            p.season = Math.Max(1, p.season);
+            p.mmr = Math.Max(100, Math.Min(10000, p.mmr));
+            p.placementMatchesPlayed = Counter(p.placementMatchesPlayed);
+            p.totalWins = Counter(p.totalWins); p.totalLosses = Counter(p.totalLosses);
+            p.totalKills = Counter(p.totalKills); p.totalDeaths = Counter(p.totalDeaths);
+            p.totalHeadshots = Counter(p.totalHeadshots); p.totalBombsDefused = Counter(p.totalBombsDefused);
+            p.abandons = Math.Max(0, Math.Min(1000000, p.abandons));
+            foreach (var item in p.history)
+            {
+                item.kills = Counter(item.kills); item.deaths = Counter(item.deaths);
+                item.ctScore = Counter(item.ctScore); item.tScore = Counter(item.tScore);
+            }
+            return p;
+        }
+
+        private static int Counter(int value) => Math.Max(0, Math.Min(100000000, value));
+        private static void Trim<T>(List<T> list, int count)
+        {
+            if (list.Count > count) list.RemoveRange(0, list.Count - count);
+        }
+
+        /// <summary>Restores the exact previous in-memory profile/path even after an assertion throws.
+        /// Null path means no disk IO. A supplied fixture path must not be the production profile.</summary>
+        public static IDisposable BeginIsolatedTesting(string fixtureFile = null)
+        {
+            string production = Path.GetFullPath(Path.Combine(Application.persistentDataPath, "competitive_profile.json"));
+            if (fixtureFile != null)
+            {
+                fixtureFile = Path.GetFullPath(fixtureFile);
+                if (string.Equals(fixtureFile, production, StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("O perfil real não pode ser usado por testes.", nameof(fixtureFile));
+            }
+            var scope = new TestingScope(_profile, _isolated, _isolatedPath, LastPersistenceError);
+            _isolated = true; _isolatedPath = fixtureFile; _profile = null; LastPersistenceError = null;
+            return scope;
+        }
+
+        private sealed class TestingScope : IDisposable
+        {
+            private readonly CompetitiveProfileData _previous;
+            private readonly bool _wasIsolated;
+            private readonly string _path, _error;
+            private bool _disposed;
+            public TestingScope(CompetitiveProfileData previous, bool wasIsolated, string path, string error)
+            { _previous = previous; _wasIsolated = wasIsolated; _path = path; _error = error; }
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _profile = _previous; _isolated = _wasIsolated; _isolatedPath = _path; LastPersistenceError = _error;
+            }
         }
     }
 }

@@ -1,89 +1,73 @@
-using UnityEngine;
+using System;
+using System.Collections.Generic;
 using CS2Prototype.AI;
+using CS2Prototype.Combat;
+using CS2Prototype.Multiplayer;
 using CS2Prototype.UI;
+using CS2Prototype.Weapons;
+using UnityEngine;
 
 namespace CS2Prototype.Core
 {
     public class PingController : MonoBehaviour
     {
         [SerializeField] private Camera playerCamera;
-        [SerializeField] private float maxDistance = 500f;
+        [SerializeField] private float maxDistance = 120;
         [SerializeField] private KeyCode pingKey = KeyCode.Z;
-
-        private HUDController _hud;
-        private PingMarker _lastPing;
-
-        private void Awake()
-        {
-            if (playerCamera == null)
-                playerCamera = Camera.main;
-        }
+        private MainMenuController menu;
+        private BuyMenuController shop;
+        private GameManager game;
+        private HealthSystem health;
+        private double nextPing;
+        private int localRevision;
+        private readonly List<ContextPing> local = new List<ContextPing>();
+        public event Action<ContextPing> LocalPingPublished;
+        public IReadOnlyList<ContextPing> LocalPings => local.AsReadOnly();
 
         private void Start()
         {
-            if (_hud == null)
-                _hud = FindFirstObjectByType<HUDController>();
+            game = FindFirstObjectByType<GameManager>(); menu = FindFirstObjectByType<MainMenuController>();
+            shop = FindFirstObjectByType<BuyMenuController>(); health = GetComponent<HealthSystem>();
+            playerCamera ??= GetComponentInChildren<Camera>(true);
+            if (GetComponent<ContextPingView>() == null) gameObject.AddComponent<ContextPingView>();
         }
-
         private void Update()
         {
-            if (!Input.GetMouseButtonDown(2) && !Input.GetKeyDown(pingKey))
-                return;
-
-            TryPing();
+            double now = Time.realtimeSinceStartupAsDouble;
+            local.RemoveAll(p => p.Remaining(now) <= 0 || game == null || p.Map != game.ActiveMap?.mapId || p.Round != game.RoundNumber);
+            if (Input.GetMouseButtonDown(2) || Input.GetKeyDown(pingKey) || Input.GetKeyDown(KeyCode.JoystickButton9))
+                TryPing(Input.GetKey(KeyCode.LeftAlt) ? PingIntent.Support : Input.GetKey(KeyCode.LeftShift) ? PingIntent.Route : PingIntent.Context);
         }
-
-        private void TryPing()
+        public bool TryPing(PingIntent intent = PingIntent.Context)
         {
-            if (playerCamera == null)
+            if (!CrossPlatformInput.HasGameplayFocus || game == null || health == null || health.IsDead ||
+                menu != null && menu.IsInMenuOrPaused || shop != null && shop.IsOpen ||
+                !game.CanPlayerFire || playerCamera == null || !Enum.IsDefined(typeof(PingIntent), intent) ||
+                Time.realtimeSinceStartupAsDouble < nextPing) return false;
+            nextPing = Time.realtimeSinceStartupAsDouble + .85;
+            Vector3 aim = playerCamera.transform.forward;
+            var net = OnlineMultiplayerManager.Instance;
+            if (game.IsOnlineMatch) return net != null && net.TryRequestContextPing(intent, aim);
+            RaycastHit[] hits = Physics.RaycastAll(playerCamera.transform.position, aim, Mathf.Clamp(maxDistance, 1, 120), ~0, QueryTriggerInteraction.Ignore);
+            RaycastHit hit = default; float nearest = float.PositiveInfinity;
+            foreach (var candidate in hits)
+                if (candidate.collider != null && !candidate.collider.transform.IsChildOf(transform) && candidate.distance < nearest)
+                { hit = candidate; nearest = candidate.distance; }
+            if (float.IsPositiveInfinity(nearest) || GrenadeSmoke.BlocksSight(playerCamera.transform.position, hit.point)) return false;
+            PingType type = intent == PingIntent.Route ? PingType.Route : intent == PingIntent.Support ? PingType.Support : PingType.Terrain;
+            if (intent == PingIntent.Context)
             {
-                playerCamera = Camera.main;
-                if (playerCamera == null)
-                    return;
+                var bot = hit.collider.GetComponentInParent<BotAI>();
+                bool enemy = bot != null && bot.IsAliveForRadar && (bot.name.StartsWith("CT_", StringComparison.Ordinal) ? "CT" : "T") != game.LocalPlayerTeam;
+                type = PingContextResolver.Resolve(enemy, hit.collider.GetComponentInParent<PlantedBomb>() != null,
+                    hit.collider.GetComponentInParent<DroppedWeapon>() != null, true);
             }
-
-            Ray ray = new Ray(playerCamera.transform.position, playerCamera.transform.forward);
-            if (!Physics.Raycast(ray, out RaycastHit hit, maxDistance, ~0, QueryTriggerInteraction.Ignore))
-                return;
-
-            bool hitEnemy = hit.collider.GetComponentInParent<BotAI>() != null;
-            bool hitBomb = hit.collider.GetComponentInParent<PlantedBomb>() != null;
-            bool hitWeapon = false;
-            bool hitTerrain = !hitEnemy && !hitBomb && !hitWeapon;
-
-            PingType type = PingContextResolver.Resolve(hitEnemy, hitBomb, hitWeapon, hitTerrain);
-
-            _lastPing = new PingMarker
-            {
-                position = hit.point,
-                type = type,
-                createdAt = Time.time
-            };
-
-            string message = $"PING: {type} at {hit.point}";
-            Debug.Log(message, this);
-
-            if (_hud == null)
-                _hud = FindFirstObjectByType<HUDController>();
-
-            _hud?.ShowWarningToast(message, ColorForPing(type));
-        }
-
-        private static Color ColorForPing(PingType type)
-        {
-            switch (type)
-            {
-                case PingType.Enemy:
-                    return new Color(1f, 0.35f, 0.25f);
-                case PingType.Bomb:
-                    return new Color(1f, 0.78f, 0.24f);
-                case PingType.Weapon:
-                    return new Color(0.35f, 0.85f, 1f);
-                case PingType.Terrain:
-                    return new Color(0.75f, 0.9f, 0.75f);
-                default:
-                    return Color.white;
-            }
+            if (game.ActiveMap != null) MapCallouts.RegisterMap(game.ActiveMap);
+            var wire = new ContextPingWire { session = "offline", map = game.ActiveMap?.mapId ?? "mirage", author = "Você",
+                peer = 1, team = game.LocalPlayerTeam, revision = ++localRevision, round = game.RoundNumber,
+                position = hit.point, type = type, callout = MapCallouts.Resolve(game.ActiveMap?.mapId, hit.point), ttl = 4 };
+            var ping = new ContextPing(wire, Time.realtimeSinceStartupAsDouble);
+            local.Clear(); local.Add(ping); LocalPingPublished?.Invoke(ping); return true;
         }
     }
 }

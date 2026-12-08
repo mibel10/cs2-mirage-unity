@@ -21,6 +21,7 @@ namespace CS2Prototype.Combat
         private HUDController hud;
         private ProceduralAudio audio;
         private float nextNotice, nextThrow;
+        public event Action<GrenadeBehavior, UtilityType, int, float, Vector3, Vector3> PracticeLaunched;
 
         private void Awake()
         {
@@ -46,7 +47,8 @@ namespace CS2Prototype.Combat
             if (!Application.isFocused || Time.timeScale == 0f || (menu != null && menu.IsInMenuOrPaused) ||
                 (shop != null && shop.IsOpen) || (health != null && health.IsDead))
                 return;
-            if (Input.GetKeyDown(KeyCode.Alpha4) || Input.GetKeyDown(KeyCode.G)) TryThrow(UtilityType.Smoke);
+            // G is the weapon-drop action, not a second smoke binding.
+            if (Input.GetKeyDown(KeyCode.Alpha4)) TryThrow(UtilityType.Smoke);
             else if (Input.GetKeyDown(KeyCode.Alpha5)) TryThrow(UtilityType.Flash);
             else if (Input.GetKeyDown(KeyCode.Alpha6)) TryThrow(UtilityType.HE);
             else if (Input.GetKeyDown(KeyCode.Alpha7)) TryThrow(UtilityType.Molotov);
@@ -95,6 +97,7 @@ namespace CS2Prototype.Combat
                 TryOnlineThrow(type, (int)mode, aim.forward);
                 return;
             }
+            if (game.IsTrainingMode && !game.IsOfflinePractice) return;
             if (!game.IsTrainingMode && !inventory.Use(type))
             {
                 Notice("Nenhum utilitário desse tipo.");
@@ -104,7 +107,29 @@ namespace CS2Prototype.Combat
             nextThrow = Time.time + .32f;
             hud?.ShowWarningToast(RadioCallouts.GetCallout(type) + " • " + ThrowModeLabel(mode), new Color(1f, 0.85f, 0.2f));
             audio?.PlaySound(SoundType.WeaponDropPickup, 0.8f);
-            SpawnProjectile(type, gameObject, aim.position, LaunchVector((int)mode, aim.forward, throwForce));
+            LaunchOffline(type, (int)mode, aim.position, aim.forward, throwForce);
+        }
+
+        private void LaunchOffline(UtilityType type, int mode, Vector3 origin, Vector3 forward, float force)
+        {
+            Vector3 velocity = LaunchVector(mode, forward, force);
+            var projectile = SpawnProjectile(type, gameObject, origin, velocity);
+            if (game != null && game.IsOfflinePractice)
+                PracticeLaunched?.Invoke(projectile, type, mode, Mathf.Max(1f, force), origin, forward.normalized);
+        }
+
+        public bool TryPracticeThrow(UtilityType type, int mode, Vector3 origin, Vector3 forward, float force = 14f)
+        {
+            if (game == null) game = FindFirstObjectByType<GameManager>();
+            if (game == null || !game.CanUsePracticeTools || game.PracticePanelOpen || !game.CanPlayerFire ||
+                Time.time < nextThrow || !UtilityTrainingLibrary.Supported(type) || mode < 0 || mode > 2 ||
+                !PracticeSessionRules.Bounded(origin) || !PracticeSessionRules.Finite(forward) ||
+                forward.sqrMagnitude < .9f || forward.sqrMagnitude > 1.1f ||
+                !PracticeSessionRules.Finite(force) || force < 1f || force > 64f ||
+                (origin - transform.position).sqrMagnitude > 9f) return false;
+            nextThrow = Time.time + .32f;
+            LaunchOffline(type, mode, origin, forward, force);
+            return true;
         }
 
         private static GrenadeBehavior SpawnProjectile(UtilityType type, GameObject owner, Vector3 position,
@@ -138,9 +163,30 @@ namespace CS2Prototype.Combat
         private Vector3 velocity;
         private readonly RaycastHit[] hits = new RaycastHit[24];
         private static readonly HashSet<GrenadeBehavior> active = new HashSet<GrenadeBehavior>();
+        private GameManager practiceGame;
+        private Action<Vector3, bool> practiceSample;
 
         private void OnEnable() => active.Add(this);
-        private void OnDisable() => active.Remove(this);
+        private void OnDisable() { active.Remove(this); practiceGame = null; practiceSample = null; }
+
+        public void ObservePractice(GameManager context, Action<Vector3, bool> sample)
+        {
+            if (context == null || !context.IsOfflinePractice || onlineBurst != null) return;
+            practiceGame = context;
+            practiceSample = sample;
+            SamplePractice(false);
+        }
+
+        private void SamplePractice(bool burst)
+        {
+            if (practiceGame == null || !practiceGame.IsOfflinePractice)
+            {
+                practiceSample = null;
+                practiceGame = null;
+                return;
+            }
+            practiceSample?.Invoke(transform.position, burst);
+        }
 
         public static void ClearRound()
         {
@@ -197,6 +243,7 @@ namespace CS2Prototype.Combat
         private void FixedUpdate()
         {
             if (exploded) return;
+            SamplePractice(false);
             float dt = Time.fixedDeltaTime;
             fuseTime -= dt;
             if (fuseTime <= 0f) { Explode(); return; }
@@ -212,10 +259,12 @@ namespace CS2Prototype.Combat
                 if (!Cast(transform.position, dir, travel + Skin, out var hit))
                 {
                     transform.position += dir * travel;
+                    SamplePractice(false);
                     break;
                 }
 
                 transform.position += dir * Mathf.Max(0f, hit.distance - Skin) + hit.normal * Skin;
+                SamplePractice(false);
                 remaining *= 1f - Mathf.Clamp01(hit.distance / travel);
                 if (IsFire && hit.normal.y >= .55f)
                 {
@@ -241,6 +290,7 @@ namespace CS2Prototype.Combat
             if (exploded) return;
             exploded = true;
             Vector3 pos = transform.position;
+            SamplePractice(true);
             if (onlineBurst != null)
             {
                 onlineBurst(pos);
@@ -248,7 +298,7 @@ namespace CS2Prototype.Combat
                 return;
             }
             var audio = FindFirstObjectByType<ProceduralAudio>();
-            string source = owner != null ? owner.name : "Utilitário";
+            string source = DamageSourceName(owner);
             switch (type)
             {
                 case UtilityType.Smoke:
@@ -272,6 +322,9 @@ namespace CS2Prototype.Combat
             }
             Destroy(gameObject);
         }
+
+        public static string DamageSourceName(GameObject source) => source == null ? "Utilitário" :
+            source.GetComponent<PlayerMovement>() != null ? "Você" : source.name;
 
         internal static void ApplyFlash(Vector3 position)
         {

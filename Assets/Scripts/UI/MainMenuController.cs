@@ -958,6 +958,12 @@ namespace CS2Prototype.UI
             ShowTab(4);
             if (!string.IsNullOrWhiteSpace(onlineJoinCodeInput?.text))
                 OnJoinOnlineClicked();
+            else
+            {
+                var net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
+                net?.JoinProtectedDedicated(GetOnlinePlayerName(), _selectedOnlineTeam,
+                    _gameManager?.ActiveMap?.mapId ?? "mirage");
+            }
         }
 
         private void OnJoinOnlineClicked()
@@ -968,6 +974,12 @@ namespace CS2Prototype.UI
             if (net == null) return;
 
             bool isProtected = MirageMatchPoolSelection.Current == MirageMatchPool.Protected;
+            if (net.HasRoomOffer)
+            {
+                net.AcceptRoomOffer();
+                if (onlineStatusText != null) onlineStatusText.text = "Entrada confirmada. Conectando com as regras exibidas…";
+                return;
+            }
             if (net.IsConnecting)
             {
                 if (isProtected)
@@ -1028,7 +1040,11 @@ namespace CS2Prototype.UI
 
         private void HandleOnlineStatusChanged(string msg)
         {
-            if (onlineStatusText != null) onlineStatusText.text = msg;
+            var net = OnlineMultiplayerManager.Instance;
+            if (onlineStatusText != null)
+                onlineStatusText.text = net?.HasRoomOffer == true && net.CurrentRoomRules != null
+                    ? "PRÉVIA DA SALA\n" + net.CurrentRoomRules.Summary + "\nClique ENTRAR novamente para confirmar."
+                    : msg;
             RefreshProtectedButton();
         }
 
@@ -1087,7 +1103,9 @@ namespace CS2Prototype.UI
 
             _playerMovement?.SetInputEnabled(true);
             _weaponController?.SetCanShoot(true);
-            _gameManager?.StartOnlineMatch(OnlineMultiplayerManager.Instance?.LocalTeam ?? _selectedOnlineTeam);
+            var online = OnlineMultiplayerManager.Instance;
+            if (online?.HasRoomRuntime == true) online.NotifyRoomGameplayReady();
+            else _gameManager?.StartOnlineMatch(online?.LocalTeam ?? _selectedOnlineTeam);
         }
 
         #region UGS Lobby Integration

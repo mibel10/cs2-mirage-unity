@@ -4,6 +4,7 @@ using Random = UnityEngine.Random;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
 using CS2Prototype.Core;
+using CS2Prototype.Multiplayer;
 using CS2Prototype.Player;
 using CS2Prototype.Weapons;
 
@@ -72,13 +73,28 @@ namespace CS2Prototype.AI
         private bool _lowHealthRetreated;
         private float _nextRouteEvaluation;
         private PlantedBomb _objective;
-        private float _nextObjectiveLookup;
         private BotNavigationGraph _navigation;
         private readonly System.Collections.Generic.List<Vector3> _plannedRoute = new System.Collections.Generic.List<Vector3>(32);
         private int _routeStep, _roundsInMagazine = 30, _burstRemaining;
         private Vector3 _routeGoal, _coverPoint;
         private float _reloadUntil, _nextBurst, _nextContactShare, _nextCoverSearch, _plantProgress;
         private bool _hasCover;
+        private bool _initialized, _directRouteClear;
+        private int _targetScanCursor;
+        private float _nextDirectRouteCheck;
+        private GameManager _game;
+        private BotTeamDirector _teamDirector;
+        private BotTeam _humanTeam;
+        private readonly System.Collections.Generic.List<Vector3> _routeScratch = new System.Collections.Generic.List<Vector3>(32);
+        public const int MaxTargetCandidatesPerScan = 8;
+        public BotTeam Team { get; private set; }
+        public BotTeamPlan TeamPlan { get; private set; }
+        internal bool FreeForAll => _freeForAll;
+        internal bool HasVisibleContact => _seesPlayer;
+        internal bool HoldingDefuse => _holdingDefuse;
+        internal Transform LegacyPlanSite => _defusePlanSite;
+        internal bool LocalSimulationAllowed => BotTeamRules.AllowsLocalSimulation(_game != null && _game.IsOnlineMatch,
+            OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsOnlineActive);
 
         internal static float ReactionSeconds(float fireInterval, int profile)
         {
@@ -88,14 +104,23 @@ namespace CS2Prototype.AI
             return Mathf.Clamp(Mathf.Lerp(.21f, .65f, difficulty) + variation, .16f, .70f);
         }
 
-        public void Initialize(string botName, Transform[] waypoints, Transform playerTarget, bool freeForAll = false)
+        public void Initialize(string botName, Transform[] waypoints, Transform playerTarget, bool freeForAll = false,
+            BotTeam team = BotTeam.Unknown, BotTeam humanTeam = BotTeam.Unknown)
         {
+            _teamDirector?.Leave(this);
+            _game = FindFirstObjectByType<GameManager>();
+            Team = team != BotTeam.Unknown ? team : BotTeamRules.FromName(botName);
+            _humanTeam = humanTeam != BotTeam.Unknown ? humanTeam : _game != null ?
+                BotTeamRules.FromTeam(_game.LocalPlayerTeam) : BotTeamRules.Opposite(Team);
             _botName = botName;
-            MirageOperatorModel.ReplaceBot(gameObject, botName?.StartsWith("CT_", StringComparison.Ordinal) == true);
+            MirageOperatorModel.ReplaceBot(gameObject, Team == BotTeam.CounterTerrorists);
             gameObject.name = botName;
             _waypoints = waypoints;
             _navigation = BotNavigationGraph.For(waypoints);
             _plannedRoute.Clear(); _routeStep = 0;
+            _nextRouteEvaluation = _nextDirectRouteCheck = 0f; _directRouteClear = false;
+            _defusePlanSite = _defusePost = null; _objective = null; _hasPlanted = false;
+            TeamPlan = default; _initialized = true;
             _roundsInMagazine = 30; _reloadUntil = _nextBurst = 0; _plantProgress = 0;
             _playerTarget = playerTarget;
             _playerHealth = _playerTarget != null ? _playerTarget.GetComponent<HealthSystem>() : null;
@@ -121,6 +146,7 @@ namespace CS2Prototype.AI
             _scanSeconds = Mathf.Lerp(.085f, .16f, Mathf.InverseLerp(.20f, .57f, _reactionSeconds));
             _routeOffset = Mathf.Abs(profile % 3) + 1;
             _nextPerception = Time.time + _scanSeconds * Mathf.Abs(profile % 7) / 7f;
+            _teamDirector = isActiveAndEnabled && !freeForAll && LocalSimulationAllowed ? BotTeamDirector.Join(this, waypoints, _game) : null;
 
             if (_waypoints != null && _waypoints.Length > 0)
             {
@@ -130,8 +156,25 @@ namespace CS2Prototype.AI
 
         internal void SetDefusePlan(Transform site, bool escort)
         {
+            SetObjectiveRole(Team, site, escort);
+        }
+
+        /// <summary>Explicit team identity for offline roster/training callers; no name or scene dependency is required.</summary>
+        public void SetObjectiveRole(BotTeam team, Transform site, bool escort = false)
+        {
+            if (Team != team)
+            {
+                LeaveDefuse();
+                _teamDirector?.Leave(this);
+                _teamDirector = null;
+                Team = team; _seesPlayer = _hasLastKnown = false; _playerTarget = null; _playerHealth = null;
+                TeamPlan = default;
+                if (_initialized && !_freeForAll && LocalSimulationAllowed)
+                    _teamDirector = BotTeamDirector.Join(this, _waypoints, _game);
+            }
             _defusePlanSite = site;
             _defuseEscort = escort;
+            if (_game != null && site != null) targetSiteName = site == _game.bombSiteB ? "B" : "A";
             float angle = ((uint)GetInstanceID() % 24u) * 15f;
             Vector3 spread = Quaternion.Euler(0f, angle, 0f) * Vector3.forward;
             _defusePost = null;
@@ -139,8 +182,9 @@ namespace CS2Prototype.AI
             Vector3 offset = site.position + spread * (escort ? 4.5f : 6f);
             // Pick an authored nearby post once, never scan the map every frame.
             float best = 15f * 15f;
-            foreach (Transform point in _waypoints)
+            for (int i = 0; i < Mathf.Min(_waypoints.Length, RoleAssignment.MaxAnchors); i++)
             {
+                Transform point = _waypoints[i];
                 if (point == null || Mathf.Abs(point.position.y - site.position.y) > 3f) continue;
                 float cost = (point.position - offset).sqrMagnitude;
                 if (cost >= best) continue;
@@ -161,11 +205,13 @@ namespace CS2Prototype.AI
         {
             if (!ActiveBots.Contains(this)) ActiveBots.Add(this);
             ProceduralAudio.LocalNoise += OnLocalNoise;
+            if (_initialized && !_freeForAll && LocalSimulationAllowed) _teamDirector = BotTeamDirector.Join(this, _waypoints, _game);
         }
 
         private void OnDisable()
         {
             ActiveBots.Remove(this);
+            _teamDirector?.Leave(this); _teamDirector = null;
             ProceduralAudio.LocalNoise -= OnLocalNoise;
             if (_holdingDefuse && _objective != null && !_objective.IsFinished)
                 _objective.UpdateDefuse(false, 0f, GetInstanceID());
@@ -175,21 +221,33 @@ namespace CS2Prototype.AI
         private void OnDestroy()
         {
             ActiveBots.Remove(this);
+            _teamDirector?.Leave(this); _teamDirector = null;
             if (_health != null) _health.OnDied -= HandleDied;
         }
 
         private void Update()
         {
-            if (_isDead) return;
+            if (_isDead || !_initialized) return;
+            if (!LocalSimulationAllowed)
+            {
+                LeaveDefuse(); _plantProgress = 0; _seesPlayer = false;
+                _teamDirector?.Leave(this); _teamDirector = null;
+                return;
+            }
+            if (_game != null && !_game.IsTrainingMode && _game.CurrentRoundPhase != GameManager.LocalRoundPhase.Live)
+            { LeaveDefuse(); _plantProgress = 0; return; }
+            if (_teamDirector == null && !_freeForAll) _teamDirector = BotTeamDirector.Join(this, _waypoints, _game);
+            _teamDirector?.Tick(Time.time, Time.frameCount);
+            if (_teamDirector != null && _teamDirector.TryGetPlan(this, out BotTeamPlan plan)) TeamPlan = plan;
 
-            if (!_freeForAll && _playerTarget == null && Time.time >= _nextTargetLookup)
+            if (_humanTarget == null && Time.time >= _nextTargetLookup)
             {
                 _nextTargetLookup = Time.time + Random.Range(0.2f, 0.4f);
                 GameObject playerObj = GameObject.FindWithTag("Player");
                 if (playerObj != null)
                 {
-                    _playerTarget = playerObj.transform;
-                    _playerHealth = playerObj.GetComponent<HealthSystem>();
+                    _humanTarget = playerObj.transform;
+                    _humanHealth = playerObj.GetComponent<HealthSystem>();
                 }
             }
 
@@ -201,7 +259,7 @@ namespace CS2Prototype.AI
             if (now >= _nextPerception)
             {
                 _nextPerception = now + _scanSeconds;
-                bool visible = _freeForAll ? SelectFreeForAllTarget() : CanSeePlayer();
+                bool visible = SelectCombatTarget();
                 if (visible)
                 {
                     if (!_seesPlayer)
@@ -210,13 +268,13 @@ namespace CS2Prototype.AI
                         _nextFightDecision = 0f;
                     }
                     Remember(_playerTarget.position, 2.8f);
-                    ShareObservedContact();
                 }
                 _seesPlayer = visible;
+                if (visible) ShareObservedContact();
             }
 
             bool urgentDefuse = _objective != null && !_objective.IsFinished &&
-                _botName?.StartsWith("CT_", StringComparison.Ordinal) == true &&
+                Team == BotTeam.CounterTerrorists && TeamPlan.Role == BotTeamRole.Defuser &&
                 _objective.TimeRemaining <= _objective.defuseDuration + 1.2f;
             if (urgentDefuse && TryPlayObjective()) return;
             if (_reloadUntil > now && _hasLastKnown && TryMoveToCover()) return;
@@ -227,7 +285,7 @@ namespace CS2Prototype.AI
                 EngagePlayer();
             }
             else if (!_freeForAll && TryPlayObjective()) return;
-            else if (_hasLastKnown && now < _lastKnownUntil)
+            else if (_hasLastKnown && now < _lastKnownUntil && !TeamPlan.HoldPosition)
             {
                 Vector3 toClue = _lastKnown - transform.position;
                 toClue.y = 0f;
@@ -248,7 +306,7 @@ namespace CS2Prototype.AI
             else
             {
                 _hasLastKnown = _searching = false;
-                if (!_freeForAll && TryHoldDefusePost()) return;
+                if (!_freeForAll && (TryExecuteTeamPlan() || TryHoldDefusePost())) return;
                 Patrol();
             }
         }
@@ -264,11 +322,12 @@ namespace CS2Prototype.AI
         {
             if (Time.time < _nextContactShare || _freeForAll) return;
             _nextContactShare = Time.time + .9f;
-            bool ct = _botName?.StartsWith("CT_", StringComparison.Ordinal) == true;
-            foreach (BotAI ally in ActiveBots)
+            _teamDirector?.ObserveContact(this, _lastKnown, Time.time);
+            for (int i = 0; i < Mathf.Min(ActiveBots.Count, BotTeamDirector.MaxRegisteredBots); i++)
             {
+                BotAI ally = ActiveBots[i];
                 if (ally == null || ally == this || ally._isDead || ally._seesPlayer ||
-                    (ally._botName?.StartsWith("CT_", StringComparison.Ordinal) == true) != ct ||
+                    ally._freeForAll || Team == BotTeam.Unknown || ally.Team != Team || !ally.LocalSimulationAllowed ||
                     (ally.transform.position - transform.position).sqrMagnitude > 18f * 18f) continue;
                 // Communicate the observed contact, not the opponent's future/live hidden pose.
                 ally.Remember(_lastKnown, 2.1f);
@@ -283,12 +342,15 @@ namespace CS2Prototype.AI
                 _nextCoverSearch = Time.time + 2.3f;
                 _hasCover = false;
                 float best = float.PositiveInfinity;
-                foreach (Transform point in _waypoints)
+                for (int i = 0; i < Mathf.Min(_waypoints.Length, RoleAssignment.MaxAnchors); i++)
                 {
+                    Transform point = _waypoints[i];
                     if (point == null || Mathf.Abs(point.position.y - transform.position.y) > 1.5f) continue;
                     float distance = (point.position - transform.position).sqrMagnitude;
-                    if (distance < 1 || distance > 13f * 13f ||
-                        BotNavigationGraph.WorldClear(point.position + Vector3.up * 1.35f, _lastKnown + Vector3.up * 1.35f)) continue;
+                    if (distance < 1 || distance > 13f * 13f) continue;
+                    if (!BotNavigationGraph.TryWorldClearForAgent(point.position + Vector3.up * 1.35f,
+                        _lastKnown + Vector3.up * 1.35f, 0, out bool exposed)) break;
+                    if (exposed) continue;
                     float score = distance + RoutePressure(point) * 3;
                     if (score >= best) continue;
                     best = score; _coverPoint = point.position; _hasCover = true;
@@ -307,8 +369,8 @@ namespace CS2Prototype.AI
 
         private void OnLocalNoise(Vector3 position, float radius)
         {
-            if (_isDead || _seesPlayer || radius <= 0f || _playerTarget == null ||
-                (_playerHealth != null && _playerHealth.IsDead)) return;
+            if (_isDead || !_initialized || !LocalSimulationAllowed || _seesPlayer || radius <= 0f ||
+                !BotTeamRules.Finite(position) || !BotTeamRules.Finite(radius)) return;
             Vector3 eye = transform.position + Vector3.up * 1.4f;
             Vector3 toNoise = position - eye;
             float distance = toNoise.magnitude;
@@ -323,42 +385,56 @@ namespace CS2Prototype.AI
 
         private bool TryPlayObjective()
         {
-            if (isBombCarrier && !_hasPlanted && targetBombsite != null)
+            if (Team == BotTeam.Terrorists && !isBombCarrier && TeamPlan.Role == BotTeamRole.RecoverBomb &&
+                _game != null && _game.TryGetRadarDroppedC4(out Vector3 dropped) &&
+                CanObservePosition(dropped, 18f) && (transform.position - dropped).sqrMagnitude <= 2.25f)
             {
-                Vector3 toSite = targetBombsite.position - transform.position;
-                if (BombInteractionRules.InSite(transform.position, targetBombsite.position, 2.6f) && _cc.isGrounded)
+                targetBombsite = _defusePlanSite;
+                if (targetBombsite != null)
+                {
+                    targetSiteName = targetBombsite == _game.bombSiteB ? "B" : "A";
+                    isBombCarrier = true;
+                }
+                return true;
+            }
+            if (Team == BotTeam.Terrorists && isBombCarrier && !_hasPlanted && targetBombsite != null && _objective == null &&
+                (_game == null || _game.CurrentGameMode != GameMode.Deathmatch))
+            {
+                Transform plantSite = _game != null && _game.CurrentGameMode == GameMode.Wingman ? _game.bombSiteA : targetBombsite;
+                if (plantSite == null) return false;
+                Vector3 destination = TeamPlan.Role == BotTeamRole.Carrier && TeamPlan.HasDestination
+                    ? TeamPlan.Destination : plantSite.position;
+                bool lineChecked = BotNavigationGraph.TryWorldClearForAgent(transform.position + Vector3.up * .65f,
+                    plantSite.position + Vector3.up * .15f, 0, out bool lineOpen);
+                if (BombInteractionRules.InSite(transform.position, plantSite.position, 2.6f) && _cc.isGrounded &&
+                    lineChecked && lineOpen)
                 {
                     _plantProgress = BombInteractionRules.Advance(_plantProgress, true, Time.deltaTime, BombInteractionRules.PlantSeconds);
                     ApplyGravityAndMove(Vector3.zero);
-                    if (_plantProgress >= 1)
+                    if (_plantProgress >= 1 && OnBombPlantedByBot != null)
                     {
                         _hasPlanted = true; isBombCarrier = false;
-                        OnBombPlantedByBot?.Invoke(transform.position, targetSiteName);
+                        OnBombPlantedByBot?.Invoke(transform.position,
+                            _game != null && _game.CurrentGameMode == GameMode.Wingman ? "A" : targetSiteName);
                     }
                 }
-                else { _plantProgress = 0; AdvanceViaWaypoints(targetBombsite.position, chaseSpeed); }
+                else { _plantProgress = 0; AdvanceViaWaypoints(destination, chaseSpeed * .9f); }
                 return true;
             }
 
-            if (Time.time >= _nextObjectiveLookup)
-            {
-                _nextObjectiveLookup = Time.time + .9f + .1f * _routeOffset;
-                if (_objective == null || _objective.IsFinished)
-                    _objective = FindFirstObjectByType<PlantedBomb>();
-            }
             if (_objective == null || _objective.IsFinished || !_objective.isAuthoritative)
             {
                 LeaveDefuse();
                 return false;
             }
 
-            Vector3 objectivePosition = _objective.transform.position;
-            bool ct = _botName?.StartsWith("CT_", StringComparison.Ordinal) == true;
-            if (ct && ClosestDefender(objectivePosition, _objective))
+            if (Team == BotTeam.CounterTerrorists && TeamPlan.Role == BotTeamRole.Defuser &&
+                _teamDirector != null && _teamDirector.TryGetKnownBombPosition(this, out Vector3 objectivePosition))
             {
-                Vector3 difference = objectivePosition - transform.position;
+                bool lineChecked = BotNavigationGraph.TryWorldClearForAgent(transform.position + Vector3.up * .65f,
+                    objectivePosition + Vector3.up * .15f, 0, out bool lineOpen);
                 if (BombInteractionRules.InSite(transform.position,objectivePosition,BombInteractionRules.DefuseRadius) &&
-                    RouteOpen(objectivePosition, 2.6f))
+                    _cc.isGrounded && lineChecked && lineOpen)
                 {
                     _holdingDefuse = true;
                     ApplyGravityAndMove(Vector3.zero);
@@ -373,17 +449,46 @@ namespace CS2Prototype.AI
             }
 
             LeaveDefuse();
-            // Stagger defenders and supporters over several lanes, not one stack on the device.
-            float angle = (GetInstanceID() * 137.508f) % 360f;
-            Vector3 arc = Quaternion.Euler(0f, angle, 0f) * Vector3.forward;
-            Vector3 perimeter = objectivePosition + arc * (ct ? 5.5f : 7.5f);
-            Vector3 toPerimeter = perimeter - transform.position;
-            toPerimeter.y = 0f;
-            if (toPerimeter.sqrMagnitude > 4f)
-                AdvanceViaWaypoints(perimeter, patrolSpeed);
+            return TryExecuteTeamPlan();
+        }
+
+        internal void SetTeamObjective(PlantedBomb objective)
+        {
+            if (_objective != objective) LeaveDefuse();
+            _objective = objective;
+        }
+
+        internal bool CanObservePosition(Vector3 position, float range)
+        {
+            if (!BotTeamRules.Finite(position)) return false;
+            Vector3 eye = transform.position + Vector3.up * 1.55f;
+            Vector3 point = position + Vector3.up * .2f;
+            Vector3 delta = point - eye;
+            float distance = delta.magnitude;
+            if (distance > range || distance < .01f || distance > 5f && Vector3.Dot(transform.forward, delta / distance) <
+                Mathf.Cos(Mathf.Clamp(sightFov * .5f, 0f, 180f) * Mathf.Deg2Rad)) return false;
+            if (GrenadeSmoke.BlocksSight(eye, point)) return false;
+            if (!TryNearestOtherHit(eye, delta / distance, distance + .05f, out RaycastHit hit)) return true;
+            // The observed objective itself is allowed as the terminal hit; world geometry is not.
+            return _objective != null && (hit.collider.transform == _objective.transform ||
+                hit.collider.transform.IsChildOf(_objective.transform));
+        }
+
+        private bool TryExecuteTeamPlan()
+        {
+            if (!TeamPlan.HasDestination || TeamPlan.Role == BotTeamRole.None) return false;
+            Vector3 delta = TeamPlan.Destination - transform.position;
+            if (delta.sqrMagnitude > 2.25f)
+            {
+                float speed = TeamPlan.Role == BotTeamRole.Entry || TeamPlan.Role == BotTeamRole.Defuser ||
+                    TeamPlan.Role == BotTeamRole.RecoverBomb ? chaseSpeed : patrolSpeed;
+                AdvanceViaWaypoints(TeamPlan.Destination, speed);
+            }
             else
             {
-                RotateTowards(-arc, 4f);
+                Vector3 look = TeamPlan.LookAt - transform.position; look.y = 0;
+                float scan = Mathf.Sin(Time.time * .65f + TeamPlan.Lane) * 30f;
+                RotateTowards(Quaternion.Euler(0, scan, 0) * look.normalized, 4f);
                 ApplyGravityAndMove(Vector3.zero);
             }
             return true;
@@ -410,22 +515,6 @@ namespace CS2Prototype.AI
             return true;
         }
 
-        private bool ClosestDefender(Vector3 objective, PlantedBomb bomb)
-        {
-            float distance = (transform.position - objective).sqrMagnitude;
-            foreach (BotAI other in ActiveBots)
-            {
-                if (other == null || other == this || other._isDead || other._seesPlayer ||
-                    other._objective != bomb || other._botName?.StartsWith("CT_", StringComparison.Ordinal) != true)
-                    continue;
-                float otherDistance = (other.transform.position - objective).sqrMagnitude;
-                if (other._holdingDefuse || otherDistance < distance - .01f ||
-                    (Mathf.Abs(otherDistance - distance) <= .01f && other.GetInstanceID() < GetInstanceID()))
-                    return false;
-            }
-            return true;
-        }
-
         private void LeaveDefuse()
         {
             if (!_holdingDefuse) return;
@@ -440,28 +529,45 @@ namespace CS2Prototype.AI
             var ray = target + Vector3.up * 1.05f - rayOrigin;
             float length = Mathf.Min(ray.magnitude, range);
             if (length <= .35f) return true;
-            return !TryNearestOtherHit(rayOrigin, ray.normalized, length - .28f, out _);
+            return TryRouteOpen(target, range, out bool clear) && clear;
+        }
+
+        private bool TryRouteOpen(Vector3 target, float range, out bool clear)
+        {
+            clear = false;
+            var rayOrigin = transform.position + Vector3.up * 1.05f;
+            var ray = target + Vector3.up * 1.05f - rayOrigin;
+            float length = Mathf.Min(ray.magnitude, range);
+            if (length <= .35f) { clear = true; return true; }
+            return BotNavigationGraph.TryWorldClearForAgent(rayOrigin,
+                rayOrigin + ray.normalized * Mathf.Max(0, length - .28f), 0, out clear);
         }
 
         private void AdvanceViaWaypoints(Vector3 target, float speed)
         {
+            if (!BotTeamRules.Finite(target)) { ApplyGravityAndMove(Vector3.zero); return; }
             Vector3 destination = target;
-            if (_navigation != null && !BotNavigationGraph.Walkable(transform.position, target))
+            if (Time.time >= _nextDirectRouteCheck)
             {
-                if (Time.time >= _nextRouteEvaluation || (_routeGoal - target).sqrMagnitude > 9f)
+                _nextDirectRouteCheck = Time.time + .4f + _routeOffset * .03f;
+                if (!BotNavigationGraph.TryWalkableForAgent(transform.position, target, out _directRouteClear))
+                    _directRouteClear = false;
+            }
+            if (_navigation != null && !_directRouteClear)
+            {
+                // Goal changes may invalidate a route, but cannot bypass the path/physics budget.
+                if (Time.time >= _nextRouteEvaluation)
                 {
                     _nextRouteEvaluation = Time.time + .8f + _routeOffset * .07f;
-                    _routeGoal = target; _routeStep = 0;
-                    _navigation.Plan(transform.position, target, _plannedRoute, position =>
+                    int lane = TeamPlan.Role != BotTeamRole.None ? TeamPlan.Lane : _routeOffset;
+                    if (_navigation.PlanForAgent(transform.position, target, _routeScratch, FriendlyRoutePressure, lane))
                     {
-                        float pressure = 0;
-                        foreach (BotAI ally in ActiveBots)
-                            if (ally != null && ally != this && !ally._isDead &&
-                                (ally.transform.position - position).sqrMagnitude < 6f) pressure += 2.5f;
-                        return pressure;
-                    });
+                        _routeGoal = target; _routeStep = 0;
+                        _plannedRoute.Clear(); _plannedRoute.AddRange(_routeScratch);
+                    }
+                    else if (!_navigation.LastPlanDeferred) { _plannedRoute.Clear(); _routeStep = 0; }
                 }
-                while (_routeStep < _plannedRoute.Count &&
+                    while (_routeStep < _plannedRoute.Count &&
                     (_plannedRoute[_routeStep] - transform.position).sqrMagnitude < 1.2f) _routeStep++;
                 if (_routeStep < _plannedRoute.Count)
                 {
@@ -472,22 +578,36 @@ namespace CS2Prototype.AI
                     ApplyGravityAndMove(steer * speed);
                     return;
                 }
+                // A deferred plan is a deliberate bounded-cost outcome. Do not fall through
+                // into a second waypoint/raycast search in the same decision.
+                if (_navigation.LastPlanDeferred)
+                {
+                    ApplyGravityAndMove(Vector3.zero);
+                    return;
+                }
             }
-            if (_waypoints != null && _waypoints.Length > 0 && !RouteOpen(target, 24f))
+            bool routeAvailable = TryRouteOpen(target, 24f, out bool routeClear);
+            if (!routeAvailable)
+            {
+                ApplyGravityAndMove(Vector3.zero);
+                return;
+            }
+            if (_waypoints != null && _waypoints.Length > 0 && !routeClear)
             {
                 Vector3 here = transform.position;
-                if (Time.time >= _nextRouteEvaluation || _routingWaypoint == null)
+                if (Time.time >= _nextRouteEvaluation)
                 {
                     _nextRouteEvaluation = Time.time + .48f;
                     _routingWaypoint = null;
                     float best = float.PositiveInfinity;
                     int count = _waypoints.Length;
-                    for (int step = 0; step < Mathf.Min(count, 64); step++)
+                    for (int step = 0; step < Mathf.Min(count, 16); step++)
                     {
                         int i = (_currentWaypointIndex + step) % count;
                         Transform point = _waypoints[i];
-                        if (point == null || (point.position - here).sqrMagnitude < 1.8f ||
-                            !RouteOpen(point.position, 22f)) continue;
+                        if (point == null || (point.position - here).sqrMagnitude < 1.8f) continue;
+                        if (!TryRouteOpen(point.position, 22f, out bool clear)) break;
+                        if (!clear) continue;
                         float cost = Vector3.Distance(point.position, target) +
                             .45f * Vector3.Distance(point.position, here) + RoutePressure(point) +
                             (i == _previousWaypointIndex ? 4f : 0f);
@@ -509,16 +629,34 @@ namespace CS2Prototype.AI
         private float RoutePressure(Transform waypoint)
         {
             float penalty = 0f;
-            foreach (BotAI bot in ActiveBots)
+            for (int i = 0; i < Mathf.Min(ActiveBots.Count, BotTeamDirector.MaxRegisteredBots); i++)
             {
-                if (bot == null || bot == this || bot._isDead) continue;
+                BotAI bot = ActiveBots[i];
+                if (!IsFriendlyBot(bot)) continue;
                 if (bot._routingWaypoint == waypoint || (bot.transform.position - waypoint.position).sqrMagnitude < 8f)
                     penalty += 7f;
             }
             return penalty;
         }
 
-        private bool SelectFreeForAllTarget()
+        private bool IsFriendlyBot(BotAI bot) => bot != null && bot != this && !bot._isDead && !_freeForAll &&
+            !bot._freeForAll && Team != BotTeam.Unknown && bot.Team == Team;
+
+        private float FriendlyRoutePressure(Vector3 position)
+        {
+            float pressure = 0;
+            for (int i = 0; i < Mathf.Min(ActiveBots.Count, BotTeamDirector.MaxRegisteredBots); i++)
+            {
+                BotAI ally = ActiveBots[i];
+                if (!IsFriendlyBot(ally)) continue;
+                if ((ally.transform.position - position).sqrMagnitude < 9f) pressure += 4f;
+                if (ally.TeamPlan.HasDestination && (ally.TeamPlan.Destination - position).sqrMagnitude < 9f) pressure += 6f;
+            }
+            // Distinct route corridors through the authored graph, using only friendly reservations.
+            return pressure;
+        }
+
+        private bool SelectCombatTarget()
         {
             // Keep an observable opponent while tracking; replace dead/lost
             // targets only at the existing staggered perception interval.
@@ -527,9 +665,18 @@ namespace CS2Prototype.AI
             Transform best = null;
             HealthSystem bestHealth = null;
             float closest = float.PositiveInfinity;
-            Consider(_humanTarget, _humanHealth);
-            foreach (BotAI other in ActiveBots)
-                if (other != null && other != this && other.IsAliveForRadar) Consider(other.transform, other._health);
+            if (_game != null) _humanTeam = BotTeamRules.FromTeam(_game.LocalPlayerTeam);
+            if (_humanTarget != null && BotTeamRules.AreOpponents(Team, _humanTeam, _freeForAll, GetInstanceID(), _humanTarget.GetInstanceID()))
+                Consider(_humanTarget, _humanHealth);
+            int count = ActiveBots.Count;
+            for (int scan = 0; scan < Mathf.Min(count, MaxTargetCandidatesPerScan); scan++)
+            {
+                BotAI other = ActiveBots[(_targetScanCursor + scan) % count];
+                if (other != null && other.IsAliveForRadar && other.gameObject.activeInHierarchy &&
+                    BotTeamRules.AreOpponents(Team, other.Team, _freeForAll, GetInstanceID(), other.GetInstanceID()))
+                    Consider(other.transform, other._health);
+            }
+            if (count > 0) _targetScanCursor = (_targetScanCursor + MaxTargetCandidatesPerScan) % count;
             _playerTarget = best;
             _playerHealth = bestHealth;
             if (best != old) _seesPlayer = false;
@@ -551,9 +698,16 @@ namespace CS2Prototype.AI
 
         private bool CanSeePlayer()
         {
-            if (_playerTarget == null || (_playerHealth != null && _playerHealth.IsDead)) return false;
+            if (_playerTarget == null || !_playerTarget.gameObject.activeInHierarchy ||
+                _playerHealth == null || _playerHealth.IsDead) return false;
+            BotAI other = _playerTarget.GetComponent<BotAI>();
+            BotTeam candidateTeam = other != null ? other.Team : _game != null ? BotTeamRules.FromTeam(_game.LocalPlayerTeam) : _humanTeam;
+            if (!BotTeamRules.AreOpponents(Team, candidateTeam, _freeForAll, GetInstanceID(),
+                other != null ? other.GetInstanceID() : _playerTarget.GetInstanceID())) return false;
 
             Vector3 eyePos = transform.position + Vector3.up * 1.55f;
+            // This is an active perception query. Use the candidate's current pose only
+            // after FOV + smoke + physics LOS; movement after this tick uses _lastKnown.
             Vector3 targetPos = _playerTarget.position + Vector3.up * 1.35f;
             Vector3 toPlayer = targetPos - eyePos;
             float sqDistance = toPlayer.sqrMagnitude;
@@ -682,7 +836,8 @@ namespace CS2Prototype.AI
                 if (!TryMoveToCover()) ApplyGravityAndMove(Vector3.zero);
                 return;
             }
-            Vector3 toPlayer = _playerTarget.position - transform.position;
+            // Tracking between perception ticks uses the last observed point, not a hidden live pose.
+            Vector3 toPlayer = _lastKnown - transform.position;
             toPlayer.y = 0f;
             float dist = toPlayer.magnitude;
             Vector3 dirToPlayer = toPlayer.normalized;
@@ -711,7 +866,7 @@ namespace CS2Prototype.AI
                     _lowHealthRetreated |= low;
                     _nextFightDecision = Time.time + Random.Range(.40f, .75f);
                 }
-                else if (dist > preference * 1.27f)
+                else if (dist > preference * 1.27f && !TeamPlan.HoldPosition && TeamPlan.Role != BotTeamRole.Support)
                 {
                     _fightMove = FightMove.Advance;
                     _nextFightDecision = Time.time + Random.Range(.45f, .90f);
@@ -771,7 +926,7 @@ namespace CS2Prototype.AI
                 var region = HitboxMultipliers.RegionFromCapsule(hit.collider, hit.point);
                 bool hs = region == HitboxRegion.Head;
                 _playerHealth.TakeDamage(botDamage * HitboxMultipliers.GetMultiplier(region), _botName,
-                    _botName?.StartsWith("CT_") == true ? "M4A4" : "AK-47", hs, 0.72f);
+                    Team == BotTeam.CounterTerrorists ? "M4A4" : "AK-47", hs, 0.72f);
             }
             BulletImpact.Spawn(hit.point, hit.normal, hitPlayer);
         }
@@ -806,9 +961,10 @@ namespace CS2Prototype.AI
             Vector3 crowd = Vector3.zero;
             if (horizontalMove.sqrMagnitude > .01f)
             {
-                foreach (BotAI other in ActiveBots)
+                for (int i = 0; i < Mathf.Min(ActiveBots.Count, BotTeamDirector.MaxRegisteredBots); i++)
                 {
-                    if (other == null || other == this || other._isDead) continue;
+                    BotAI other = ActiveBots[i];
+                    if (!IsFriendlyBot(other)) continue;
                     Vector3 away = transform.position - other.transform.position;
                     if (Mathf.Abs(away.y) > 1.5f) continue;
                     away.y = 0f;
@@ -829,9 +985,12 @@ namespace CS2Prototype.AI
 
         private void HandleDied(HealthSystem health, string attacker, string weapon, bool isHeadshot)
         {
+            if (_isDead) return;
+            _teamDirector?.CarrierLost(this, transform.position);
             _isDead = true;
             GetComponentInChildren<MirageOperatorModel>()?.Freeze();
             LeaveDefuse();
+            if (!LocalSimulationAllowed) return;
             if (_cc != null) _cc.enabled = false;
             foreach (Collider col in GetComponentsInChildren<Collider>())
             {
@@ -840,7 +999,7 @@ namespace CS2Prototype.AI
             transform.Rotate(Vector3.right * 85f);
 
             // Drop M4A4 for CT bots, AK-47 for T bots
-            WeaponId dropId = (!string.IsNullOrEmpty(_botName) && _botName.StartsWith("CT_")) ? WeaponId.M4A4 : WeaponId.AK47;
+            WeaponId dropId = Team == BotTeam.CounterTerrorists ? WeaponId.M4A4 : WeaponId.AK47;
             _audio?.PlaySoundAtPoint(SoundType.WeaponDrop, transform.position, .55f);
             DroppedWeapon.Spawn(dropId, 30, 90, transform.position + Vector3.up * 0.9f,
                 new Vector3(UnityEngine.Random.Range(-1.5f, 1.5f), 2.2f, UnityEngine.Random.Range(-1.5f, 1.5f)));

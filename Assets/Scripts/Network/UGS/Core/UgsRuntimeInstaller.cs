@@ -74,6 +74,13 @@ namespace CS2Prototype.Network.UGS.Core
 
         private static void TryInitializeUgsBootstrap()
         {
+            // The concrete bootstrap is part of this assembly. Optional C# parameters are
+            // still parameters to reflection; Type.EmptyTypes never found InitializeAsync.
+            ObserveAsyncResult(UgsBootstrap.InitializeAsync(UgsBootstrap.ActiveConfig), "InitializeAsync");
+        }
+
+        private static void LegacyInitializeUgsBootstrap()
+        {
             try
             {
                 Type bootstrapType = FindType("CS2Prototype.Network.UGS.Core.UgsBootstrap") ?? FindType("UgsBootstrap");

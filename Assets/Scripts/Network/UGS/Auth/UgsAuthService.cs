@@ -59,7 +59,26 @@ namespace CS2Prototype.Network.UGS.Auth
         }
 
         /// <summary>Whether the player is currently signed in.</summary>
-        public bool IsSignedIn => TryGetAuthService(out IAuthenticationService auth) && auth.IsSignedIn;
+        public bool IsSignedIn => TryGetAuthService(out IAuthenticationService auth) && auth.IsAuthorized;
+
+        private static Task<bool> _signIn;
+        public static async Task<bool> EnsureAuthorizedAsync()
+        {
+            if (!await CS2Prototype.Network.UGS.Core.UgsBootstrap.InitializeAsync()) return false;
+            if (AuthenticationService.Instance.IsAuthorized) return true;
+            if (_signIn == null || _signIn.IsCompleted) _signIn = RenewAsync();
+            return await _signIn;
+        }
+
+        private static async Task<bool> RenewAsync()
+        {
+            try
+            {
+                await AuthenticationService.Instance.SignInAnonymouslyAsync();
+                return AuthenticationService.Instance.IsAuthorized;
+            }
+            catch (Exception) { return false; } // Keep the cached identity/session token for a bounded retry.
+        }
 
         /// <summary>The current player's ID, or empty string when not signed in.</summary>
         public string PlayerId
@@ -114,14 +133,15 @@ namespace CS2Prototype.Network.UGS.Auth
                     return false;
                 }
 
-                if (auth.IsSignedIn)
+                SubscribeToAuthEvents();
+                if (auth.IsAuthorized)
                 {
                     Debug.Log("[UgsAuthService] Already signed in.");
                     return true;
                 }
 
                 SubscribeToAuthEvents();
-                await auth.SignInAnonymouslyAsync();
+                if (!await EnsureAuthorizedAsync()) return false;
 
                 Debug.Log($"[UgsAuthService] Signed in anonymously. PlayerId={PlayerId}");
                 SignedIn?.Invoke();
@@ -326,6 +346,7 @@ namespace CS2Prototype.Network.UGS.Auth
             SignedOut?.Invoke();
         }
 #else
+        public static Task<bool> EnsureAuthorizedAsync() => Task.FromResult(false);
         /// <summary>Whether the player is currently signed in.</summary>
         public bool IsSignedIn => false;
 

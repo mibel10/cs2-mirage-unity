@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Threading.Tasks;
 using CS2Prototype.Network.UGS.Core;
+using CS2Prototype.Core;
+using CS2Prototype.Network.UGS.Auth;
 using UnityEngine;
 #if UNITY_SERVICES_MULTIPLAYER && UNITY_SERVICES_AUTHENTICATION
 using Unity.Services.Authentication;
@@ -16,7 +18,7 @@ namespace CS2Prototype.Multiplayer
     internal static class MirageRoomDirectory
     {
         internal const int Capacity = 10;
-        private const string Family = "mirage-open-room-v1";
+        private const string Family = "mirage-open-room-v4";
         internal const string Unavailable = "O catálogo precisa do Unity Lobby e de autenticação neste ambiente.";
         private static string Build => Application.version ?? "";
         internal sealed class Seat
@@ -29,6 +31,8 @@ namespace CS2Prototype.Multiplayer
             internal string Id, Name, Map;
             internal int Players, MaxPlayers;
             internal bool Locked;
+            internal RoomRules Rules;
+            internal string RulesHash;
         }
         internal sealed class Page
         {
@@ -53,14 +57,7 @@ namespace CS2Prototype.Multiplayer
         private static Task _authentication;
         private static async Task Authenticate()
         {
-            if (!await UgsBootstrap.InitializeAsync())
-                throw new InvalidOperationException(Unavailable);
-            var auth = AuthenticationService.Instance;
-            if (auth.IsSignedIn) return;
-            if (_authentication == null || _authentication.IsCompleted)
-                _authentication = auth.SignInAnonymouslyAsync();
-            await _authentication;
-            if (!auth.IsSignedIn) throw new InvalidOperationException(Unavailable);
+            if (!await UgsAuthService.EnsureAuthorizedAsync()) throw new InvalidOperationException(Unavailable);
         }
 
         private static DataObject Public(string value, DataObject.IndexOptions index = default) =>
@@ -87,21 +84,23 @@ namespace CS2Prototype.Multiplayer
             {
                 if (string.IsNullOrEmpty(lobby?.Id) || lobby.IsPrivate || Data(lobby, "family") != Family || Data(lobby, "build") != Build)
                     continue;
+                if (!RoomRules.TryValidate(OnlineMultiplayerManager.RoomDecode<RoomRules>(Data(lobby, "rules")), Capacity, out var rules, out _) ||
+                    rules.Fingerprint() != Data(lobby, "rulesHash")) continue;
                 if (!int.TryParse(Data(lobby, "connected"), NumberStyles.None, CultureInfo.InvariantCulture, out int connected))
                     connected = 1;
                 int count = Math.Max(Math.Clamp(connected, 1, Capacity), lobby.Players?.Count ?? 1);
                 int maximum = Math.Clamp(lobby.MaxPlayers, 2, Capacity);
-                page.Rooms.Add(new Room { Id = lobby.Id, Name = RoomName(lobby.Name), Map = Data(lobby, "map") ?? "",
+                page.Rooms.Add(new Room { Id = lobby.Id, Name = RoomName(lobby.Name), Map = Data(lobby, "map") ?? "", Rules = rules, RulesHash = rules.Fingerprint(),
                     Players = Math.Min(count, maximum), MaxPlayers = maximum,
                     Locked = lobby.IsLocked || lobby.HasPassword || lobby.AvailableSlots <= 0 || count >= maximum });
             }
             return page;
         }
 
-        internal static async Task<Seat> Publish(string room, string map, string code)
+        internal static async Task<Seat> Publish(string room, RoomRules rules, string code, string allocation)
         {
             await Authenticate();
-            Lobby lobby = await LobbyService.Instance.CreateLobbyAsync(RoomName(room), Capacity,
+            Lobby lobby = await LobbyService.Instance.CreateLobbyAsync(RoomName(room), rules.Capacity,
                 new CreateLobbyOptions
                 {
                     IsPrivate = false,
@@ -109,13 +108,16 @@ namespace CS2Prototype.Multiplayer
                     {
                         { "family", Public(Family, DataObject.IndexOptions.S1) },
                         { "build", Public(Build, DataObject.IndexOptions.S2) },
-                        { "map", Public(map) },
+                        { "map", Public(rules.map) },
+                        { "rules", Public(OnlineMultiplayerManager.RoomEncode(rules)) },
+                        { "rulesHash", Public(rules.Fingerprint()) },
                         { "connected", Public("1") },
                         { "relay", new DataObject(DataObject.VisibilityOptions.Member, code) },
                     }
                 });
             if (string.IsNullOrEmpty(lobby?.Id)) throw new InvalidOperationException("A sala não foi criada.");
-            return new Seat { Id = lobby.Id, Player = AuthenticationService.Instance.PlayerId, RelayCode = code, Owner = true };
+            var seat = new Seat { Id = lobby.Id, Player = AuthenticationService.Instance.PlayerId, RelayCode = code, Owner = true };
+            await BindAllocation(seat, allocation); return seat;
         }
 
         internal static async Task<Seat> Join(string lobbyId)
@@ -126,6 +128,8 @@ namespace CS2Prototype.Multiplayer
                 RelayCode = Data(lobby, "relay"), Owner = false };
             if (string.IsNullOrEmpty(seat.Id) || lobby.IsPrivate || lobby.HasPassword ||
                 Data(lobby, "family") != Family || Data(lobby, "build") != Build ||
+                !RoomRules.TryValidate(OnlineMultiplayerManager.RoomDecode<RoomRules>(Data(lobby, "rules")), Capacity, out var rules, out _) ||
+                rules.Fingerprint() != Data(lobby, "rulesHash") ||
                 !OnlineMultiplayerManager.TryParseInviteCode("AB-" + seat.RelayCode, out _, out _))
             {
                 await Leave(seat);
@@ -134,16 +138,25 @@ namespace CS2Prototype.Multiplayer
             return seat;
         }
 
-        internal static async Task Maintain(Seat seat, int connected, bool update)
+        internal static async Task BindAllocation(Seat seat, string allocation)
+        {
+            if (seat == null || string.IsNullOrEmpty(allocation)) return;
+            await LobbyService.Instance.UpdatePlayerAsync(seat.Id, seat.Player, new UpdatePlayerOptions { AllocationId = allocation });
+        }
+
+        internal static async Task Maintain(Seat seat, int connected, RoomRules rules)
         {
             var lobby = LobbyService.Instance;
-            if (update)
+            if (rules != null)
                 await lobby.UpdateLobbyAsync(seat.Id, new UpdateLobbyOptions
                 {
-                    IsLocked = connected >= Capacity,
+                    IsLocked = connected >= rules.Capacity,
+                    MaxPlayers = rules.Capacity,
                     Data = new Dictionary<string, DataObject>
                     {
                         { "connected", Public(Math.Clamp(connected, 1, Capacity).ToString(CultureInfo.InvariantCulture)) },
+                        { "rules", Public(OnlineMultiplayerManager.RoomEncode(rules)) },
+                        { "rulesHash", Public(rules.Fingerprint()) },
                     }
                 });
             await lobby.SendHeartbeatPingAsync(seat.Id);
@@ -164,9 +177,10 @@ namespace CS2Prototype.Multiplayer
         }
 #else
         internal static Task<Page> Query(string token) => Task.FromException<Page>(new InvalidOperationException(Unavailable));
-        internal static Task<Seat> Publish(string room, string map, string code) => Task.FromException<Seat>(new InvalidOperationException(Unavailable));
+        internal static Task<Seat> Publish(string room, RoomRules rules, string code, string allocation) => Task.FromException<Seat>(new InvalidOperationException(Unavailable));
         internal static Task<Seat> Join(string lobbyId) => Task.FromException<Seat>(new InvalidOperationException(Unavailable));
-        internal static Task Maintain(Seat seat, int connected, bool update) => Task.CompletedTask;
+        internal static Task Maintain(Seat seat, int connected, RoomRules rules) => Task.CompletedTask;
+        internal static Task BindAllocation(Seat seat, string allocation) => Task.CompletedTask;
         internal static Task Leave(Seat seat) => Task.CompletedTask;
 #endif
     }

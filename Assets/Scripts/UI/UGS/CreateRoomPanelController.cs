@@ -483,6 +483,13 @@ namespace CS2Prototype.UI.UGS
                 string name = parameter.Name ?? string.Empty;
                 string lower = name.ToLowerInvariant();
 
+                if (parameterType == typeof(CS2Prototype.Network.UGS.Sessions.CreateSessionRequest))
+                {
+                    args[i] = new CS2Prototype.Network.UGS.Sessions.CreateSessionRequest(roomName, mode, map,
+                        maxPlayersValue, !isPublic, password, true);
+                    continue;
+                }
+
                 if (parameterType == typeof(string))
                 {
                     if (lower.Contains("room") || lower.Contains("name") || lower.Contains("session"))

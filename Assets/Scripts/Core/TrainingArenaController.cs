@@ -37,7 +37,7 @@ namespace CS2Prototype.Core
         private HealthSystem _activeTargetHealth;
         private Material _reflexMat;
         private Material _precisionMat;
-        private float _targetSpawnTime;
+        private double _targetSpawnTime;
         private float _totalReactionMs;
         private int _checkpointIndex;
         private int _tutorialStep;
@@ -47,6 +47,7 @@ namespace CS2Prototype.Core
         private PlayerMovement _playerMovement;
         private GameManager _gameManager;
         private TrainingLadder _ladder;
+        private double _challengeClock;
 
         private static readonly string[] TutorialSteps =
         {
@@ -65,6 +66,10 @@ namespace CS2Prototype.Core
 
         public void BeginTraining(TrainingChallengeType challenge = TrainingChallengeType.Reflex30s, int difficulty = 1)
         {
+            if (_gameManager == null) _gameManager = FindFirstObjectByType<GameManager>();
+            if (_gameManager == null || !_gameManager.CanUsePracticeTools || _gameManager.ActiveMap == null ||
+                _gameManager.ActiveMap.mapId != "training" || (int)challenge < 0 || (int)challenge > 2 ||
+                !_gameManager.TryResetPracticePlayer()) return;
             ActiveChallenge = challenge;
             Difficulty = Mathf.Clamp(difficulty, 0, 2);
             IsTrainingActive = true;
@@ -75,16 +80,13 @@ namespace CS2Prototype.Core
             TimeRemaining = 30f;
             _checkpointIndex = 0;
             _tutorialStep = 0;
+            _challengeClock = 0;
 
             GameObject p = GameObject.FindWithTag("Player");
             if (p != null) _playerTransform = p.transform;
             _playerMovement = p != null ? p.GetComponent<PlayerMovement>() : null;
             if (_gameManager == null) _gameManager = FindFirstObjectByType<GameManager>();
-            if (_gameManager != null && _gameManager.IsTrainingMode && !_gameManager.IsOnlineMatch)
-            {
-                if (_ladder == null) _ladder = TrainingLadder.Build(transform);
-                _playerMovement?.SetTrainingLadder(_ladder, _gameManager);
-            }
+            EnablePracticeLadder();
 
             ClearTarget();
             if (ActiveChallenge != TrainingChallengeType.MovementCourse)
@@ -105,9 +107,22 @@ namespace CS2Prototype.Core
             _hud?.SetInteractionPrompt("");
         }
 
+        public void EnablePracticeLadder()
+        {
+            if (_gameManager == null) _gameManager = FindFirstObjectByType<GameManager>();
+            if (_gameManager == null || !_gameManager.IsOfflinePractice || _gameManager.ActiveMap == null ||
+                _gameManager.ActiveMap.mapId != "training" || !isActiveAndEnabled) return;
+            if (_playerMovement == null) _playerMovement = FindFirstObjectByType<PlayerMovement>();
+            if (_ladder == null) _ladder = TrainingLadder.Build(transform);
+            _playerMovement?.SetTrainingLadder(_ladder, _gameManager);
+        }
+
         private void Update()
         {
             if (!IsTrainingActive) return;
+            if (_gameManager == null || !_gameManager.IsOfflinePractice) { StopTraining(); return; }
+            // Update still runs at timeScale zero; modal UI must not reset a challenge.
+            if (!_gameManager.CanSamplePractice) return;
 
             // Quick challenge hotkeys inside Training Arena
             if (Input.GetKeyDown(KeyCode.F6))
@@ -128,6 +143,9 @@ namespace CS2Prototype.Core
 
             if (TimeRemaining > 0f)
             {
+                if (_activeTargetHealth != null && _activeTargetHealth.IsDead) SpawnNextTarget();
+                if (_playerMovement != null && _playerMovement.TryGetComponent<HealthSystem>(out var vitality) && vitality.IsDead) return;
+                _challengeClock += Time.deltaTime;
                 TimeRemaining = Mathf.Max(0f, TimeRemaining - Time.deltaTime);
 
                 if (ActiveChallenge == TrainingChallengeType.MovementCourse)
@@ -142,7 +160,7 @@ namespace CS2Prototype.Core
 
                 int best = GetPersonalBest(ActiveChallenge, Difficulty);
                 _hud?.SetInteractionPrompt(_playerMovement?.TrainingLadderHint ??
-                    $"TREINO: {Score} pts (Recorde: {best})  |  Tempo: {TimeRemaining:0.0}s  |  Reação: {AverageReactionMs:0}ms  |  [F6] Modo [F7] Dif [F8] Reiniciar");
+                    $"TREINO: {Score} pts (Recorde: {best})  |  Tempo: {TimeRemaining:0.0}s  |  Até acerto: {AverageReactionMs:0}ms  |  [F6] Modo [F7] Dif [F8] Reiniciar [F9] Treinos");
 
                 if (TimeRemaining <= 0f)
                 {
@@ -161,9 +179,10 @@ namespace CS2Prototype.Core
             {
                 Score += 100;
                 TargetsHit++;
-                _checkpointIndex = (_checkpointIndex + 1) % movementCheckpoints.Length;
+                int reached = _checkpointIndex + 1;
+                _checkpointIndex = reached % movementCheckpoints.Length;
                 _audio?.PlaySound(SoundType.KillChime, 0.8f);
-                _hud?.ShowWarningToast($"CHECKPOINT {_checkpointIndex}/{movementCheckpoints.Length}! +100 pts", new Color(0.35f, 0.95f, 0.55f), 1.8f);
+                _hud?.ShowWarningToast($"CHECKPOINT {reached}/{movementCheckpoints.Length}! +100 pts", new Color(0.35f, 0.95f, 0.55f), 1.8f);
             }
         }
 
@@ -221,14 +240,14 @@ namespace CS2Prototype.Core
 
             _activeTargetObj = go;
             _activeTargetHealth = hs;
-            _targetSpawnTime = Time.time;
+            _targetSpawnTime = _challengeClock;
         }
 
         private void HandleTargetHit(HealthSystem hs, string attacker, string weapon, bool isHeadshot)
         {
-            if (!IsTrainingActive) return;
+            if (!IsTrainingActive || _gameManager == null || !_gameManager.CanSamplePractice || TimeRemaining <= 0f) return;
 
-            float reactionMs = Mathf.Clamp((Time.time - _targetSpawnTime) * 1000f, 50f, 5000f);
+            float reactionMs = PracticeSessionRules.ObservedMilliseconds(_targetSpawnTime, _challengeClock);
             TargetsHit++;
             _totalReactionMs += reactionMs;
             AverageReactionMs = _totalReactionMs / TargetsHit;
@@ -259,8 +278,10 @@ namespace CS2Prototype.Core
                 PlayerPrefs.Save();
             }
 
+            string detail = ActiveChallenge == TrainingChallengeType.MovementCourse ? $"{TargetsHit} checkpoints" :
+                $"{TargetsHit} alvos • até acerto {AverageReactionMs:0}ms";
             string msg = newRecord
-                ? $"NOVO RECORDE! {Score} PTS ({TargetsHit} alvos • {AverageReactionMs:0}ms) — [F8] TENTAR DE NOVO"
+                ? $"NOVO RECORDE! {Score} PTS ({detail}) — [F8] TENTAR DE NOVO"
                 : $"DESAFIO CONCLUÍDO: {Score} PTS (Recorde: {prevBest}) — [F8] REINICIAR";
             _hud?.ShowRoundBanner(msg, newRecord ? new Color(0.35f, 0.95f, 0.55f) : new Color(0.95f, 0.75f, 0.25f));
             _audio?.PlaySound(SoundType.BuySuccess, 0.9f);
@@ -281,6 +302,8 @@ namespace CS2Prototype.Core
             if (_precisionMat != null) Destroy(_precisionMat);
             if (Instance == this) Instance = null;
         }
+
+        private void OnDisable() => StopTraining();
 
         public static int GetPersonalBest(TrainingChallengeType challenge, int difficulty)
         {

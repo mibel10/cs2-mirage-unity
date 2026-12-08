@@ -247,6 +247,17 @@ namespace CS2Prototype.Combat
         private void ApplyAuthorizedImpact(int round, int id, int ownerId, int mode, Vector3 position, FireArea fire, float cap)
         {
             if (!HostStillAuthoritative(round, out var net)) return;
+            if (net.HasRoomRuntime)
+            {
+                foreach (var subject in net.RoomPlayers)
+                {
+                    if (!subject.Alive) continue;
+                    float amount = ResolveImpact(mode, position, fire, subject.position, cap);
+                    if (amount >= .1f) net.ApplyAuthorityDamage(ownerId, subject.peer, amount, false,
+                        mode == 0 ? .7f : .1f, mode == 0 ? "HE" : "Incendiary");
+                }
+                return;
+            }
             if (health != null && !health.IsDead)
             {
                 float amount = ResolveImpact(mode, position, fire, transform.position, cap);
@@ -319,6 +330,7 @@ namespace CS2Prototype.Combat
         public static void ReceiveOnlineUtilityImpact(int round, int throwId, int ownerPeerId, int mode, float amount)
         {
             var c = onlineController;
+            if (OnlineMultiplayerManager.Instance?.HasRoomRuntime == true) return;
             if (c == null || throwId <= 0 || ownerPeerId <= 0 || !c.CanReceiveHostEvent(round) ||
                 (mode != 0 && mode != 1) || float.IsNaN(amount) || float.IsInfinity(amount) ||
                 amount < .1f || amount > (mode == 0 ? 99f : 10f)) return;

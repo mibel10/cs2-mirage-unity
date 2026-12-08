@@ -239,6 +239,8 @@ namespace CS2Prototype.Core
                 ResolveUgsNetworkServiceIfNeeded();
             }
 
+            InstallPracticeTraining();
+
             if (!startInMainMenu)
             {
                 StartMatch(botsPerRound, _botInaccuracyDeg, _botFireInterval);
@@ -364,6 +366,7 @@ namespace CS2Prototype.Core
 
         public void StartTrainingMode()
         {
+            EndPracticeTraining();
             _matchSessionRunning = true;
             StopAllCoroutines();
             IsOnlineMatch = false;
@@ -393,11 +396,14 @@ namespace CS2Prototype.Core
             }
 
             if (_trainingArena == null) _trainingArena = FindFirstObjectByType<TrainingArenaController>();
+            InstallPracticeTraining();
+            _practiceTraining.Enter();
             _trainingArena?.BeginTraining(TrainingChallengeType.Reflex30s, 1);
         }
 
         public void StartMatch(int botCount, float botInaccuracyDeg, float botFireInterval, string playerTeam = "CT")
         {
+            EndPracticeTraining();
             _matchSessionRunning = true;
             _mapAmbienceInMatch = true;
             SyncMapSoundscape();
@@ -436,6 +442,7 @@ namespace CS2Prototype.Core
 
         public void StartOnlineMatch(string team)
         {
+            EndPracticeTraining();
             _matchSessionRunning = true;
             _mapAmbienceInMatch = true;
             SyncMapSoundscape();
@@ -997,6 +1004,7 @@ namespace CS2Prototype.Core
 
         public void ReturnToMainMenu()
         {
+            EndPracticeTraining();
             _matchSessionRunning = false;
             _mapAmbienceInMatch = false;
             SyncMapSoundscape();
@@ -1045,6 +1053,7 @@ namespace CS2Prototype.Core
 
         private void OnDestroy()
         {
+            EndPracticeTraining();
             if (_playerHealth != null)
             {
                 _playerHealth.OnHealthChanged -= HandlePlayerHealthChanged;
@@ -1643,6 +1652,13 @@ namespace CS2Prototype.Core
             _playerMovement?.SetMovementFrozen(true);
             _weaponController?.SetCanShoot(false);
             // HUD receives the health transition; avoid a second flash or rolling the spectator camera.
+
+            if (IsOfflinePractice)
+            {
+                _practiceTraining?.NotifyDeath();
+                _hud?.ShowRoundBanner("TREINO: VOCÊ MORREU — F8 OU REINICIAR PARA RECUPERAR", new Color(1f, .75f, .25f));
+                return;
+            }
 
             if (!_roundActive) return;
 

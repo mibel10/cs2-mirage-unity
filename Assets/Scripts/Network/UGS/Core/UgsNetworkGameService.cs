@@ -175,6 +175,7 @@ namespace CS2Prototype.Network.UGS.Core
             {
                 unityTransport.SetRelayServerData(relayResult.ServerData);
             }
+            MatchAllocationId = relayResult.Allocation != null ? relayResult.Allocation.AllocationId.ToString() : null;
 #endif
 
 #if !UNITY_SERVICES_RELAY || !UNITY_NETWORKING_TRANSPORT
@@ -185,7 +186,7 @@ namespace CS2Prototype.Network.UGS.Core
             }
 #endif
             // Let NGO reject mixed protocol builds before any gameplay messages or peer verification.
-            networkManager.NetworkConfig.ProtocolVersion = MirageMatchRevision.Version;
+            networkManager.NetworkConfig.ProtocolVersion = CS2Prototype.Core.RoomRules.Protocol;
             SubscribeNetworkCallbacks();
             if (!networkManager.StartHost())
             {
@@ -278,6 +279,7 @@ namespace CS2Prototype.Network.UGS.Core
             {
                 unityTransport.SetRelayServerData(joinResult.ServerData);
             }
+            MatchAllocationId = joinResult.JoinAllocation != null ? joinResult.JoinAllocation.AllocationId.ToString() : null;
 #endif
 
 #if !UNITY_SERVICES_RELAY || !UNITY_NETWORKING_TRANSPORT
@@ -288,7 +290,7 @@ namespace CS2Prototype.Network.UGS.Core
             }
 #endif
             // Let NGO reject mixed protocol builds before any gameplay messages or peer verification.
-            networkManager.NetworkConfig.ProtocolVersion = MirageMatchRevision.Version;
+            networkManager.NetworkConfig.ProtocolVersion = CS2Prototype.Core.RoomRules.Protocol;
             SubscribeNetworkCallbacks();
             if (!networkManager.StartClient())
             {
@@ -310,6 +312,7 @@ namespace CS2Prototype.Network.UGS.Core
             UnsubscribeNetworkCallbacks();
             CloseProtectedRelay();
             _openMatchBridge = false;
+            MatchAllocationId = null;
 
             if (networkManager != null && (networkManager.IsListening || networkManager.IsClient || networkManager.IsServer))
             {
@@ -382,17 +385,7 @@ namespace CS2Prototype.Network.UGS.Core
 
         private async Task<bool> EnsureAuthenticatedAsync()
         {
-            if (!UgsBootstrap.IsInitialized)
-            {
-                bool initOk = await UgsBootstrap.InitializeAsync();
-                if (!initOk)
-                    return false;
-            }
-
-            if (_authService.IsSignedIn)
-                return true;
-
-            return await _authService.SignInAnonymouslyAsync();
+            return await UgsAuthService.EnsureAuthorizedAsync();
         }
 
         private void SubscribeNetworkCallbacks()

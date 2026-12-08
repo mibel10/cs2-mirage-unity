@@ -1,0 +1,211 @@
+using System;
+using CS2Prototype.Combat;
+using CS2Prototype.Player;
+using CS2Prototype.UI;
+using UnityEngine;
+
+namespace CS2Prototype.Core
+{
+    public enum PracticeTrainingWorkspace { Classic, Utilities, Movement }
+
+    /// <summary>Installed by GameManager. Owns only practice UI/input and the two offline training observers.</summary>
+    [DefaultExecutionOrder(100)]
+    public sealed class PracticeTrainingController : MonoBehaviour
+    {
+        private GameManager game;
+        private PlayerMovement pawn;
+        private HealthSystem health;
+        private PracticeTrainingPanel panel;
+        private bool entered;
+        private Action pendingWorldAction;
+        private int pendingFrame;
+        public bool PanelOpen { get; private set; }
+        public PracticeTrainingWorkspace Workspace { get; private set; }
+        public UtilityTrainingController Utilities { get; private set; }
+        public MovementTrainingController Movement { get; private set; }
+        public GameManager Game => game;
+        public bool ActionsAllowed => entered && game != null && game.CanUsePracticeTools;
+        public string Notice { get; private set; } = "F9 abre os controles. F8 reinicia a tentativa.";
+
+        public void Bind(GameManager owner, PlayerMovement player, HealthSystem vitality, GrenadeThrowController thrower)
+        {
+            game = owner; pawn = player; health = vitality;
+            Utilities = GetComponent<UtilityTrainingController>() ?? gameObject.AddComponent<UtilityTrainingController>();
+            Movement = GetComponent<MovementTrainingController>() ?? gameObject.AddComponent<MovementTrainingController>();
+            Utilities.Bind(owner, player, thrower);
+            Movement.Bind(owner, player);
+        }
+
+        public void Enter()
+        {
+            if (game == null || !game.IsOfflinePractice) return;
+            entered = true; PanelOpen = false; Workspace = PracticeTrainingWorkspace.Classic;
+            pendingWorldAction = null;
+            Utilities.Activate(false); Movement.Activate(false); Movement.MapChanged();
+            if (panel == null)
+            {
+                var node = new GameObject("Practice / runtime interface", typeof(RectTransform));
+                node.transform.SetParent(transform, false);
+                panel = node.AddComponent<PracticeTrainingPanel>();
+                panel.Bind(this);
+            }
+            panel.Show(true, false);
+            Notice = "F9 / TREINOS: utilitários, movimento e seleção de mapas (somente offline).";
+        }
+
+        public void Exit()
+        {
+            bool ownedInput = entered && PanelOpen;
+            entered = false; PanelOpen = false; pendingWorldAction = null;
+            panel?.Show(false, false);
+            Utilities?.Activate(false); Movement?.Activate(false);
+            if (ownedInput && game != null && game.IsOfflinePractice) game.SetPracticeInputBlocked(false);
+        }
+
+        public void SetPanelOpen(bool open)
+        {
+            if (!ActionsAllowed || PanelOpen == open) return;
+            PanelOpen = open;
+            if (open)
+            {
+                pendingWorldAction = null;
+                Movement.Cancel("Painel aberto");
+            }
+            game.SetPracticeInputBlocked(open);
+            panel?.Show(true, open);
+        }
+
+        // Pointer-up must not become a shot. World actions run once after the release/rearm window.
+        public void RunInWorld(Action action)
+        {
+            if (!ActionsAllowed || action == null) return;
+            if (PanelOpen) SetPanelOpen(false);
+            pendingWorldAction = action;
+            pendingFrame = Time.frameCount + 2;
+        }
+
+        public void ChooseWorkspace(PracticeTrainingWorkspace workspace)
+        {
+            if (!ActionsAllowed || (int)workspace < 0 || (int)workspace > 2) return;
+            pendingWorldAction = null;
+            game.StopClassicPractice();
+            game.ClearPracticeUtilities();
+            Workspace = workspace;
+            Utilities.Activate(workspace == PracticeTrainingWorkspace.Utilities);
+            Movement.Activate(workspace == PracticeTrainingWorkspace.Movement);
+            game.ClassicPractice?.EnablePracticeLadder();
+            if (workspace == PracticeTrainingWorkspace.Classic)
+            {
+                RunInWorld(() => game.TryStartClassicPractice(TrainingChallengeType.Reflex30s, 1));
+                Notice = "Desafios originais: F6 modo, F7 dificuldade, F8 reinício; escada preservada.";
+            }
+            else Notice = workspace == PracticeTrainingWorkspace.Utilities
+                ? "Aponte no mundo e marque um alvo. O traço azul vem do projétil real; o dourado é um registro salvo."
+                : "Marque os pontos nas suas posições reais. Abra o painel para escolher exercício; INICIAR fecha o painel.";
+        }
+
+        public void CycleMap(int direction)
+        {
+            if (!ActionsAllowed || game.maps == null || game.maps.Length == 0) return;
+            int current = Array.IndexOf(game.maps, game.ActiveMap);
+            for (int step = 1; step <= game.maps.Length; step++)
+            {
+                int index = (current + (direction < 0 ? -step : step) + game.maps.Length * 2) % game.maps.Length;
+                var next = game.maps[index];
+                if (next == null) continue;
+                if (!game.TryChangePracticeMap(next.mapId)) Notice = "Não foi possível recuperar o spawn do mapa; escolha outro mapa ou reinicie.";
+                else Notice = "Mapa de prática: " + next.displayName + ". Pontos do exercício anterior foram limpos.";
+                return;
+            }
+        }
+
+        public void BeforeMapChange()
+        {
+            if (game == null || !game.IsOfflinePractice) return;
+            pendingWorldAction = null;
+            Utilities?.ClearObservation(); Movement?.MapChanged();
+        }
+
+        public void MapChanged()
+        {
+            if (game == null || !game.IsOfflinePractice) return;
+            game.ClassicPractice?.EnablePracticeLadder();
+        }
+
+        public void Restart()
+        {
+            if (!ActionsAllowed) return;
+            if (PanelOpen) { RunInWorld(Restart); return; }
+            if (Workspace == PracticeTrainingWorkspace.Classic)
+            {
+                var arena = game.ClassicPractice;
+                game.TryStartClassicPractice(arena != null ? arena.ActiveChallenge : TrainingChallengeType.Reflex30s,
+                    arena != null ? arena.Difficulty : 1);
+            }
+            else if (Workspace == PracticeTrainingWorkspace.Movement && Movement.HasStart) Movement.Restart();
+            else
+            {
+                Utilities.ClearObservation();
+                if (!game.TryResetPracticePlayer()) Notice = "Spawn bloqueado; escolha outro mapa para recuperar.";
+            }
+        }
+
+        public void StartMovementAttempt()
+        {
+            if (!ActionsAllowed || Workspace != PracticeTrainingWorkspace.Movement) return;
+            RunInWorld(() => Movement.Restart());
+        }
+
+        public void StartClassic(TrainingChallengeType challenge, int difficulty)
+        {
+            if (!ActionsAllowed || Workspace != PracticeTrainingWorkspace.Classic) return;
+            RunInWorld(() => game.TryStartClassicPractice(challenge, difficulty));
+        }
+
+        public void NotifyDeath()
+        {
+            if (!entered || game == null || !game.IsOfflinePractice) return;
+            pendingWorldAction = null;
+            Movement.Cancel("Morte");
+            Utilities.ClearObservation();
+            Notice = "Você morreu no treino. Use F8 ou REINICIAR para restaurar vida, pose, entrada e arma.";
+        }
+
+        private void Update()
+        {
+            if (!entered) return;
+            if (game == null || !game.IsOfflinePractice) { Exit(); return; }
+            if (!game.CanUsePracticeTools)
+            {
+                pendingWorldAction = null;
+                panel?.Show(false, false);
+                return;
+            }
+            if (!PanelOpen && Workspace == PracticeTrainingWorkspace.Classic &&
+                (game.ClassicPractice == null || !game.ClassicPractice.IsTrainingActive) && Input.GetKeyDown(KeyCode.F8)) Restart();
+            panel?.Show(true, PanelOpen);
+            if (Input.GetKeyDown(KeyCode.F9)) SetPanelOpen(!PanelOpen);
+            // Classic F8 belongs to TrainingArenaController; never process the same key twice.
+            if (!PanelOpen && Workspace != PracticeTrainingWorkspace.Classic && Input.GetKeyDown(KeyCode.F8)) Restart();
+            if (pendingWorldAction != null && !PanelOpen && Time.frameCount >= pendingFrame)
+            {
+                var action = pendingWorldAction; pendingWorldAction = null;
+                action();
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (!entered || game == null || !game.IsOfflinePractice) return;
+            if (PanelOpen && game.CanUsePracticeTools)
+            {
+                // Buy/pause controllers may have changed input after our Update; our own modal retains ownership.
+                game.SetPracticeInputBlocked(true);
+            }
+            panel?.Refresh(Notice, health != null && health.IsDead);
+        }
+
+        private void OnDisable() => Exit();
+        private void OnDestroy() => Exit();
+    }
+}

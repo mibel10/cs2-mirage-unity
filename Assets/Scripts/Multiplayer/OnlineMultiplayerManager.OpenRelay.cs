@@ -17,7 +17,8 @@ namespace CS2Prototype.Multiplayer
         private string _openRetryCode, _openRetryName, _openRetryTeam;
 
         private async void StartOpenRelayMatch(bool host,string code,string name,string team,string map,
-            string publicRoom = null, MirageRoomDirectory.Seat roomSeat = null, OpenGuestTicket resume = null)
+            string publicRoom = null, MirageRoomDirectory.Seat roomSeat = null, OpenGuestTicket resume = null,
+            CS2Prototype.Core.RoomRules rules = null, string previewHash = null)
         {
             Disconnect();
             _openPresentedTicket = resume;
@@ -38,6 +39,8 @@ namespace CS2Prototype.Multiplayer
             LocalTeam = team == "T" ? "T" : "CT";
             CurrentMapId = string.IsNullOrWhiteSpace(map) ? "mirage" : Sanitize(map.Trim());
             LocalPeerId = host ? 1 : 0;
+            _previewHash = previewHash;
+            if (host) ConfigureHostRoom(rules);
             LocalOnlineKills = LocalOnlineDeaths = 0;
             IsConnecting = true;
             _running = true;
@@ -57,6 +60,8 @@ namespace CS2Prototype.Multiplayer
                 bool ok = host
                     ? await relay.StartHostInternalAsync(LocalPlayerName,LocalTeam,CurrentMapId,openBridge:true)
                     : await relay.JoinByCodeInternalAsync(code,LocalPlayerName,LocalTeam,openBridge:true);
+                if (ok && !host && roomSeat != null && generation == _sessionGeneration)
+                    await MirageRoomDirectory.BindAllocation(roomSeat, relay.MatchAllocationId);
                 if (!ok && generation == _sessionGeneration)
                     OnOpenRelayFailed("Não foi possível iniciar a sala aberta no Unity Relay.");
             }
@@ -95,8 +100,7 @@ namespace CS2Prototype.Multiplayer
             if (_matchRelay?.IsOpenMatchBridge != true) return;
             IsClient=true;
             _hostEndPoint=OpenEndpoint(UgsNetworkGameService.OpenMatchServerId);
-            string credential = _openPresentedTicket?.Value ?? "";
-            SendReliableToEndpoint(_hostEndPoint,$"HELLO|{RoomCode}|{LocalPlayerName}|{LocalTeam}|{OpenTicketCapability}|{credential}");
+            SendAdmissionHello();
         }
 
         private IPEndPoint OpenEndpoint(ulong id)
@@ -134,16 +138,18 @@ namespace CS2Prototype.Multiplayer
         {
             if (_matchRelay?.IsOpenMatchBridge != true || !_openEndpoints.ContainsKey(sender)) return false;
             if (IsClient && sender.Equals(_hostEndPoint))
-                return IsJoined ? command != "WELCOME" && command != "SYNC_CAPS" : command == "WELCOME" || command == "REJECT";
+                return IsJoined ? command != "WELCOME" && command != "SYNC_CAPS" :
+                    command == "WELCOME" || command == "REJECT" || command == "ROOM_RULES" || command == "ROOM_OFFER" || command == "ROOM_SEAT";
             if (!IsHost) return false;
             int peer=GetPeerIdByEndpoint(sender);
             if (peer <= 0)
                 return command == "HELLO" &&
-                    (p.Length == 4 || (p.Length == 6 && p[4] == OpenTicketCapability &&
-                     (p[5].Length == 0 || IsOpenTicket(p[5])))) && p[2].Length <= 48;
+                    p.Length == 8 && p[4] == OpenTicketCapability &&
+                     (p[5].Length == 0 || IsOpenTicket(p[5])) && p[2].Length <= 48;
+            if (IsRoomClientCommand(command)) return true;
             if (command == "STATE" || command == "SHOOT" || command == "HIT" || command == "BOMB_DEFUSE_REQ" || command == "C4_HOLD")
                 return int.TryParse(p[1],NumberStyles.None,CultureInfo.InvariantCulture,out int claimed) && claimed == peer;
-            return command == "KILL" || command == "BOMB_PLANT_REQ" || command == "UTIL_REQ" || command == "SMOKE_SHOT_REQ";
+            return command == "BOMB_PLANT_REQ" || command == "UTIL_REQ" || command == "SMOKE_SHOT_REQ";
         }
 
         private void OnOpenRelayDisconnected(ulong id,bool host)
@@ -167,6 +173,7 @@ namespace CS2Prototype.Multiplayer
                 _endpointToPeerId.Remove(endpoint.ToString());
             }
             BroadcastReliableFromHost($"LEAVE|{peer}");
+            SetRoomPeerConnected(peer, false);
             if (info == null || !ReserveOpenPeer(info)) HandleLeaveLocal(peer);
         }
 
@@ -220,7 +227,7 @@ namespace CS2Prototype.Multiplayer
             }
             else if (_openHandshakeDeadline>0 && now >= _openHandshakeDeadline)
             {
-                _openHandshakeDeadline=0;
+            _openHandshakeDeadline=0;
                 OnOpenRelayFailed("A sala aberta não respondeu. Confira o convite AB-XXXXXX.");
             }
         }

@@ -9,6 +9,12 @@ namespace CS2Prototype.Network.UGS.Core
     {
         private const string OpenMatchChannel = "MIRAGE_OPEN_RELAY_V1";
         private bool _openMatchBridge;
+        internal string MatchAllocationId { get; private set; }
+        internal void DisconnectOpenMatchPeer(ulong id)
+        {
+            if (IsOpenMatchBridge && networkManager != null && networkManager.IsServer && id != NetworkManager.ServerClientId)
+                networkManager.DisconnectClient(id);
+        }
         internal bool IsOpenMatchBridge => _openMatchBridge && !_protectedRelay;
         internal event Action OpenMatchConnected;
         internal event Action<ulong,bool> OpenMatchDisconnected;
@@ -32,7 +38,7 @@ namespace CS2Prototype.Network.UGS.Core
                 writer.WriteValueSafe(bytes.Length);
                 writer.WriteBytesSafe(bytes,bytes.Length);
                 networkManager.CustomMessagingManager.SendNamedMessage(OpenMatchChannel,target,writer,
-                    reliable || bytes.Length > 1000 ? NetworkDelivery.ReliableSequenced : NetworkDelivery.UnreliableSequenced);
+                    bytes.Length > 1000 ? NetworkDelivery.ReliableFragmentedSequenced : reliable ? NetworkDelivery.ReliableSequenced : NetworkDelivery.UnreliableSequenced);
             }
         }
 

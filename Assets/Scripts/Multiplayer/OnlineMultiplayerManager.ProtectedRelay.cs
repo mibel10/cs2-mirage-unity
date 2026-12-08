@@ -35,6 +35,7 @@ namespace CS2Prototype.Multiplayer
             LocalTeam = team == "T" ? "T" : "CT";
             CurrentMapId = string.IsNullOrWhiteSpace(map) ? "mirage" : Sanitize(map.Trim());
             LocalPeerId = hosting ? 1 : 0;
+            if (hosting) ConfigureHostRoom();
             LocalOnlineKills = LocalOnlineDeaths = 0;
             IsConnecting = true;
             _running = true;
@@ -80,7 +81,7 @@ namespace CS2Prototype.Multiplayer
             _protectedHostIdentity = _matchRelay.VerifiedRelayProductUser;
             _hostEndPoint = RelayRemoteEndpoint;
             SendReliableToEndpoint(_hostEndPoint, "SYNC_CAPS|1");
-            SendReliableToEndpoint(_hostEndPoint, $"HELLO|{RoomCode}|{LocalPlayerName}|{LocalTeam}");
+            SendAdmissionHello();
         }
 
         private void ReceiveRelayMatchPacket(string text)
@@ -115,9 +116,11 @@ namespace CS2Prototype.Multiplayer
             if (!sender.Equals(RelayRemoteEndpoint) || _matchRelay?.IsJoined != true) return false;
             if (cmd == "SYNC_CAPS") return !IsJoined && parts.Length == 2 && parts[1] == "1" && (IsHost || IsClient);
             if (!IsHost)
-                return IsClient && (IsJoined ? cmd != "WELCOME" && !cmd.StartsWith("EAC_", StringComparison.Ordinal) : cmd is "WELCOME" or "REJECT");
+                return IsClient && (IsJoined ? cmd != "WELCOME" && !cmd.StartsWith("EAC_", StringComparison.Ordinal) :
+                    cmd is "WELCOME" or "REJECT" or "ROOM_RULES" or "ROOM_OFFER" or "ROOM_SEAT");
             if (!IsJoined)
-                return cmd == "HELLO" && parts.Length == 4 && string.Equals(parts[1], RoomCode, StringComparison.OrdinalIgnoreCase) && parts[2].Length <= 48;
+                return cmd == "HELLO" && (parts.Length == 4 || parts.Length == 6) &&
+                    string.Equals(parts[1], RoomCode, StringComparison.OrdinalIgnoreCase) && parts[2].Length <= 48;
             switch (cmd)
             {
                 case "UTIL_REQ":
@@ -132,6 +135,16 @@ namespace CS2Prototype.Multiplayer
                         && claimed == GetPeerIdByEndpoint(sender);
                 case "KILL":
                 case "BOMB_PLANT_REQ":
+                    return true;
+                case "ROOM_LOADED":
+                case "ROOM_READY":
+                case "ROOM_TEAM":
+                case "ACTOR_POSE":
+                case "SHOT_REQ":
+                case "EQUIP_REQ":
+                case "BUY_REQ":
+                case "RELOAD_REQ":
+                case "PING_CONTEXT_REQ":
                     return true;
                 default:
                     return false;

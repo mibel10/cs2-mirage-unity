@@ -198,6 +198,12 @@ namespace CS2Prototype.Core
             IsDefusing=holding;DefuseProgress=holding?Mathf.Clamp01(progress):0;
         }
 
+        internal void ApplyHostClock(float remaining)
+        {
+            if (isAuthoritative || !float.IsFinite(remaining) || remaining < 0 || remaining > fuseDuration) return;
+            TimeRemaining = remaining;
+        }
+
         private void HandleDefuseAudioCue(bool started)
         {
             Camera cam = Camera.main;

@@ -103,6 +103,29 @@ namespace CS2Prototype.Player
         }
         public bool IsCrouching { get; private set; }
         public bool IsWalking { get; private set; }
+        public float PracticeViewPitch => _cameraPitch;
+        public float AccuracySpeedLimit => AccuracySpeedThreshold(runSpeed * _weaponSpeedMultiplier);
+
+        // Only the offline practice owner can restore a saved view/capsule pose.
+        public bool RestorePracticePose(GameManager context, Vector3 feet, float yaw, float pitch, bool crouched)
+        {
+            if (context == null || !context.CanUsePracticeTools || _cc == null || !PracticeSessionRules.Bounded(feet) ||
+                !PracticeSessionRules.Finite(yaw) || !PracticeSessionRules.Finite(pitch)) return false;
+            TeleportTo(feet, Quaternion.Euler(0f, yaw, 0f));
+            IsCrouching = crouched;
+            IsWalking = false;
+            _cameraPitch = Mathf.Clamp(pitch, -maxLookAngle, maxLookAngle);
+            _cc.height = crouched ? crouchHeight : standingHeight;
+            _cc.center = new Vector3(_cc.center.x, _capsuleFootOffset + _cc.height * .5f, _cc.center.z);
+            if (cameraTransform != null)
+            {
+                var p = cameraTransform.localPosition;
+                p.y = crouched ? crouchCamY : standingCamY;
+                cameraTransform.localPosition = p;
+                cameraTransform.localRotation = Quaternion.Euler(_cameraPitch, 0f, 0f);
+            }
+            return true;
+        }
 
         public float MovementInaccuracyFactor
         {
@@ -332,7 +355,7 @@ namespace CS2Prototype.Player
         }
 
         private bool LadderAvailable => _trainingLadder != null && _trainingLadder.isActiveAndEnabled &&
-            _ladderGame != null && _ladderGame.IsTrainingMode && !_ladderGame.IsOnlineMatch;
+            _ladderGame != null && _ladderGame.IsOfflinePractice;
 
         internal void SetTrainingLadder(TrainingLadder ladder, GameManager mode)
         {

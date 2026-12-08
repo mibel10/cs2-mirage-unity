@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using CS2Prototype.Multiplayer;
+using CS2Prototype.Core;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
@@ -16,6 +17,7 @@ namespace CS2Prototype.UI.UGS
         private Text _status, _visibilityText, _selected, _map, _createLabel;
         private InputField _title;
         private Button _create, _confirm, _refresh, _pageNext, _pagePrev, _back, _mapButton, _visibilityButton;
+        private Button _presetButton;
         private GameObject _previousFocus;
         private readonly List<Selectable> _navigation = new List<Selectable>(15);
         private string _lastMapName;
@@ -25,6 +27,7 @@ namespace CS2Prototype.UI.UGS
         private MirageRoomDirectory.Page _data;
         private MirageRoomDirectory.Room _room;
         private bool _visiblePublicly = true;
+        private RoomPreset _preset = RoomPreset.Competitive;
         private int _visibleGeneration, _pageIndex;
         private double _queryCooldown;
         private bool _queryRunning, _ownsAttempt;
@@ -128,6 +131,7 @@ namespace CS2Prototype.UI.UGS
                 _visibilityText.text = _visiblePublicly ? "VISIBILIDADE: PÚBLICA" : "VISIBILIDADE: SÓ POR CONVITE";
             });
             _visibilityText = _visibilityButton.GetComponentInChildren<Text>();
+            _presetButton = Btn("PRESET: COMPETITIVE", 0.64f, 0.24f, 0.97f, 0.33f, CyclePreset);
             _create = Btn("CRIAR SALA · ATÉ 10", 0.64f, 0.35f, 0.97f, 0.44f, Create);
             _createLabel = _create.GetComponentInChildren<Text>();
             _selected = Label("Selecione uma sala para ver os detalhes.", 16, 0.64f, 0.13f, 0.97f, 0.32f);
@@ -167,7 +171,7 @@ namespace CS2Prototype.UI.UGS
             _navigation.Add(_back);
             foreach (var row in _rows) Add(row);
             Add(_refresh); Add(_pagePrev); Add(_pageNext);
-            Add(_title); Add(_mapButton); Add(_visibilityButton); Add(_create); Add(_confirm);
+            Add(_title); Add(_mapButton); Add(_visibilityButton); Add(_presetButton); Add(_create); Add(_confirm);
             for (int i = 0; i < _navigation.Count; i++)
             {
                 var view = _navigation[i];
@@ -197,7 +201,7 @@ namespace CS2Prototype.UI.UGS
                 _ownsAttempt = false;
                 return;
             }
-            _ownsAttempt = net.CreateCustomRoom(_title.text, _visiblePublicly, _name(), _team(), _mapId());
+            _ownsAttempt = net.CreateCustomRoom(_title.text, _visiblePublicly, _name(), _team(), _mapId(), RoomRules.ForPreset(_preset, _mapId()));
         }
 
         private void Join()
@@ -214,8 +218,14 @@ namespace CS2Prototype.UI.UGS
         {
             if (_data == null || row >= _data.Rooms.Count) return;
             _room = _data.Rooms[row];
-            _selected.text = Escape(_room.Name) + "\n" + Escape(_room.Map) + " · Defuse\n" +
+            _selected.text = Escape(_room.Name) + "\n" + Escape(_room.Map) + "\n" + (_room.Rules?.Summary ?? "Regras indisponíveis") + "\n" +
                 _room.Players + "/" + _room.MaxPlayers + (_room.Locked ? " · sem vaga / fechada" : " · aberta");
+        }
+
+        private void CyclePreset()
+        {
+            _preset = (RoomPreset)(((int)_preset + 1) % 4);
+            if (_presetButton != null) _presetButton.GetComponentInChildren<Text>().text = "PRESET: " + _preset.ToString().ToUpperInvariant();
         }
 
         private void RefreshRows()

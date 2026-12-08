@@ -107,6 +107,8 @@ namespace CS2Prototype.UI
         private GameManager _radarGame;
         private MapDefinition _shownMap;
         private MirageRadarPlan _radarPlan;
+        private RadarCalloutLabels _radarCallouts;
+        private Text _currentCallout;
         private Text _radarLabel, _radarA, _radarB, _objectiveIcon, _netPanel;
         private int _shownDeck = int.MinValue;
         private float _nextNetworkRead;
@@ -123,7 +125,9 @@ namespace CS2Prototype.UI
             GameSettingsManager.OnSettingsChanged += ApplyVisualSettings;
             ApplyVisualSettings();
             InitializeVoiceChatIntegration();
-            gameObject.AddComponent<MirageHudExtras>().Bind(this);
+            var extras = GetComponent<MirageHudExtras>();
+            if (extras == null) extras = gameObject.AddComponent<MirageHudExtras>();
+            extras.Bind(this);
             PrepareCompetitiveHud();
         }
 
@@ -134,9 +138,10 @@ namespace CS2Prototype.UI
 
         public void ApplyVisualSettings()
         {
+            CrosshairProfile profile = GameSettingsManager.CurrentCrosshairProfile;
             Color col = GameSettingsManager.CurrentCrosshairColor;
-            float size = GameSettingsManager.CrosshairSize;
-            float thick = GameSettingsManager.CrosshairThickness;
+            float size = profile.Size;
+            float thick = profile.Thickness;
 
             ApplyCrosshairBar(crosshairTop, new Vector2(thick, size), col);
             ApplyCrosshairBar(crosshairBottom, new Vector2(thick, size), col);
@@ -145,7 +150,7 @@ namespace CS2Prototype.UI
 
             if (crosshairDot != null)
             {
-                crosshairDot.gameObject.SetActive(GameSettingsManager.CrosshairDot);
+                crosshairDot.gameObject.SetActive(profile.Dot);
                 crosshairDot.sizeDelta = new Vector2(thick + 1f, thick + 1f);
                 Image img = crosshairDot.GetComponent<Image>();
                 if (img != null) img.color = col;
@@ -504,10 +509,7 @@ namespace CS2Prototype.UI
             if (crosshairRoot != null) crosshairRoot.SetActive(visible);
             if (!visible) return;
 
-            float baseGap = GameSettingsManager.CrosshairGap + (GameSettingsManager.CrosshairSize * 0.5f);
-            float finalGap = GameSettingsManager.CrosshairDynamic
-                ? baseGap + Mathf.Max(0f, dynamicGapPx - 6f)
-                : baseGap;
+            float finalGap = GameSettingsManager.CurrentCrosshairProfile.BarOffset(dynamicGapPx);
 
             if (crosshairTop != null) crosshairTop.anchoredPosition = new Vector2(0f, finalGap);
             if (crosshairBottom != null) crosshairBottom.anchoredPosition = new Vector2(0f, -finalGap);
@@ -702,6 +704,9 @@ namespace CS2Prototype.UI
             _radarPlan.raycastTarget = false;
 
             Font font = _radarLabel != null ? _radarLabel.font : healthText?.font;
+            _radarCallouts = new RadarCalloutLabels(radarContainer, font);
+            _currentCallout = MirageHudExtras.AddLabel(radarContainer, "Local callout", font, 13,
+                new Vector2(.5f, 0), new Vector2(0, -13), new Vector2(240, 24), TextAnchor.MiddleCenter);
             var center = new Vector2(.5f, .5f);
             _radarA = MirageHudExtras.AddLabel(radarContainer, "Objetivo A", font, 14, center,
                 Vector2.zero, new Vector2(22f, 19f), TextAnchor.MiddleCenter);
@@ -721,7 +726,7 @@ namespace CS2Prototype.UI
             }
 
             _netPanel = MirageHudExtras.AddLabel(radarContainer, "Diagnóstico de conexão", font, 13,
-                new Vector2(0f, 0f), new Vector2(114f, -27f), new Vector2(228f, 43f), TextAnchor.MiddleLeft);
+                new Vector2(0f, 0f), new Vector2(114f, -49f), new Vector2(228f, 43f), TextAnchor.MiddleLeft);
             _netPanel.color = new Color32(196, 232, 251, 255);
             _netPanel.gameObject.SetActive(false);
             var outline = _netPanel.gameObject.AddComponent<Outline>();
@@ -761,6 +766,14 @@ namespace CS2Prototype.UI
             }
             int deck = _playerTransform != null && _radarPlan != null
                 ? _radarPlan.SetDeck(_playerTransform.position) : 0;
+            if (_radarPlan != null) _radarPlan.SetView(GameSettingsManager.RadarZoom,
+                _playerTransform != null ? _playerTransform.position : Vector3.zero);
+            if (_currentCallout != null)
+            {
+                bool showCallout = GameSettingsManager.RadarCalloutsEnabled && map != null && _playerTransform != null;
+                _currentCallout.gameObject.SetActive(showCallout);
+                if (showCallout) _currentCallout.text = MapCallouts.Resolve(map.mapId, _playerTransform.position);
+            }
             if (deck != _shownDeck && _radarLabel != null)
             {
                 _shownDeck = deck;
@@ -772,6 +785,7 @@ namespace CS2Prototype.UI
             float halfH = Mathf.Max(0f, (radarContainer.rect.height * .5f) - 14f);
             UpdateSiteLabel(_radarA, map?.bombSiteA, deck, halfW, halfH);
             UpdateSiteLabel(_radarB, map?.bombSiteB, deck, halfW, halfH);
+            _radarCallouts?.Refresh(map, _radarPlan, deck, _playerTransform != null ? _playerTransform.position : Vector3.zero);
             EnsureRadarCapacity();
             if (radarPlayerArrow != null && _playerTransform != null)
             {
@@ -787,7 +801,8 @@ namespace CS2Prototype.UI
                     _playerTransform != null && (_playerTransform.position - dropped).sqrMagnitude <= 18f * 18f &&
                     !Physics.Linecast(_playerTransform.position + Vector3.up * 1.4f, dropped + Vector3.up * .35f,
                         Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                radarBombIcon.gameObject.SetActive(planted || loose);
+                bool inside = (planted || loose) && (_radarPlan == null || _radarPlan.Contains(planted ? bomb.transform.position : dropped, 8));
+                radarBombIcon.gameObject.SetActive(inside);
                 if (planted || loose)
                 {
                     radarBombIcon.anchoredPosition = WorldToRadarPos(planted ? bomb.transform.position : dropped, halfW, halfH);
@@ -825,7 +840,10 @@ namespace CS2Prototype.UI
         private void UpdateSiteLabel(Text label, Transform site, int deck, float halfW, float halfH)
         {
             if (label == null) return;
-            label.gameObject.SetActive(site != null);
+            bool stacked = _shownMap != null && _shownMap.mapId == "reactor";
+            bool rightFloor = site == null || _radarPlan == null || deck == _radarPlan.FloorFor(site.position);
+            label.gameObject.SetActive(site != null && (!stacked || rightFloor) &&
+                (_radarPlan == null || _radarPlan.Contains(site.position, 12)));
             if (site == null) return;
             label.rectTransform.anchoredPosition = WorldToRadarPos(site.position, halfW, halfH);
             label.color = new Color32(255, 218, 140, _radarPlan != null && deck != _radarPlan.FloorFor(site.position)
@@ -835,7 +853,9 @@ namespace CS2Prototype.UI
         private void PlaceRadarDot(RectTransform dot, Vector3 point, int deck, float halfW, float halfH)
         {
             if (dot == null) return;
-            dot.gameObject.SetActive(true);
+            bool visible = _radarPlan == null || _radarPlan.Contains(point, 5);
+            dot.gameObject.SetActive(visible);
+            if (!visible) return;
             dot.anchoredPosition = WorldToRadarPos(point, halfW, halfH);
             int floor = _radarPlan != null ? _radarPlan.FloorFor(point) - deck : 0;
             dot.localRotation = Quaternion.Euler(0, 0, floor == 0 ? 0 : 45);
@@ -862,6 +882,7 @@ namespace CS2Prototype.UI
 
         private Vector2 WorldToRadarPos(Vector3 worldPos, float halfW, float halfH)
         {
+            if (_radarPlan != null) return _radarPlan.ProjectTo(radarContainer, worldPos);
             MapDefinition map = _radarGame != null ? _radarGame.ActiveMap : null;
             Rect bounds = map != null ? map.RadarWorldBounds : new Rect(-42f, -40f, 84f, 80f);
             float nx = Mathf.InverseLerp(bounds.xMin, bounds.xMax, worldPos.x) * 2f - 1f;

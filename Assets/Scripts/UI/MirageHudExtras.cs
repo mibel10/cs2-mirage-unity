@@ -51,6 +51,9 @@ namespace CS2Prototype.UI
             _layer.anchorMax = Vector2.one;
             _layer.offsetMin = _layer.offsetMax = Vector2.zero;
             Font font = hud.healthText != null ? hud.healthText.font : null;
+            var collector = MatchReviewCollector.Install(_game);
+            var menu = FindFirstObjectByType<MainMenuController>(FindObjectsInactive.Include);
+            MatchReviewPanel.Install(menu, font)?.BindCollector(collector);
             _utilities = AddLabel(_layer, "UtilitySlots", font, 15, new Vector2(1, 0), new Vector2(-300, 110), new Vector2(560, 63), TextAnchor.MiddleRight);
             _utilities.color=UtilityBase;
             _recapPanel=new GameObject("Painel de eliminação",typeof(RectTransform),typeof(Image),typeof(CanvasGroup)).GetComponent<CanvasGroup>();
@@ -136,7 +139,8 @@ namespace CS2Prototype.UI
         {
             if (_health == null || _health.IsDead || !isActiveAndEnabled || (health <= 0f && armor <= 0f)) return;
             if (target == _health) { _taken += health; _takenHits++; }
-            else if (string.Equals(attacker, "Você", StringComparison.Ordinal))
+            else if (string.Equals(attacker, "Você", StringComparison.Ordinal) ||
+                (_pawn != null && string.Equals(attacker, _pawn.gameObject.name, StringComparison.Ordinal)))
             {
                 _given += health;
                 _givenHits++;
@@ -158,9 +162,10 @@ namespace CS2Prototype.UI
             if (_recap == null) return;
             _recapUntil = Time.unscaledTime + 8f;
             _recapSummary = $"ELIMINADO POR {Plain(attacker, 24)}  ·  {Plain(weapon, 22)}\n" +
-                            $"DANO RECEBIDO  {_taken:F0} PV  /  {_takenHits} acertos\n";
+                            $"DANO RECEBIDO  {_taken:F0} PV  /  {_takenHits} aplicações\n";
             RefreshDeathRecap();
-            _recapPanel.alpha=0f;
+            _recap.gameObject.SetActive(true);
+            _recapPanel.alpha=1f;
             _recapPanel.gameObject.SetActive(true);
         }
 
@@ -170,9 +175,9 @@ namespace CS2Prototype.UI
             bool online = (_game != null && _game.IsOnlineMatch) || (net != null && net.IsOnlineActive);
             string outgoing = online
                 ? (_confirmedHits > 0
-                    ? $"DANO CAUSADO CONFIRMADO  {_confirmedGiven:F1} PV  /  {_confirmedHits} acertos"
+                    ? $"DANO CAUSADO CONFIRMADO  {_confirmedGiven:F1} PV  /  {_confirmedHits} recibos"
                     : "DANO CAUSADO · NÃO CONFIRMADO PELA REDE")
-                : $"DANO CAUSADO  {_given:F0} PV  /  {_givenHits} acertos";
+                : $"DANO CAUSADO  {_given:F0} PV  /  {_givenHits} aplicações";
             _recap.text = _recapSummary + outgoing;
         }
 
@@ -181,7 +186,8 @@ namespace CS2Prototype.UI
             _given = _taken = _confirmedGiven = 0f;
             _givenHits = _takenHits = _confirmedHits = 0;
             _recapSummary = null;
-            if (_recapPanel != null) _recapPanel.gameObject.SetActive(false);
+            if (_recapPanel != null) { _recapPanel.alpha = 0f; _recapPanel.gameObject.SetActive(false); }
+            if (_recap != null) _recap.gameObject.SetActive(true);
         }
 
         private void OnDisable()
@@ -202,8 +208,8 @@ namespace CS2Prototype.UI
                 SetInventory(_thrower != null ? _thrower.inventory : null);
             }
 
-            if (_recap != null && _recap.gameObject.activeSelf && Time.unscaledTime >= _recapUntil)
-                _recap.gameObject.SetActive(false);
+            if (_recapPanel != null && _recapPanel.gameObject.activeSelf && Time.unscaledTime >= _recapUntil)
+            { _recapPanel.alpha = 0f; _recapPanel.gameObject.SetActive(false); }
             UpdateFriends();
         }
 

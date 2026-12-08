@@ -232,6 +232,8 @@ namespace CS2Prototype.Multiplayer
                 return true;
             }
             if (cmd == "REJECT") return false;
+            if (cmd == "ROOM_RULES" || cmd == "ROOM_OFFER" || cmd == "ROOM_SEAT" || cmd == "ROOM_ACTOR" || cmd == "ROOM_MATCH")
+                return !_eacHelloSent || _eac?.ClientReady != true || _eacFailure != null;
             if (cmd == "WELCOME")
                 return !_eacHelloSent || _eac?.ClientReady != true || parts.Length != 7 ||
                     parts[5] != "EAC" || parts[6] != _eacClientNonce || IsJoined;

@@ -45,6 +45,15 @@ namespace CS2Prototype.Core
             {
                 if (!_matchSessionRunning) return LocalRoundPhase.Idle;
                 if (HoldForProtectedReconnect) return LocalRoundPhase.ProtectedHold;
+                if (CustomRoomOwnsMatch)
+                    return CustomRoomPhase switch
+                    {
+                        RoomMatchPhase.Freeze => LocalRoundPhase.BuyFreeze,
+                        RoomMatchPhase.Live => LocalRoundPhase.Live,
+                        RoomMatchPhase.PostRound => LocalRoundPhase.PostRound,
+                        RoomMatchPhase.MatchOver => LocalRoundPhase.MatchOver,
+                        _ => LocalRoundPhase.Idle
+                    };
                 if (IsTrainingMode || (IsOnlineMatch && _onlineIsWarmup && _roundActive)) return LocalRoundPhase.Warmup;
                 if (IsOnlineMatch)
                 {
@@ -120,11 +129,14 @@ namespace CS2Prototype.Core
             {
                 if (!IsOnlineMatch) return true;
                 var net = OnlineMultiplayerManager.Instance;
+                if (net?.HasRoomRuntime == true) return false;
                 return net != null && net.IsOnlineActive && net.SupportsHostGameplaySync && net.IsHost;
             }
         }
 
-        public bool CanPlayerFire => Alive && !_objectiveBusy && (CurrentRoundPhase is LocalRoundPhase.Warmup or LocalRoundPhase.Live);
+        public bool CanPlayerFire => Alive && !_objectiveBusy &&
+            (!IsTrainingMode || (IsOfflinePractice && !PracticePanelOpen)) &&
+            (CurrentRoundPhase is LocalRoundPhase.Warmup or LocalRoundPhase.Live);
         public float BuySecondsRemaining => !Alive || HoldForProtectedReconnect || (IsOnlineMatch && _onlineRoundEnded) ? 0f :
             IsFreeBuyMode ? float.PositiveInfinity : Mathf.Max(0f, _buyEndsAt - Time.time);
         public bool CanBuyEquipment => BuySecondsRemaining > 0f && InBuyZone;
@@ -223,6 +235,8 @@ namespace CS2Prototype.Core
         private bool PurchaseWeapon(WeaponId id)
         {
             if (!CanBuyEquipment || _weaponController == null) return false;
+            var net = OnlineMultiplayerManager.Instance;
+            if (IsOnlineMatch && net?.HasRoomRuntime == true) return net.RequestRoomPurchase(id);
             WeaponDefinition def = WeaponDatabase.GetDefinition(id);
             if (def == null || def.isMelee || def.price <= 0) return false;
             bool empty = !_weaponController.HasWeaponInSlot(def.slot);
@@ -253,6 +267,8 @@ namespace CS2Prototype.Core
         private bool PurchaseArmor(bool body, bool helmet)
         {
             if (!CanBuyEquipment) return false;
+            var net = OnlineMultiplayerManager.Instance;
+            if (IsOnlineMatch && net?.HasRoomRuntime == true) return net.RequestRoomArmor(body, helmet);
             var current = PlayerArmor ?? new ArmorSystem();
             bool buyBody = body && current.NeedsBodyArmor;
             bool buyHelmet = helmet && current.NeedsHelmet;

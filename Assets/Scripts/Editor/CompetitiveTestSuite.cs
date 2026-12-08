@@ -36,22 +36,25 @@ public static class CompetitiveTestSuite
     [MenuItem("CS2 Prototype/Run Automated Competitive Tests")]
     public static void RunAllTests()
     {
-        _passed = 0;
-        _failed = 0;
-
-        Debug.Log("=== [CompetitiveTestSuite] STARTING AUTOMATED TESTS ===");
-
-        TestMr12HalftimeOvertimeAndDuplicateProtection();
-        TestCompetitiveEloRankingAndDuplicateProtection();
-        TestNetworkTelemetryAndInviteCodeParsing();
-        TestWeaponGunplayMathAndGraphicProfiles();
-        TestSceneIntegrityAndProbes();
-        TestNewFeatureSystems();
-
-        Debug.Log($"=== [CompetitiveTestSuite] FINISHED: {_passed} PASSED, {_failed} FAILED ===");
-        if (_failed > 0)
+        using (CompetitiveRankManager.BeginIsolatedTesting())
         {
-            throw new Exception($"CompetitiveTestSuite failed with {_failed} failed assertions.");
+            _passed = 0;
+            _failed = 0;
+
+            Debug.Log("=== [CompetitiveTestSuite] STARTING AUTOMATED TESTS ===");
+
+            TestMr12HalftimeOvertimeAndDuplicateProtection();
+            TestCompetitiveEloRankingAndDuplicateProtection();
+            TestNetworkTelemetryAndInviteCodeParsing();
+            TestWeaponGunplayMathAndGraphicProfiles();
+            TestSceneIntegrityAndProbes();
+            TestNewFeatureSystems();
+
+            Debug.Log($"=== [CompetitiveTestSuite] FINISHED: {_passed} PASSED, {_failed} FAILED ===");
+            if (_failed > 0)
+            {
+                throw new Exception($"CompetitiveTestSuite failed with {_failed} failed assertions.");
+            }
         }
     }
 

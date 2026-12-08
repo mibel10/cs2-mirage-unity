@@ -191,7 +191,7 @@ namespace CS2Prototype.Multiplayer
                         if (gm != null)
                         {
                             gm.SelectMapById(map);
-                            gm.StartOnlineMatch("CT");
+                            _mainThreadActions.Enqueue(NotifyRoomGameplayReady); // After all scene Start methods.
                         }
                     };
                     StartHostAsync("DedicatedHost", "CT", map);
@@ -263,7 +263,9 @@ namespace CS2Prototype.Multiplayer
             LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Host" : Sanitize(playerName.Trim());
             LocalTeam = team == "T" ? "T" : "CT";
             CurrentMapId = string.IsNullOrWhiteSpace(mapId) ? "mirage" : Sanitize(mapId.Trim().ToLowerInvariant());
-            LocalPeerId = 1;
+            LocalPeerId = 0;
+            LocalTeam = "SERVER";
+            ConfigureHostRoom();
             LocalOnlineKills = LocalOnlineDeaths = 0;
             IsConnecting = true;
             Telemetry.Reset();
@@ -341,6 +343,7 @@ namespace CS2Prototype.Multiplayer
         {
             _sessionGeneration++;
             _running = false;
+            ResetRoomRuntime();
             ResetProtectedResume();
             CloseRelayMatch();
             CloseOpenRelayBridge();
@@ -505,7 +508,9 @@ namespace CS2Prototype.Multiplayer
                 }
             }
 
+            if (HasRoomRuntime) TickRoomRuntime();
             if (!IsOnlineActive) return;
+            if (HasRoomRuntime) return; // v4 poses never contain client-owned HP, kills or balances.
 
             // Broadcast local player transform/health at configurable tickrate (25..64 Hz) with delta compression
             _stateSendTimer -= Time.deltaTime;
@@ -551,6 +556,13 @@ namespace CS2Prototype.Multiplayer
 
         public void SendHitToRemote(int targetPeerId, float damage, string weaponName, bool isHeadshot)
         {
+            // Firearm outcomes are computed by the host from SHOT_REQ, never from this report.
+            // Existing knife code calls this API without SendShootSound: translate to melee intent.
+            if (HasRoomRuntime)
+            {
+                SubmitRoomMeleeIntent(damage >= 90f);
+                return;
+            }
             if (!IsOnlineActive) return;
             string msg = string.Format(CultureInfo.InvariantCulture,
                 "HIT|{0}|{1}|{2:0.0}|{3}|{4}|{5}",
@@ -560,6 +572,7 @@ namespace CS2Prototype.Multiplayer
 
         public void SendShootSound(Vector3 origin, SoundType soundType)
         {
+            if (HasRoomRuntime) { SubmitRoomShotIntent(false, false); return; }
             if (!IsOnlineActive) return;
             string msg = string.Format(CultureInfo.InvariantCulture,
                 "SHOOT|{0}|{1:0.0}|{2:0.0}|{3:0.0}|{4}",
@@ -639,6 +652,7 @@ namespace CS2Prototype.Multiplayer
 
         public void BroadcastRoundStart(int roundNum, int ctScore, int tScore, float freezeSecs, float roundSecs, int bombCarrierPeerId, bool isWarmup)
         {
+            if (HasRoomRuntime) return;
             if (!IsHost) return;
             StoreReconnectSnapshot(roundNum, ctScore, tScore, roundSecs, isFreeze: false, isWarmup, bombCarrierPeerId, false, Vector3.zero, "", 0f);
             string msg = string.Format(CultureInfo.InvariantCulture,
@@ -649,6 +663,7 @@ namespace CS2Prototype.Multiplayer
 
         public void SendRoundSyncToPeer(int targetPeerId, int roundNum, int ctScore, int tScore, float timeRem, bool isFreeze, bool isWarmup, int bombCarrierPeerId, bool bombPlanted, Vector3 bombPos, string bombSite, float bombTimeRem)
         {
+            if (HasRoomRuntime) return;
             if (!IsHost) return;
             IPEndPoint ep = null;
             lock (_netLock)
@@ -669,6 +684,7 @@ namespace CS2Prototype.Multiplayer
 
         public void BroadcastRoundEnd(bool ctWon, int ctScore, int tScore, string bannerMsg)
         {
+            if (HasRoomRuntime) return;
             if (!IsHost) return;
             string msg = $"ROUND_END|{(ctWon ? 1 : 0)}|{ctScore}|{tScore}|{Sanitize(bannerMsg)}";
             BroadcastReliableFromHost(msg, -1);
@@ -705,7 +721,7 @@ namespace CS2Prototype.Multiplayer
             List<PeerInfo> existingPeers = new List<PeerInfo>();
             lock (_netLock)
             {
-                if (_hostPeers.Count + _openReservations.Count + 1 >= MaxPlayers)
+                if (_roomRules == null || _hostPeers.Count + _openReservations.Count + (IsDedicatedServer ? 0 : 1) >= _roomRules.Capacity)
                 {
                     SendReliableToEndpoint(sender, "REJECT|A sala está cheia (máx. 10 jogadores).");
                     return false;
@@ -719,6 +735,10 @@ namespace CS2Prototype.Multiplayer
                 else
                 {
                     assignedId = reservedOpenPeer != null ? reservedOpenPeer.peerId : _nextPeerId++;
+                    _roomActors.TryGetValue(assignedId, out var reservedActor);
+                    var actor = AddRoomActor(assignedId, pName, pTeam, reservedActor);
+                    if (actor == null) { SendReliableToEndpoint(sender, "REJECT|Não há vaga nas equipes."); return false; }
+                    pTeam = actor.State.team;
                     PeerInfo info = reservedOpenPeer ?? new PeerInfo
                     {
                         peerId = assignedId,
@@ -739,6 +759,8 @@ namespace CS2Prototype.Multiplayer
             // Welcome new peer and send existing roster + active mapId
             if (openTicket) welcomeSuffix = IssueOpenTicket(assignedId, reservedOpenPeer != null);
             SendReliableToEndpoint(sender, $"WELCOME|{assignedId}|{Sanitize(LocalPlayerName)}|{LocalTeam}|{Sanitize(CurrentMapId)}{welcomeSuffix}");
+            SendReliableToEndpoint(sender, RulesPacket);
+            SendReliableToEndpoint(sender, $"ROOM_SEAT|{pTeam}|{_roomActors[assignedId].State.slot}");
             for (int i = 0; i < existingPeers.Count; i++)
             {
                 PeerInfo ex = existingPeers[i];
@@ -750,14 +772,18 @@ namespace CS2Prototype.Multiplayer
             if (reservedOpenPeer != null && RemotePlayers.TryGetValue(assignedId, out var reservedAvatar) && reservedAvatar != null)
             {
                 reservedAvatar.gameObject.SetActive(true);
-                OnPeerJoined?.Invoke(assignedId, pName, pTeam);
+                if (!HasRoomRuntime) OnPeerJoined?.Invoke(assignedId, pName, pTeam);
             }
             else HandleJoinLocal(assignedId, pName, pTeam);
+            _offerTimes.Remove(sender.ToString());
+            PublishActor(_roomActors[assignedId]);
+            SendRoomSnapshot(sender);
             return true;
         }
 
         private void ProcessPacket(IPEndPoint sender, string packet)
         {
+            if (sender == null || string.IsNullOrEmpty(packet) || packet.Length > 16384) return;
             string[] p = packet.Split('|');
             if (p.Length < 2) return;
             string cmd = p[0];
@@ -767,6 +793,9 @@ namespace CS2Prototype.Multiplayer
                 if (HandleProtectionPacket(sender, p, cmd)) return;
             }
             else if (_sessionPool == MirageMatchPool.Protected ? !AllowRelayMatchPacket(sender,p,cmd) : !AllowOpenRelayPacket(sender,p,cmd)) return;
+            if (ReadRoomRuntimePacket(sender, p, cmd)) return;
+            if (ReadRoomAuthorityPacket(sender, p, cmd)) return;
+            if (ReadContextPingPacket(sender, p, cmd)) return;
             if (ReadHostGameplayPacket(sender, p, cmd)) return;
             if (ReadOnlineC4Packet(sender, p, cmd)) return;
 
@@ -795,7 +824,12 @@ namespace CS2Prototype.Multiplayer
                             if (_relayGameplayPeerCapable)
                                 SendReliableToEndpoint(sender,"SYNC_CAPS|1");
                         }
-                        bool tickets = _matchRelay?.IsOpenMatchBridge == true && p.Length == 6 && p[4] == OpenTicketCapability;
+                        bool tickets = _matchRelay?.IsOpenMatchBridge == true && p.Length == 8 && p[4] == OpenTicketCapability;
+                        string hash = tickets ? p[7] : p.Length == 6 ? p[5] : "";
+                        string version = tickets ? p[6] : p.Length == 6 ? p[4] : "";
+                        if (version != RoomRules.Protocol.ToString(CultureInfo.InvariantCulture))
+                        { SendReliableToEndpoint(sender, "REJECT|Atualize o jogo. Protocolo de sala incompatível."); return; }
+                        if (!OfferOrValidateJoin(sender, pName, pTeam, tickets ? p[5] : "", hash)) return;
                         if (tickets && p[5].Length > 0) TryResumeOpenGuest(sender, p[5]);
                         else AdmitPeer(sender, pName, pTeam, openTicket: tickets);
                     }
@@ -824,8 +858,9 @@ namespace CS2Prototype.Multiplayer
                         IsConnecting = false;
                         _reconnectAttempts = 0;
                         CompleteOpenRelayJoin();
-                        HandleJoinLocal(1, p[2], p[3]);
-                        if (!ReadOpenWelcome(p) && !CompleteProtectedResume(p))
+                        if (p[3] != "SERVER") HandleJoinLocal(1, p[2], p[3]);
+                        bool resumed = ReadOpenWelcome(p) || CompleteProtectedResume(p);
+                        if (!resumed || HasRoomRuntime)
                         {
                             SetStatus("Conectado à sala!");
                             OnClientJoined?.Invoke();
@@ -986,6 +1021,7 @@ namespace CS2Prototype.Multiplayer
                     break;
 
                 case "ROUND_START":
+                    if (HasRoomRuntime) break;
                     if (IsClient && p.Length >= 8)
                     {
                         int rNum = ParseI(p[1]);
@@ -1000,6 +1036,7 @@ namespace CS2Prototype.Multiplayer
                     break;
 
                 case "ROUND_SYNC":
+                    if (HasRoomRuntime) break;
                     if (IsClient && p.Length >= 14)
                     {
                         int rNum = ParseI(p[1]);
@@ -1026,6 +1063,7 @@ namespace CS2Prototype.Multiplayer
                     break;
 
                 case "ROUND_END":
+                    if (HasRoomRuntime) break;
                     if (IsClient && p.Length >= 5)
                     {
                         bool ctWon = p[1] == "1";
@@ -1073,7 +1111,7 @@ namespace CS2Prototype.Multiplayer
                 Vector3 sp = team == "CT" ? new Vector3(16f, 0.15f, -31f) : new Vector3(16f, 0.15f, 31f);
                 RemotePlayers[peerId] = RemotePlayerAvatar.Spawn(peerId, name, team, sp);
                 _hud?.ShowWarningToast($"{name} ENTROU ({team})!", new Color(0.35f, 0.90f, 1f), 3f);
-                OnPeerJoined?.Invoke(peerId, name, team);
+                if (!HasRoomRuntime) OnPeerJoined?.Invoke(peerId, name, team);
             }
         }
 
@@ -1084,7 +1122,7 @@ namespace CS2Prototype.Multiplayer
                 _hud?.ShowWarningToast($"{leaving.playerName} SAIU DA PARTIDA", new Color(1f, 0.7f, 0.3f), 3f);
                 Destroy(leaving.gameObject);
                 RemotePlayers.Remove(peerId);
-                OnPeerLeft?.Invoke(peerId);
+                if (!HasRoomRuntime) OnPeerLeft?.Invoke(peerId);
             }
         }
 

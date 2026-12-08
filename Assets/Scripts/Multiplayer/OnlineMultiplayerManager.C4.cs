@@ -47,6 +47,7 @@ namespace CS2Prototype.Multiplayer
         {
             var gm = FindFirstObjectByType<GameManager>();
             if (gm == null || !gm.TryAcceptOnlineC4Plant(round, planter, site, out var pos)) return;
+            if (HasRoomRuntime) { gm.CustomRoomBombPlanted(pos, site, planter); return; }
             BroadcastReliableFromHost(FormattableString.Invariant(
                 $"BOMB_PLANTED|{pos.x:F2}|{pos.y:F2}|{pos.z:F2}|{site}|{planter}"));
             OnBombPlantedReceived?.Invoke(pos, site, planter);
