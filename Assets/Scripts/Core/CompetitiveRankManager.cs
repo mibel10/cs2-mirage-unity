@@ -203,22 +203,40 @@ namespace CS2Prototype.Core
 
         public static void Load()
         {
+            string path = SavePath;
             CompetitiveProfileData loaded = null;
             LastPersistenceError = null;
+            if (path != null)
+            {
+                bool primaryExists = File.Exists(path);
+                bool loadedPrimary = primaryExists && TryReadProfile(path, out loaded, out _);
+                if (!loadedPrimary && File.Exists(path + ".bak") &&
+                    TryReadProfile(path + ".bak", out loaded, out _))
+                    LastPersistenceError = "Perfil competitivo recuperado do backup.";
+                else if (primaryExists && !loadedPrimary)
+                    LastPersistenceError = "Não foi possível ler o perfil competitivo.";
+                else if (!primaryExists && File.Exists(path + ".bak"))
+                    LastPersistenceError = "Não foi possível ler o backup do perfil competitivo.";
+            }
+            _profile = NormalizeProfile(loaded);
+        }
+
+        private static bool TryReadProfile(string path, out CompetitiveProfileData loaded, out string error)
+        {
+            loaded = null;
+            error = null;
             try
             {
-                if (SavePath != null && File.Exists(SavePath))
-                {
-                    if (new FileInfo(SavePath).Length > 1024 * 1024) throw new InvalidDataException("Perfil excede 1 MiB.");
-                    string json = File.ReadAllText(SavePath);
-                    loaded = JsonUtility.FromJson<CompetitiveProfileData>(json);
-                    if (loaded == null) throw new InvalidDataException("Perfil vazio.");
-                }
+                if (new FileInfo(path).Length > 1024 * 1024) throw new InvalidDataException("Perfil excede 1 MiB.");
+                // JsonUtility pode aceitar {} como objeto. Exigir MMR identifica o formato
+                // sem quebrar arquivos legados em que as coleções ainda não existem.
+                var profile = new CompetitiveProfileData { mmr = int.MinValue };
+                JsonUtility.FromJsonOverwrite(File.ReadAllText(path), profile);
+                if (profile.mmr == int.MinValue) throw new InvalidDataException("Perfil sem MMR.");
+                loaded = profile;
+                return true;
             }
-            catch (Exception ex) { LastPersistenceError = ex.Message; }
-            // Loading never rewrites the source. The next atomic save preserves it as .bak,
-            // including an invalid/legacy original, instead of silently deleting recovery data.
-            _profile = NormalizeProfile(loaded);
+            catch (Exception ex) { error = ex.Message; return false; }
         }
 
         public static void Save()
@@ -233,8 +251,8 @@ namespace CS2Prototype.Core
                 File.WriteAllText(pending, json);
                 if (File.Exists(SavePath))
                 {
-                    File.Copy(SavePath, SavePath + ".bak", true);
-                    File.Replace(pending, SavePath, null);
+                    bool healthy = TryReadProfile(SavePath, out _, out _);
+                    File.Replace(pending, SavePath, healthy ? SavePath + ".bak" : null);
                 }
                 else File.Move(pending, SavePath);
                 LastPersistenceError = null;

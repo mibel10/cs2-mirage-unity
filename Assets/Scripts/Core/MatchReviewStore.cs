@@ -26,35 +26,72 @@ namespace CS2Prototype.Core
         public MatchReviewStore(string path) { _path = path; Load(); }
         public MatchReviewRecord Get(int index) => index >= 0 && index < _records.Count ? _records[index].Copy() : null;
 
-        public bool Add(MatchReviewRecord record, bool persist = true)
+        public bool Add(MatchReviewRecord record, bool persist = true) => Add(record, out _, persist);
+
+        internal bool Add(MatchReviewRecord record, out bool kept, bool persist = true)
         {
+            kept = false;
             if (!Valid(record)) return false;
             foreach (var existing in _records) if (existing.sessionId == record.sessionId) return false;
             _records.Insert(0, record.Copy());
+            kept = true;
             if (_records.Count > MaxRecords) _records.RemoveRange(MaxRecords, _records.Count - MaxRecords);
-            if (persist) Save();
-            return true;
+            // A gravação pode falhar sem descartar a revisão disponível nesta sessão.
+            return !persist || Save();
         }
 
         public void Load()
         {
             _records.Clear(); LastError = null;
-            if (_path == null || !File.Exists(_path)) return;
+            if (_path == null) return;
+            bool primaryExists = File.Exists(_path);
+            bool backupExists = File.Exists(_path + ".bak");
+            if (!primaryExists && !backupExists) return;
+            string warning = null;
+            bool primaryReadable = primaryExists && TryRead(_path, _records, out warning);
+            if (primaryReadable && warning == null) return;
+            if (!primaryExists) warning = "Histórico principal não encontrado.";
+            if (backupExists)
+            {
+                var recovered = new List<MatchReviewRecord>(MaxRecords);
+                if (TryRead(_path + ".bak", recovered, out string backupWarning) &&
+                    (!primaryReadable || backupWarning == null))
+                {
+                    if (primaryReadable)
+                    {
+                        // Mantém também as revisões legíveis mais recentes do principal.
+                        var ids = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (var record in _records) ids.Add(record.sessionId);
+                        foreach (var record in recovered)
+                            if (_records.Count < MaxRecords && ids.Add(record.sessionId)) _records.Add(record);
+                    }
+                    else _records.AddRange(recovered);
+                    LastError = "Histórico recuperado do backup.";
+                    return;
+                }
+            }
+            LastError = warning;
+        }
+
+        private static bool TryRead(string path, List<MatchReviewRecord> destination, out string warning)
+        {
+            warning = null;
             try
             {
-                if (new FileInfo(_path).Length > MaxFileBytes) throw new InvalidDataException("Histórico de revisão excede 2 MiB.");
-                var journal = JsonUtility.FromJson<Journal>(File.ReadAllText(_path));
+                if (new FileInfo(path).Length > MaxFileBytes) throw new InvalidDataException("Histórico de revisão excede 2 MiB.");
+                var journal = JsonUtility.FromJson<Journal>(File.ReadAllText(path));
                 if (journal == null || journal.version != MatchReviewRecord.SchemaVersion || journal.records == null)
                     throw new InvalidDataException("Versão de histórico indisponível.");
                 var ids = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var record in journal.records)
                 {
-                    if (_records.Count == MaxRecords) break;
-                    if (Valid(record) && ids.Add(record.sessionId)) _records.Add(record.Copy());
-                    else LastError = "Algumas sessões inválidas não foram carregadas; o arquivo original foi preservado.";
+                    if (destination.Count == MaxRecords) break;
+                    if (Valid(record) && ids.Add(record.sessionId)) destination.Add(record);
+                    else warning = "Algumas sessões inválidas não foram carregadas.";
                 }
+                return true;
             }
-            catch (Exception ex) { LastError = ex.Message; }
+            catch (Exception ex) { destination.Clear(); warning = ex.Message; return false; }
         }
 
         public bool Save()
@@ -70,8 +107,8 @@ namespace CS2Prototype.Core
                 File.WriteAllText(temporary, json);
                 if (File.Exists(_path))
                 {
-                    File.Copy(_path, _path + ".bak", true);
-                    File.Replace(temporary, _path, null);
+                    bool healthy = TryRead(_path, new List<MatchReviewRecord>(MaxRecords), out string warning) && warning == null;
+                    File.Replace(temporary, _path, healthy ? _path + ".bak" : null);
                 }
                 else File.Move(temporary, _path);
                 LastError = null;

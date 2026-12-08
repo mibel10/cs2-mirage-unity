@@ -202,7 +202,9 @@ namespace CS2Prototype.Core
 
         private void Publish(MatchReviewRecord record)
         {
-            _store.Add(record);
+            _store.Add(record, out bool kept);
+            if (!kept) return; // Inválido ou duplicado.
+            // Mesmo sem gravação, a revisão desta sessão continua disponível no painel.
             ReviewReady?.Invoke(record.Copy());
         }
         private void OnApplicationQuit() => Finish(MatchReviewEnd.ApplicationQuit, false);

@@ -182,7 +182,16 @@ public static class MatchReviewTests
             Check(File.Exists(reviewPath + ".bak"), "Atomic replace preserves recoverable previous journal");
             File.WriteAllText(reviewPath, "{broken-json");
             var bad = new MatchReviewStore(reviewPath);
-            Check(bad.Count == 0 && bad.LastError != null && File.ReadAllText(reviewPath) == "{broken-json", "Bad review JSON preserved, not overwritten during load");
+            Check(bad.Count == 1 && bad.Get(0).sessionId == "saved" && bad.LastError != null &&
+                File.ReadAllText(reviewPath) == "{broken-json", "Recover review backup without rewriting a corrupt primary on load");
+            string goodBackup = File.ReadAllText(reviewPath + ".bak");
+            Check(bad.Add(Completed("recovered")) && File.ReadAllText(reviewPath + ".bak") == goodBackup,
+                "Repair primary without promoting corrupt data over a healthy backup");
+            string unavailable = Path.Combine(directory, "not-a-directory");
+            File.WriteAllText(unavailable, "fixture");
+            var diskFailure = new MatchReviewStore(Path.Combine(unavailable, "reviews.json"));
+            Check(!diskFailure.Add(Completed("memory-only")) && diskFailure.Count == 1 && diskFailure.LastError != null,
+                "Add does not report disk success when review is kept only in memory");
 
             using (CompetitiveRankManager.BeginIsolatedTesting())
             {
@@ -213,7 +222,12 @@ public static class MatchReviewTests
                     Check(File.ReadAllText(profilePath + ".bak").Contains("null"), "Legacy original retained in backup on next save");
                     File.WriteAllText(profilePath, "not-json");
                     CompetitiveRankManager.Load();
-                    Check(CompetitiveRankManager.LastPersistenceError != null && File.ReadAllText(profilePath) == "not-json", "Invalid rank file not erased by load");
+                    Check(CompetitiveRankManager.LastPersistenceError != null && CompetitiveRankManager.Profile.mmr == 1400 &&
+                        File.ReadAllText(profilePath) == "not-json", "Recover rank without rewriting its invalid primary on load");
+                    string rankBackup = File.ReadAllText(profilePath + ".bak");
+                    CompetitiveRankManager.Save();
+                    Check(CompetitiveRankManager.LastPersistenceError == null &&
+                        File.ReadAllText(profilePath + ".bak") == rankBackup, "Rank repair preserves the valid backup");
                 }
                 Check(ReferenceEquals(sentinel, CompetitiveRankManager.Profile), "B08 file-isolated scope also restores sentinel memory");
             }
