@@ -47,7 +47,10 @@ namespace CS2Prototype.Audio
         UtilityFlash,
         UtilityIgnite,
         LadderStep,
-        LandStep
+        LandStep,
+        TensionPulse,
+        TensionTick,
+        TensionDrone
     }
 
     /// <summary>
@@ -76,6 +79,14 @@ namespace CS2Prototype.Audio
         private AudioSource _globalSource;
         internal MapSoundscape MapAmbience { private get; set; }
         internal UnityEngine.Audio.AudioMixerGroup EffectsMixer => _globalSource != null ? _globalSource.outputAudioMixerGroup : null;
+
+        // Shared tension clips stay owned (and destroyed) here via _clips;
+        // RoundTensionMusic only borrows them, like every other voice.
+        internal AudioClip TensionPulseClip => GetClip(SoundType.TensionPulse);
+        internal AudioClip TensionTickClip => GetClip(SoundType.TensionTick);
+        internal AudioClip TensionDroneClip => GetClip(SoundType.TensionDrone);
+
+        internal void DuckAmbienceForTension(float duck01) => MapAmbience?.SetExternalDuck(duck01);
         private readonly Dictionary<SoundType, AudioClip> _distantShots = new Dictionary<SoundType, AudioClip>();
 
         private void Awake()
@@ -93,6 +104,16 @@ namespace CS2Prototype.Audio
             if (_tails[SpatialCapacity] == null) _tails[SpatialCapacity] = gameObject.AddComponent<AudioReverbFilter>();
             _tails[SpatialCapacity].reverbPreset = AudioReverbPreset.Room;
             _tails[SpatialCapacity].enabled = false;
+            // Tension music lives on this same object (GameManager carries both
+            // in the built scene); ensure it exists without touching GameManager.
+            var tension = GetComponent<RoundTensionMusic>();
+            if (tension == null)
+            {
+                var existing = FindObjectsByType<RoundTensionMusic>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                if (existing.Length > 0) tension = existing[0];
+            }
+            if (tension == null) tension = gameObject.AddComponent<RoundTensionMusic>();
+            tension.SetMixer(_globalSource.outputAudioMixerGroup);
             StartCoroutine(PrewarmClips());
         }
 
@@ -159,6 +180,9 @@ namespace CS2Prototype.Audio
                 SoundType.TrainWarning => CreateArenaClip("SFX_TrainBell", .82f, 980f, .98f, .05f, 2),
                 SoundType.TrainRoll => CreateArenaClip("SFX_TrainRoll", 1.34f, 78f, 1.40f, .72f, 4),
                 SoundType.WeaponDropPickup => CreateToneClip("SFX_DropPickup", 0.08f, 340f, 460f, 0.22f, true),
+                SoundType.TensionPulse => CreateTensionClip("SFX_TensionPulse", .24f, 68f, 42f, .25f, .9f, .18f),
+                SoundType.TensionTick => CreateTensionClip("SFX_TensionTick", .12f, 980f, 700f, .45f, .38f, .06f),
+                SoundType.TensionDrone => CreateTensionDroneClip("SFX_TensionDrone"),
                 _ => null
             };
             if (clip != null) _clips[type] = clip;
@@ -351,6 +375,9 @@ namespace CS2Prototype.Audio
             SoundType.Footstep or SoundType.StepMetal or SoundType.StepWood or SoundType.StepSand or SoundType.StepMud
                 or SoundType.LadderStep or SoundType.LandStep => 40,
             SoundType.Reload or SoundType.ReloadSeat or SoundType.WeaponEquip or SoundType.WeaponPickup or SoundType.WeaponDrop => 90,
+            // Tension layers are music voices owned by RoundTensionMusic; priority
+            // only matters through PlaySound fallback, below gameplay cues.
+            SoundType.TensionPulse or SoundType.TensionTick or SoundType.TensionDrone => 115,
             _ => 125
         };
 
@@ -498,6 +525,57 @@ namespace CS2Prototype.Audio
                 float f1 = Mathf.Sin(2f * Mathf.PI * 1850f * t);
                 float f2 = Mathf.Sin(2f * Mathf.PI * 2780f * t) * 0.6f;
                 data[i] = Mathf.Clamp((f1 + f2) * env * 0.45f, -1f, 1f);
+            }
+
+            AudioClip clip = AudioClip.Create(clipName, sampleCount, 1, SampleRate, false);
+            if (!clip.SetData(data, 0)) { Destroy(clip); return null; }
+            return clip;
+        }
+
+        // Tension pulse/tick: falling fundamental with inharmonic partials and a
+        // short filtered-noise attack. Pitch/cadence variation is playback-side
+        // (RoundTensionMusic), so one clip per layer serves the whole window.
+        private AudioClip CreateTensionClip(string clipName, float duration, float startFreq,
+            float endFreq, float amp, float partialAmp, float noiseAmp)
+        {
+            int sampleCount = Mathf.CeilToInt(SampleRate * duration);
+            float[] data = new float[sampleCount];
+            System.Random rng = new System.Random(clipName.GetHashCode());
+            float phase = 0f, partialPhase = 0f, filtered = 0f;
+            for (int i = 0; i < sampleCount; i++)
+            {
+                float t = (float)i / SampleRate;
+                float normT = (float)i / sampleCount;
+                float freq = Mathf.Lerp(startFreq, endFreq, normT);
+                phase += 2f * Mathf.PI * freq / SampleRate;
+                partialPhase += 2f * Mathf.PI * freq * 2.57f / SampleRate;
+                float env = Mathf.Min(1f, t * 900f) * Mathf.Exp(-t * (5.5f / duration));
+                filtered = Mathf.Lerp(filtered, (float)(rng.NextDouble() * 2.0 - 1.0), .35f);
+                float val = (Mathf.Sin(phase) + partialAmp * Mathf.Sin(partialPhase)
+                    + filtered * noiseAmp) * env * amp;
+                data[i] = Mathf.Clamp(val, -1f, 1f);
+            }
+
+            AudioClip clip = AudioClip.Create(clipName, sampleCount, 1, SampleRate, false);
+            if (!clip.SetData(data, 0)) { Destroy(clip); return null; }
+            return clip;
+        }
+
+        // Seamless 2s drone bed: integer cycles of 110Hz (x220) and harmonics,
+        // constant amplitude, so the loop wraps without a click.
+        private AudioClip CreateTensionDroneClip(string clipName)
+        {
+            const float baseFreq = 110f;
+            const float duration = 2f;
+            int sampleCount = Mathf.CeilToInt(SampleRate * duration);
+            float[] data = new float[sampleCount];
+            for (int i = 0; i < sampleCount; i++)
+            {
+                float t = (float)i / SampleRate;
+                float val = Mathf.Sin(2f * Mathf.PI * baseFreq * t)
+                    + .35f * Mathf.Sin(2f * Mathf.PI * baseFreq * 2f * t)
+                    + .12f * Mathf.Sin(2f * Mathf.PI * baseFreq * 3f * t);
+                data[i] = Mathf.Clamp(val * .42f, -1f, 1f);
             }
 
             AudioClip clip = AudioClip.Create(clipName, sampleCount, 1, SampleRate, false);

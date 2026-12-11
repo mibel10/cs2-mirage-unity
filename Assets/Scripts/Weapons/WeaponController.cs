@@ -21,6 +21,21 @@ namespace CS2Prototype.Weapons
         public float scopeFov1 = 38f;
         public float scopeFov2 = 14f;
 
+        // Accessibility toggles persisted with the same PlayerPrefs keys/pattern
+        // as GameSettingsManager (CS2_Set_*), owned here because the scope and
+        // held-fire behavior live in this controller.
+        public const string AutoFirePrefKey = "CS2_Set_AwpAutoFire";
+        public const string ScopeScalePrefKey = "CS2_Set_ScopeScale";
+        public static readonly float[] ScopeScaleSteps = { 1f, 1.25f, 1.5f, 2f, 0.8f };
+        private bool _scopedAutoFireEnabled;
+        // True only after a shot fired from a settled scope with auto-fire on:
+        // holding FIRE may then re-enter that scope to repeat. Manual unscope,
+        // reload, weapon switch or disabling the toggle clears it, so a plain
+        // hip-fire tap is never auto-scoped.
+        private bool _scopedAutoFireArmed;
+        private float _scopeScale = 1f;
+        private int _lastScopeLevel;
+
         private class WeaponInstance
         {
             public WeaponDefinition def;
@@ -99,6 +114,68 @@ namespace CS2Prototype.Weapons
             (_movement == null || (_movement.IsPhysicallyGrounded && _movement.MovementInaccuracyFactor <= 0.01f)) &&
             (!ActiveWeapon.def.hasScope || ScopeSettled);
         private bool ScopeSettled => _scopeLevel > 0 && Time.time >= _scopeStart + _scopeDuration;
+        public bool AutoFireEnabled => _scopedAutoFireEnabled;
+        public float ScopeScale => _scopeScale;
+        public int ScopeLevel => _scopeLevel;
+
+        public static bool LoadAutoFireEnabled() => PlayerPrefs.GetInt(AutoFirePrefKey, 0) == 1;
+
+        public static void SaveAutoFireEnabled(bool enabled)
+        {
+            PlayerPrefs.SetInt(AutoFirePrefKey, enabled ? 1 : 0);
+            PlayerPrefs.Save();
+        }
+
+        public static float LoadScopeScale()
+        {
+            float value = PlayerPrefs.GetFloat(ScopeScalePrefKey, 1f);
+            return float.IsNaN(value) || float.IsInfinity(value) ? 1f : Mathf.Clamp(value, 0.8f, 2f);
+        }
+
+        public static void SaveScopeScale(float scale)
+        {
+            PlayerPrefs.SetFloat(ScopeScalePrefKey, Mathf.Clamp(scale, 0.8f, 2f));
+            PlayerPrefs.Save();
+        }
+
+        public static float CycleScopeScaleValue(float current)
+        {
+            for (int i = 0; i < ScopeScaleSteps.Length; i++)
+                if (ScopeScaleSteps[i] > current + 0.01f) return ScopeScaleSteps[i];
+            return ScopeScaleSteps[0];
+        }
+
+        public void SetAutoFireEnabled(bool enabled)
+        {
+            _scopedAutoFireEnabled = enabled;
+            if (!enabled) _scopedAutoFireArmed = false;
+            SaveAutoFireEnabled(enabled);
+        }
+
+        // Magnification multiplier for small screens: effective scope FOV is the
+        // base FOV divided by this scale (>1 = tighter/larger scope image).
+        public void SetScopeScale(float scale)
+        {
+            _scopeScale = Mathf.Clamp(scale, 0.8f, 2f);
+            SaveScopeScale(_scopeScale);
+            if (_scopeLevel > 0 && playerCamera != null)
+            {
+                _scopeFromFov = playerCamera.fieldOfView;
+                _scopeToFov = EffectiveScopeFov(_scopeLevel);
+                _scopeStart = Time.time;
+                _scopeDuration = .13f;
+            }
+        }
+
+        public void CycleScopeScale() => SetScopeScale(CycleScopeScaleValue(_scopeScale));
+
+        private float EffectiveScopeFov(int level)
+        {
+            if (level <= 0) return defaultFov;
+            float baseFov = level == 1 ? scopeFov1 : scopeFov2;
+            return Mathf.Clamp(baseFov / Mathf.Max(0.1f, _scopeScale), 5f, Mathf.Max(6f, defaultFov - 1f));
+        }
+
         public WeaponFireMode CurrentFireMode => ActiveWeapon != null
             ? ResolveFireMode(ActiveWeapon.def) : WeaponFireMode.SemiAuto;
         public float EquipProgress => ActiveWeapon == null ? 0f :
@@ -144,6 +221,8 @@ namespace CS2Prototype.Weapons
 
         private void Awake()
         {
+            _scopedAutoFireEnabled = LoadAutoFireEnabled();
+            _scopeScale = LoadScopeScale();
             _movement = GetComponent<PlayerMovement>();
             _audio = FindFirstObjectByType<ProceduralAudio>();
             _hud = FindFirstObjectByType<HUDController>();
@@ -370,6 +449,7 @@ namespace CS2Prototype.Weapons
             _burstRemaining = 0;
             _viewKick = Vector2.zero;
             _inspectTimer = 0f;
+            _scopedAutoFireArmed = false;
             SetScopeLevel(0);
 
             _activeSlot = slotIdx;
@@ -571,6 +651,7 @@ namespace CS2Prototype.Weapons
                 _inspectTimer = 0f;
                 int nextLevel = (_scopeLevel + 1) % 3;
                 SetScopeLevel(nextLevel);
+                if (nextLevel == 0) _scopedAutoFireArmed = false;
                 _audio?.PlaySound(SoundType.ScopeClick, 0.7f);
             }
         }
@@ -580,10 +661,11 @@ namespace CS2Prototype.Weapons
             if (_scopeLevel != level)
             {
                 _scopeLevel = level;
+                if (level > 0) _lastScopeLevel = level;
                 if (playerCamera != null)
                 {
                     _scopeFromFov = playerCamera.fieldOfView;
-                    _scopeToFov = level == 0 ? defaultFov : (level == 1 ? scopeFov1 : scopeFov2);
+                    _scopeToFov = EffectiveScopeFov(level);
                     _scopeStart = Time.time;
                     _scopeDuration = level == 0 ? .10f : .13f;
                 }
@@ -631,6 +713,7 @@ namespace CS2Prototype.Weapons
             float duration = Mathf.Max(0.10f, inst.def.reloadTime);
             _reloadCommitAt = _reloadStarted + duration * (inst.def.hasScope ? 0.78f : inst.def.slot == WeaponSlot.Secondary ? 0.68f : 0.73f);
             _reloadEnd = _reloadStarted + duration;
+            _scopedAutoFireArmed = false;
             SetScopeLevel(0);
             _audio?.PlaySound(SoundType.Reload, 0.65f);
             _hud?.SetReloading(true);
@@ -695,8 +778,27 @@ namespace CS2Prototype.Weapons
 
             if (Time.time < _nextFireTime) return;
             WeaponFireMode mode = CurrentFireMode;
-            bool trigger = mode == WeaponFireMode.Automatic || mode == WeaponFireMode.Fanning
-                ? CrossPlatformInput.GetFireHeld() : CrossPlatformInput.GetFireDown();
+            // Optional accessibility auto-fire (AWP / SSG 08 only, default OFF):
+            // holding FIRE repeats at weapon cadence, but only from a settled
+            // scope. Firing unscopes (vanilla), so while still held this
+            // re-enters the last scope level and waits for it to settle; the
+            // _nextFireTime gate above keeps the bolt cadence exact.
+            bool scopedAutoFire = _scopedAutoFireEnabled && WeaponDatabase.IsHeldAutoFireWeapon(ActiveWeapon.def);
+            bool trigger;
+            if (scopedAutoFire && CrossPlatformInput.GetFireHeld() && (_scopeLevel > 0 || _scopedAutoFireArmed))
+            {
+                if (_scopeLevel == 0)
+                {
+                    SetScopeLevel(_lastScopeLevel > 0 ? _lastScopeLevel : 1);
+                    return;
+                }
+                trigger = ScopeSettled;
+            }
+            else
+            {
+                trigger = mode == WeaponFireMode.Automatic || mode == WeaponFireMode.Fanning
+                    ? CrossPlatformInput.GetFireHeld() : CrossPlatformInput.GetFireDown();
+            }
             if (mode == WeaponFireMode.Burst)
             {
                 if (trigger && _burstRemaining == 0) _burstRemaining = 3;
@@ -737,10 +839,16 @@ namespace CS2Prototype.Weapons
                 if (hitbox != null)
                 {
                     float dmg = heavyStab ? 100f : def.baseDamage;
+                    string victimName = hitbox.targetHealth != null ? hitbox.targetHealth.gameObject.name : null;
+                    KillFlags hitFlags = hitbox.isHead ? KillFlags.Headshot : KillFlags.None;
+                    if (IsPointInsideSmoke(hit.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
+                    _hud?.ArmPendingKillFlags(victimName, hitFlags);
                     hitbox.ApplyHit(dmg, "Você", def.displayName);
+                    bool killed = hitbox.targetHealth != null && hitbox.targetHealth.IsDead;
+                    if (!killed) _hud?.ClearPendingKillFlags(victimName);
                     BulletImpact.Spawn(hit.point, hit.normal, true);
                     _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
-                    _hud?.TriggerHitMarker(hitbox.isHead);
+                    _hud?.TriggerHitMarker(hitbox.isHead, killed);
                     TriggerHitFeedback(dmg);
                 }
                 else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
@@ -749,6 +857,9 @@ namespace CS2Prototype.Weapons
                     if (net != null && remoteHitbox.ownerAvatar.team != net.LocalTeam)
                     {
                         float dmg = (heavyStab ? 100f : def.baseDamage) * remoteHitbox.damageMultiplier;
+                        KillFlags hitFlags = remoteHitbox.isHead ? KillFlags.Headshot : KillFlags.None;
+                        if (IsPointInsideSmoke(hit.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
+                        _hud?.ArmPendingKillFlags(remoteHitbox.ownerAvatar.playerName, hitFlags, 2f);
                         net.SendHitToRemote(remoteHitbox.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox.isHead);
                         BulletImpact.Spawn(hit.point, hit.normal, true);
                         _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
@@ -775,6 +886,14 @@ namespace CS2Prototype.Weapons
             if (mode == WeaponFireMode.Burst) cadence *= _burstRemaining > 0 ? 0.44f : 2.2f;
             _nextFireTime = ActiveWeapon.nextFireTime = Time.time + cadence;
             ActiveWeapon.lastShotAt = Time.time;
+            // Kill classification for the killfeed, captured before firing
+            // unscopes: "no-scope" = scoped weapon fired without a settled scope
+            // (unscoped or still transitioning). Headshot/wallbang/smoke are
+            // added per pellet at the actual hit below.
+            KillFlags shotFlags = KillFlags.None;
+            if (def.hasScope && !ScopeSettled) shotFlags |= KillFlags.NoScope;
+            bool firedFromSettledScope = ScopeSettled && _scopedAutoFireEnabled &&
+                WeaponDatabase.IsHeldAutoFireWeapon(def);
 
             _audio?.PlaySound(def.fireSound, 0.85f);
             if (OnlineMultiplayerManager.Instance != null && OnlineMultiplayerManager.Instance.IsOnlineActive)
@@ -838,14 +957,20 @@ namespace CS2Prototype.Weapons
 
                     if (wallHit && Ballistics.PenetrationCapacityMeters(def.armorPenetration) > wallThicknessMeters)
                     {
-                        tracerEnd = ApplyWallbang(def, ray, hit, wallThicknessMeters, effectiveBaseDmg);
+                        tracerEnd = ApplyWallbang(def, ray, hit, wallThicknessMeters, effectiveBaseDmg, shotFlags);
                     }
                     else if (hitbox != null)
                     {
+                        string victimName = hitbox.targetHealth != null ? hitbox.targetHealth.gameObject.name : null;
+                        KillFlags hitFlags = shotFlags | (hitbox.isHead ? KillFlags.Headshot : KillFlags.None);
+                        if (IsPointInsideSmoke(hit.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
+                        _hud?.ArmPendingKillFlags(victimName, hitFlags);
                         hitbox.ApplyHit(effectiveBaseDmg, "Você", def.displayName, def.armorPenetration);
+                        bool killed = hitbox.targetHealth != null && hitbox.targetHealth.IsDead;
+                        if (!killed) _hud?.ClearPendingKillFlags(victimName);
                         BulletImpact.Spawn(hit.point, hit.normal, true);
                         _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
-                        _hud?.TriggerHitMarker(hitbox.isHead);
+                        _hud?.TriggerHitMarker(hitbox.isHead, killed);
                         TriggerHitFeedback(effectiveBaseDmg);
                     }
                     else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
@@ -854,6 +979,13 @@ namespace CS2Prototype.Weapons
                         if (net != null && remoteHitbox.ownerAvatar.team != net.LocalTeam)
                         {
                             float dmg = effectiveBaseDmg * remoteHitbox.damageMultiplier;
+                            KillFlags hitFlags = shotFlags | (remoteHitbox.isHead ? KillFlags.Headshot : KillFlags.None);
+                            if (IsPointInsideSmoke(hit.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
+                            // Kill confirmation arrives with the network KILL
+                            // message, so keep this context alive longer; the
+                            // kill hitmarker itself stays headshot-based here
+                            // because lethality is only known on the victim/host.
+                            _hud?.ArmPendingKillFlags(remoteHitbox.ownerAvatar.playerName, hitFlags, 2f);
                             net.SendHitToRemote(remoteHitbox.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox.isHead);
                             BulletImpact.Spawn(hit.point, hit.normal, true);
                             _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
@@ -898,6 +1030,7 @@ namespace CS2Prototype.Weapons
 
             if (def.hasScope && _scopeLevel > 0)
             {
+                if (firedFromSettledScope) _scopedAutoFireArmed = true;
                 SetScopeLevel(0);
             }
 
@@ -941,6 +1074,23 @@ namespace CS2Prototype.Weapons
             return !float.IsPositiveInfinity(nearest);
         }
 
+        // "Target inside smoke" for the killfeed: probes a short segment through
+        // the hit point perpendicular to the shot. GrenadeSmoke exposes no
+        // point-in-volume query (Occupies is private, BlocksSight is the public
+        // sight test); the perpendicular segment crosses the smoke volume when
+        // the victim stands inside it, and avoids the shot's own tunnel hole
+        // (DisplaceShot opens a hole along the ray before the hit resolves),
+        // which would mask an along-ray probe.
+        private static bool IsPointInsideSmoke(Vector3 point, Vector3 direction)
+        {
+            if (!GrenadeSmoke.HasActive) return false;
+            Vector3 perp = Vector3.Cross(direction, Vector3.up);
+            if (perp.sqrMagnitude < 0.001f) perp = Vector3.Cross(direction, Vector3.right);
+            if (perp.sqrMagnitude < 0.001f || float.IsNaN(perp.sqrMagnitude)) return false;
+            perp.Normalize();
+            return GrenadeSmoke.BlocksSight(point + perp * 1.1f, point - perp * 1.1f);
+        }
+
         // Wall thickness in real meters (entry -> exit face along the shot ray) for
         // Ballistics' per-meter model: PenetrationCostPerMeter (0.25 ratio/m) is
         // consumed per meter, so PenetrationCapacityMeters(pen) = pen / 0.25 is the
@@ -980,7 +1130,7 @@ namespace CS2Prototype.Weapons
             return NominalWallThicknessMeters;
         }
 
-        private Vector3 ApplyWallbang(WeaponDefinition def, Ray ray, RaycastHit wallHit, float wallThicknessMeters, float baseDamage)
+        private Vector3 ApplyWallbang(WeaponDefinition def, Ray ray, RaycastHit wallHit, float wallThicknessMeters, float baseDamage, KillFlags shotFlags)
         {
             BulletImpact.Spawn(wallHit.point, wallHit.normal, false, wallHit.collider);
 
@@ -997,10 +1147,16 @@ namespace CS2Prototype.Weapons
             {
                 if (hitbox2 != null)
                 {
+                    string victimName = hitbox2.targetHealth != null ? hitbox2.targetHealth.gameObject.name : null;
+                    KillFlags hitFlags = shotFlags | KillFlags.Wallbang | (hitbox2.isHead ? KillFlags.Headshot : KillFlags.None);
+                    if (IsPointInsideSmoke(hit2.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
+                    _hud?.ArmPendingKillFlags(victimName, hitFlags);
                     hitbox2.ApplyHit(reducedDamage, "Você", def.displayName, def.armorPenetration);
+                    bool killed = hitbox2.targetHealth != null && hitbox2.targetHealth.IsDead;
+                    if (!killed) _hud?.ClearPendingKillFlags(victimName);
                     BulletImpact.Spawn(hit2.point, hit2.normal, true);
                     _audio?.PlaySound(hitbox2.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
-                    _hud?.TriggerHitMarker(hitbox2.isHead);
+                    _hud?.TriggerHitMarker(hitbox2.isHead, killed);
                     TriggerHitFeedback(reducedDamage);
                 }
                 else if (remoteHitbox2 != null && remoteHitbox2.ownerAvatar != null)
@@ -1009,6 +1165,9 @@ namespace CS2Prototype.Weapons
                     if (net != null && remoteHitbox2.ownerAvatar.team != net.LocalTeam)
                     {
                         float dmg = reducedDamage * remoteHitbox2.damageMultiplier;
+                        KillFlags hitFlags = shotFlags | KillFlags.Wallbang | (remoteHitbox2.isHead ? KillFlags.Headshot : KillFlags.None);
+                        if (IsPointInsideSmoke(hit2.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
+                        _hud?.ArmPendingKillFlags(remoteHitbox2.ownerAvatar.playerName, hitFlags, 2f);
                         net.SendHitToRemote(remoteHitbox2.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox2.isHead);
                         BulletImpact.Spawn(hit2.point, hit2.normal, true);
                         _audio?.PlaySound(remoteHitbox2.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);

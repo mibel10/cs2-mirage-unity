@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace CS2Prototype.Core
 {
-    public enum PracticeTrainingWorkspace { Classic, Utilities, Movement }
+    public enum PracticeTrainingWorkspace { Classic, Utilities, Movement, Retakes }
 
     /// <summary>Installed by GameManager. Owns only practice UI/input and the two offline training observers.</summary>
     [DefaultExecutionOrder(100)]
@@ -25,7 +25,7 @@ namespace CS2Prototype.Core
         public MovementTrainingController Movement { get; private set; }
         public GameManager Game => game;
         public bool ActionsAllowed => entered && game != null && game.CanUsePracticeTools;
-        public string Notice { get; private set; } = "F9 abre os controles. F8 reinicia a tentativa.";
+        public string Notice { get; private set; } = "F9 abre os controles. F8 reinicia a tentativa. F10 inicia o Retake (pós-plant).";
 
         public void Bind(GameManager owner, PlayerMovement player, HealthSystem vitality, GrenadeThrowController thrower)
         {
@@ -50,13 +50,14 @@ namespace CS2Prototype.Core
                 panel.Bind(this);
             }
             panel.Show(true, false);
-            Notice = "F9 / TREINOS: utilitários, movimento e seleção de mapas (somente offline).";
+            Notice = "F9 / TREINOS: utilitários, movimento, retake pós-plant (F10) e seleção de mapas (somente offline).";
         }
 
         public void Exit()
         {
             bool ownedInput = entered && PanelOpen;
             entered = false; PanelOpen = false; pendingWorldAction = null;
+            if (game != null) game.StopRetakes();
             panel?.Show(false, false);
             Utilities?.Activate(false); Movement?.Activate(false);
             if (ownedInput && game != null && game.IsOfflinePractice) game.SetPracticeInputBlocked(false);
@@ -86,7 +87,7 @@ namespace CS2Prototype.Core
 
         public void ChooseWorkspace(PracticeTrainingWorkspace workspace)
         {
-            if (!ActionsAllowed || (int)workspace < 0 || (int)workspace > 2) return;
+            if (!ActionsAllowed || (int)workspace < 0 || workspace > PracticeTrainingWorkspace.Retakes) return;
             pendingWorldAction = null;
             game.StopClassicPractice();
             game.ClearPracticeUtilities();
@@ -98,6 +99,11 @@ namespace CS2Prototype.Core
             {
                 RunInWorld(() => game.TryStartClassicPractice(TrainingChallengeType.Reflex30s, 1));
                 Notice = "Desafios originais: F6 modo, F7 dificuldade, F8 reinício; escada preservada.";
+            }
+            else if (workspace == PracticeTrainingWorkspace.Retakes)
+            {
+                RunInWorld(TryStartRetakeNow);
+                Notice = "RETAKE pós-plant: você + aliado CT vs T no bombsite, C4 plantada. F7 dificuldade, F8/F10 retry instantâneo.";
             }
             else Notice = workspace == PracticeTrainingWorkspace.Utilities
                 ? "Aponte no mundo e marque um alvo. O traço azul vem do projétil real; o dourado é um registro salvo."
@@ -123,6 +129,7 @@ namespace CS2Prototype.Core
         {
             if (game == null || !game.IsOfflinePractice) return;
             pendingWorldAction = null;
+            game.StopRetakes();
             Utilities?.ClearObservation(); Movement?.MapChanged();
         }
 
@@ -130,6 +137,8 @@ namespace CS2Prototype.Core
         {
             if (game == null || !game.IsOfflinePractice) return;
             game.ClassicPractice?.EnablePracticeLadder();
+            if (Workspace == PracticeTrainingWorkspace.Retakes)
+                Notice = "Mapa trocado: F8/F10 inicia o retake neste mapa.";
         }
 
         public void Restart()
@@ -142,6 +151,7 @@ namespace CS2Prototype.Core
                 game.TryStartClassicPractice(arena != null ? arena.ActiveChallenge : TrainingChallengeType.Reflex30s,
                     arena != null ? arena.Difficulty : 1);
             }
+            else if (Workspace == PracticeTrainingWorkspace.Retakes) RetryRetake();
             else if (Workspace == PracticeTrainingWorkspace.Movement && Movement.HasStart) Movement.Restart();
             else
             {
@@ -162,13 +172,60 @@ namespace CS2Prototype.Core
             RunInWorld(() => game.TryStartClassicPractice(challenge, difficulty));
         }
 
+        /// <summary>Entry hook for other UI: enters offline practice (if needed) and starts a retake on the current map.</summary>
+        public void BeginRetakes(RetakeDifficulty? difficulty = null)
+        {
+            if (game == null || !game.IsOfflinePractice) return;
+            if (difficulty.HasValue) game.SetRetakeDifficulty(difficulty.Value);
+            if (!entered) Enter();
+            if (Workspace != PracticeTrainingWorkspace.Retakes) ChooseWorkspace(PracticeTrainingWorkspace.Retakes);
+            else RetryRetake();
+        }
+
+        public void RetryRetake()
+        {
+            if (!ActionsAllowed || Workspace != PracticeTrainingWorkspace.Retakes) return;
+            RunInWorld(TryStartRetakeNow);
+        }
+
+        public void CycleRetakeDifficulty()
+        {
+            if (!ActionsAllowed || Workspace != PracticeTrainingWorkspace.Retakes) return;
+            game.SetRetakeDifficulty(RetakeRules.NextDifficulty(game.CurrentRetakeSettings.difficulty));
+            var settings = game.CurrentRetakeSettings;
+            Notice = $"RETAKE: {RetakeRules.DifficultyLabel(settings.difficulty)} — {settings.enemyCount} T, C4 {settings.bombSeconds:0}s. Reiniciando...";
+            RetryRetake();
+        }
+
+        public void StopRetakes()
+        {
+            if (game != null) game.StopRetakes();
+            if (Workspace == PracticeTrainingWorkspace.Retakes)
+                Notice = "RETAKE encerrado. F10 para jogar de novo.";
+        }
+
+        private void TryStartRetakeNow()
+        {
+            if (game == null) return;
+            Notice = game.TryStartRetakes(game.CurrentRetakeSettings) ?
+                game.RetakeStatusText : "RETAKE: " + game.LastRetakeError;
+        }
+
+        public void NotifyRetakeFinished(bool won, string reason)
+        {
+            if (!entered || game == null) return;
+            Notice = $"RETAKE {(won ? "VENCIDO" : "PERDIDO")}: {reason} · {game.RetakeWins}/{game.RetakeAttempts} · F8/F10 próximo.";
+        }
+
         public void NotifyDeath()
         {
             if (!entered || game == null || !game.IsOfflinePractice) return;
             pendingWorldAction = null;
             Movement.Cancel("Morte");
             Utilities.ClearObservation();
-            Notice = "Você morreu no treino. Use F8 ou REINICIAR para restaurar vida, pose, entrada e arma.";
+            Notice = Workspace == PracticeTrainingWorkspace.Retakes ?
+                "Você morreu no retake. F8/F10 para tentar de novo." :
+                "Você morreu no treino. Use F8 ou REINICIAR para restaurar vida, pose, entrada e arma.";
         }
 
         private void Update()
@@ -185,6 +242,14 @@ namespace CS2Prototype.Core
                 (game.ClassicPractice == null || !game.ClassicPractice.IsTrainingActive) && Input.GetKeyDown(KeyCode.F8)) Restart();
             panel?.Show(true, PanelOpen);
             if (Input.GetKeyDown(KeyCode.F9)) SetPanelOpen(!PanelOpen);
+            if (Workspace == PracticeTrainingWorkspace.Retakes)
+            {
+                game.TickRetakes();
+                Notice = game.RetakeStatusText;
+                if (Input.GetKeyDown(KeyCode.F10)) RetryRetake();
+                else if (!PanelOpen && Input.GetKeyDown(KeyCode.F7)) CycleRetakeDifficulty();
+            }
+            else if (Input.GetKeyDown(KeyCode.F10)) ChooseWorkspace(PracticeTrainingWorkspace.Retakes);
             // Classic F8 belongs to TrainingArenaController; never process the same key twice.
             if (!PanelOpen && Workspace != PracticeTrainingWorkspace.Classic && Input.GetKeyDown(KeyCode.F8)) Restart();
             if (pendingWorldAction != null && !PanelOpen && Time.frameCount >= pendingFrame)

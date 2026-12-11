@@ -18,6 +18,7 @@ namespace CS2Prototype.Combat
         private BuyMenuController shop;
         private MainMenuController menu;
         private HealthSystem health;
+        private PlayerMovement movement;
         private HUDController hud;
         private ProceduralAudio audio;
         private float nextNotice, nextThrow;
@@ -28,6 +29,7 @@ namespace CS2Prototype.Combat
             RegisterOnlineUtilityController();
             inventory ??= new UtilityInventory();
             health = GetComponent<HealthSystem>();
+            movement = GetComponent<PlayerMovement>();
             if (throwOrigin == null)
                 throwOrigin = GetComponentInChildren<Camera>()?.transform;
         }
@@ -70,11 +72,31 @@ namespace CS2Prototype.Combat
             _ => "LONGO"
         };
         // Same arc contract in the authoritative launcher and offline practice.
-        internal static Vector3 LaunchVector(int mode, Vector3 forward, float force)
+        internal static Vector3 LaunchVector(int mode, Vector3 forward, float force) =>
+            LaunchVector(mode, forward, force, Vector3.zero);
+
+        internal static Vector3 LaunchVector(int mode, Vector3 forward, float force, Vector3 bonusVelocity)
         {
             var profile = (ThrowMode)Mathf.Clamp(mode, 0, 2);
             float arc = profile == ThrowMode.Short ? .6f : profile == ThrowMode.Medium ? 1.65f : 2.55f;
-            return forward.normalized * Mathf.Max(1f, force) * StrengthFor(profile) + Vector3.up * arc;
+            Vector3 bonus = IsFinite(bonusVelocity) ? bonusVelocity : Vector3.zero;
+            return forward.normalized * Mathf.Max(1f, force) * StrengthFor(profile) + Vector3.up * arc + bonus;
+        }
+
+        // Jumpthrow window: airborne near the jump apex (|vertical| small),
+        // where the player's own velocity is added to the throw so a running
+        // jump + release extends along the run direction (lineup jumpthrow).
+        // Grounded throws and throws well before/after the apex are untouched.
+        internal const float JumpThrowApexVerticalWindow = 2.5f;
+        internal const float JumpThrowMaxBonusSpeed = 12f;
+
+        internal static Vector3 JumpThrowBonus(Vector3 playerVelocity, bool grounded)
+        {
+            if (grounded || !IsFinite(playerVelocity) ||
+                Mathf.Abs(playerVelocity.y) > JumpThrowApexVerticalWindow ||
+                playerVelocity.sqrMagnitude < .25f)
+                return Vector3.zero;
+            return Vector3.ClampMagnitude(playerVelocity, JumpThrowMaxBonusSpeed);
         }
 
         private void Notice(string message)
@@ -104,15 +126,24 @@ namespace CS2Prototype.Combat
                 return;
             }
 
+            // Offline only: the online path above sends aim+strength to the
+            // host, which recomputes the arc (see report). A jumpthrow adds
+            // the player's velocity at the jump apex to the offline launch.
+            movement ??= GetComponentInParent<PlayerMovement>();
+            Vector3 jumpBonus = movement != null
+                ? JumpThrowBonus(movement.Velocity, movement.IsGrounded) : Vector3.zero;
+
             nextThrow = Time.time + .32f;
-            hud?.ShowWarningToast(RadioCallouts.GetCallout(type) + " • " + ThrowModeLabel(mode), new Color(1f, 0.85f, 0.2f));
+            hud?.ShowWarningToast(RadioCallouts.GetCallout(type) + " • " + ThrowModeLabel(mode) +
+                (jumpBonus.sqrMagnitude > .01f ? " • JUMPTHROW" : ""), new Color(1f, 0.85f, 0.2f));
             audio?.PlaySound(SoundType.WeaponDropPickup, 0.8f);
-            LaunchOffline(type, (int)mode, aim.position, aim.forward, throwForce);
+            LaunchOffline(type, (int)mode, aim.position, aim.forward, throwForce, jumpBonus);
         }
 
-        private void LaunchOffline(UtilityType type, int mode, Vector3 origin, Vector3 forward, float force)
+        private void LaunchOffline(UtilityType type, int mode, Vector3 origin, Vector3 forward, float force,
+            Vector3 bonusVelocity = default)
         {
-            Vector3 velocity = LaunchVector(mode, forward, force);
+            Vector3 velocity = LaunchVector(mode, forward, force, bonusVelocity);
             var projectile = SpawnProjectile(type, gameObject, origin, velocity);
             if (game != null && game.IsOfflinePractice)
                 PracticeLaunched?.Invoke(projectile, type, mode, Mathf.Max(1f, force), origin, forward.normalized);
@@ -128,6 +159,7 @@ namespace CS2Prototype.Combat
                 !PracticeSessionRules.Finite(force) || force < 1f || force > 64f ||
                 (origin - transform.position).sqrMagnitude > 9f) return false;
             nextThrow = Time.time + .32f;
+            // Explicit practice-panel throws stay deterministic: no jump bonus.
             LaunchOffline(type, mode, origin, forward, force);
             return true;
         }

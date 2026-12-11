@@ -10,7 +10,7 @@ namespace CS2Prototype.UI
     {
         private PracticeTrainingController owner;
         private Canvas canvas;
-        private GameObject launcher, modal, classicPage, utilityPage, movementPage;
+        private GameObject launcher, modal, classicPage, utilityPage, movementPage, retakesPage;
         private Font font;
         private UnityEngine.UI.Text map, notice, live, utilityStatus, saved, kind, strength, movementStatus, drill, points;
         private UnityEngine.UI.InputField saveName;
@@ -59,9 +59,10 @@ namespace CS2Prototype.UI
             Button(modal.transform, "PreviousMap", "< MAPA", 26, 96, 128, 36, () => owner.CycleMap(-1));
             map = Label(modal.transform, "Map", "", 20, 166, 96, 690, 36);
             Button(modal.transform, "NextMap", "MAPA >", 966, 96, 128, 36, () => owner.CycleMap(1));
-            Button(modal.transform, "Classic", "DESAFIOS ORIGINAIS", 26, 148, 344, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Classic));
-            Button(modal.transform, "Utilities", "UTILITÁRIOS", 388, 148, 344, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Utilities));
-            Button(modal.transform, "Movement", "MOVIMENTO AVANÇADO", 750, 148, 344, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Movement));
+            Button(modal.transform, "Classic", "DESAFIOS ORIGINAIS", 26, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Classic));
+            Button(modal.transform, "Utilities", "UTILITÁRIOS", 294, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Utilities));
+            Button(modal.transform, "Movement", "MOVIMENTO AVANÇADO", 562, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Movement));
+            Button(modal.transform, "Retakes", "RETAKES", 830, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Retakes));
 
             classicPage = Panel(modal.transform, "ClassicPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
             Label(classicPage.transform, "Help", "Desafios originais e torre com escada no mapa ARENA DE TREINO.\nF6 troca desafio; F7 troca dificuldade; F8 recupera o jogador e reinicia.\nA média exibida é tempo observado até acertar o alvo, não latência de hardware.", 19, 20, 16, 1028, 100);
@@ -101,6 +102,12 @@ namespace CS2Prototype.UI
             Button(movementPage.transform, "BeginAttempt", "INICIAR / FECHAR", 738, 155, 312, 44, () => owner.StartMovementAttempt());
             movementStatus = Label(movementPage.transform, "Metrics", "", 17, 18, 213, 1030, 90);
 
+            retakesPage = Panel(modal.transform, "RetakesPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
+            Label(retakesPage.transform, "Help", "Retake pós-plant: você + aliado CT contra os T escondidos no bombsite, C4 plantada.\nDesarme com E (ou X). F7 troca a dificuldade; F8/F10 repetem na hora. Placar da sessão no aviso.", 16, 18, 10, 1030, 72);
+            Button(retakesPage.transform, "StartRetake", "INICIAR RETAKE / FECHAR", 18, 102, 340, 44, () => owner.RetryRetake());
+            Button(retakesPage.transform, "CycleDifficulty", "ALTERAR DIFICULDADE", 372, 102, 340, 44, () => owner.CycleRetakeDifficulty());
+            Button(retakesPage.transform, "StopRetake", "ENCERRAR RETAKE", 726, 102, 324, 44, () => owner.StopRetakes());
+
             notice = Label(modal.transform, "Notice", "", 16, 26, 538, 790, 84);
             Button(modal.transform, "Restart", "REINICIAR / RECUPERAR", 836, 551, 258, 48, () => owner.RunInWorld(owner.Restart));
             Show(false, false);
@@ -138,6 +145,7 @@ namespace CS2Prototype.UI
             classicPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Classic);
             utilityPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Utilities);
             movementPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Movement);
+            if (retakesPage != null) retakesPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Retakes);
             var u = owner.Utilities;
             kind.text = "TIPO: " + u.SelectedType;
             strength.text = "FORÇA: " + new[] { "CURTA", "MÉDIA", "LONGA" }[u.Intensity];

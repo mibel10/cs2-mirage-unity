@@ -25,6 +25,11 @@ namespace CS2Prototype.AI
         private PlantedBomb bomb;
         private int round = int.MinValue, bombId, lastFrame = -1, attackSite;
         private float nextDecision, nextBombLookup;
+        // Item 107: audible fake-plant ticks at a site read as contact info
+        // for the CT side, so the CT rotator commits there and the T side
+        // rotates the other way after the abort.
+        private Vector3 plantSoundPosition;
+        private float plantSoundUntil;
 
         private BotTeamDirector(Transform[] points, GameManager owner)
         {
@@ -69,6 +74,13 @@ namespace CS2Prototype.AI
                     observer.sightRange, now, now + BotTeamRules.MaxSharedObservationSeconds)) return;
             int team = TeamIndex(observer.Team);
             contacts[team] = position; contactUntil[team] = now + BotTeamRules.MaxSharedObservationSeconds;
+        }
+
+        internal void ObservePlantSound(Vector3 position)
+        {
+            if (!BotTeamRules.Finite(position)) return;
+            plantSoundPosition = position;
+            plantSoundUntil = Time.time + RoleAssignment.RotationHold + RoleAssignment.RotationDwell + .5f;
         }
 
         internal void CarrierLost(BotAI carrier, Vector3 lastFriendlyPosition)
@@ -145,7 +157,8 @@ namespace CS2Prototype.AI
             {
                 BotTeam side = team == 0 ? BotTeam.CounterTerrorists : BotTeam.Terrorists;
                 members.Clear();
-                var context = new BotTeamContext { Team = side, Round = round, AttackSite = attackSite };
+                var context = new BotTeamContext { Team = side, Round = round, AttackSite = attackSite,
+                    MapId = game != null && game.ActiveMap != null ? game.ActiveMap.mapId : "mirage" };
                 if (game != null)
                 {
                     context.HasSiteA = game.bombSiteA != null;
@@ -159,7 +172,9 @@ namespace CS2Prototype.AI
                     if (bot == null || !bot.IsAliveForRadar || !bot.LocalSimulationAllowed || bot.FreeForAll || bot.Team != side) continue;
                     if (members.Count >= RoleAssignment.MaxMembers) break;
                     members.Add(new BotTeamMember { Id = bot.GetInstanceID(), Position = bot.transform.position,
-                        IsCarrier = bot.isBombCarrier, Engaged = bot.HasVisibleContact, HoldingDefuse = bot.HoldingDefuse });
+                        IsCarrier = bot.isBombCarrier, Engaged = bot.HasVisibleContact, HoldingDefuse = bot.HoldingDefuse,
+                        HasSmoke = bot.HasSmokeUtility, HasFlash = bot.HasFlashUtility,
+                        PlantProgress = bot.isBombCarrier ? bot.CarrierPlantProgress : 0f });
                     botHolding |= bot.HoldingDefuse;
                     Transform site = bot.isBombCarrier && bot.targetBombsite != null ? bot.targetBombsite : bot.LegacyPlanSite;
                     if (site == null) continue;
@@ -189,6 +204,12 @@ namespace CS2Prototype.AI
                 context.KnowsLooseBomb = knowsLoose[team] && now < looseUntil[team]; context.LooseBombPosition = loosePositions[team];
                 context.HasContact = contactUntil[team] > now;
                 context.ContactPosition = contacts[team]; context.ContactUntil = contactUntil[team];
+                if (team == 0 && now < plantSoundUntil)
+                {
+                    context.HasContact = true;
+                    context.ContactPosition = plantSoundPosition;
+                    context.ContactUntil = plantSoundUntil;
+                }
                 context.UrgentDefuse = bomb != null && bomb.TimeRemaining <= bomb.defuseDuration + 1.2f;
                 context.HumanDefusing = team == 0 && bomb != null && bomb.IsDefusing && !botHolding &&
                     game != null && game.LocalPlayerTeam == "CT";

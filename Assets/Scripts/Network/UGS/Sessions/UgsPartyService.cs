@@ -92,6 +92,14 @@ namespace CS2Prototype.Network.UGS.Sessions
         public string LeaderPlayerId = string.Empty;
         public int MaxMembers;
         public List<UgsPartyMemberInfo> Members = new List<UgsPartyMemberInfo>();
+        // Captain (130) choices + follow target for the captain's room. Strings keep this
+        // service free of a Core/RoomRules dependency; CustomRooms validates them on use.
+        public string SelectedMapId = "mirage";
+        public string SelectedMode = "Competitive";
+        public string FollowRelayCode = string.Empty;
+        public string FollowRoomId = string.Empty;
+        public string FollowMapId = string.Empty;
+        public string FollowMode = string.Empty;
 
         public UgsPartyState Clone()
         {
@@ -101,6 +109,12 @@ namespace CS2Prototype.Network.UGS.Sessions
                 PartyCode = PartyCode,
                 LeaderPlayerId = LeaderPlayerId,
                 MaxMembers = MaxMembers,
+                SelectedMapId = SelectedMapId,
+                SelectedMode = SelectedMode,
+                FollowRelayCode = FollowRelayCode,
+                FollowRoomId = FollowRoomId,
+                FollowMapId = FollowMapId,
+                FollowMode = FollowMode,
                 Members = new List<UgsPartyMemberInfo>(Members != null ? Members.Count : 0)
             };
 
@@ -127,7 +141,10 @@ namespace CS2Prototype.Network.UGS.Sessions
     {
         public const int DefaultMaxMembers = 5;
         public const int MinMembers = 2;
-        public const int MaxMembersLimit = 10;
+        // Feature 130: a party is 2-5 players (captain included). The cap is enforced in
+        // ClampMaxMembers; PartyHardMaxMembers is the name callers should check against.
+        public const int MaxMembersLimit = 5;
+        public const int PartyHardMaxMembers = 5;
         private static readonly TimeSpan DefaultInviteTtl = TimeSpan.FromMinutes(5);
 
         private readonly object _lock = new object();
@@ -140,6 +157,12 @@ namespace CS2Prototype.Network.UGS.Sessions
         private string _partyCode = string.Empty;
         private string _leaderPlayerId = string.Empty;
         private int _maxMembers = DefaultMaxMembers;
+        private string _selectedMapId = "mirage";
+        private string _selectedMode = "Competitive";
+        private string _followRelayCode = string.Empty;
+        private string _followRoomId = string.Empty;
+        private string _followMapId = string.Empty;
+        private string _followMode = string.Empty;
 
         /// <summary>Raised when party state changes (create/join/leave/member/ready/leader).</summary>
         public event Action<UgsPartyState> PartyChanged;
@@ -161,6 +184,12 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         /// <summary>Raised when an operation fails.</summary>
         public event Action<string> Error;
+
+        /// <summary>Raised when the leader changes the party map/mode selection (130).</summary>
+        public event Action<UgsPartyState> CaptainSelectionChanged;
+
+        /// <summary>Raised when the leader publishes/clears the room members should follow (130).</summary>
+        public event Action<UgsPartyState> FollowTargetChanged;
 
         public bool HasParty
         {
@@ -203,6 +232,38 @@ namespace CS2Prototype.Network.UGS.Sessions
         public int MaxMembers
         {
             get { lock (_lock) { return _maxMembers; } }
+        }
+
+        /// <summary>Current member count (captain included).</summary>
+        public int MemberCount
+        {
+            get { lock (_lock) { return _members.Count; } }
+        }
+
+        /// <summary>True when the party has the 2-5 members required to start together (130).</summary>
+        public bool HasStartableSize
+        {
+            get { lock (_lock) { return _members.Count >= MinMembers && _members.Count <= PartyHardMaxMembers; } }
+        }
+
+        public string SelectedMapId
+        {
+            get { lock (_lock) { return _selectedMapId; } }
+        }
+
+        public string SelectedMode
+        {
+            get { lock (_lock) { return _selectedMode; } }
+        }
+
+        public string FollowRelayCode
+        {
+            get { lock (_lock) { return _followRelayCode; } }
+        }
+
+        public string FollowRoomId
+        {
+            get { lock (_lock) { return _followRoomId; } }
         }
 
         /// <summary>
@@ -258,6 +319,12 @@ namespace CS2Prototype.Network.UGS.Sessions
 
                     _members.Clear();
                     _invites.Clear();
+                    _selectedMapId = "mirage";
+                    _selectedMode = "Competitive";
+                    _followRelayCode = string.Empty;
+                    _followRoomId = string.Empty;
+                    _followMapId = string.Empty;
+                    _followMode = string.Empty;
                     _members.Add(new UgsPartyMemberInfo
                     {
                         PlayerId = _localPlayerId,
@@ -376,6 +443,8 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         /// <summary>
         /// Leaves the current party. Leadership transfers to another member if the leader leaves.
+        /// This service holds no room/transport reference, so leaving a party never
+        /// disconnects the local player from a room they already joined (130).
         /// </summary>
         public Task<bool> LeavePartyAsync(string playerId = null)
         {
@@ -781,6 +850,102 @@ namespace CS2Prototype.Network.UGS.Sessions
         }
 
         /// <summary>
+        /// Leader-only (130): sets the map/mode the captain's room will use. Members only
+        /// observe the selection; creating/joining the room itself stays with
+        /// OnlineMultiplayerManager.CustomRooms. Map ids mirror RoomRules.ValidMapId
+        /// (a-z, 0-9, '-', '_', max 40, never "training"); mode must be a RoomPreset name.
+        /// </summary>
+        public bool TrySetCaptainSelection(string mapId, string mode)
+        {
+            UgsPartyState snapshot = null;
+            string error = null;
+
+            lock (_lock)
+            {
+                if (!HasPartyUnlocked())
+                    error = "Cannot set captain selection: no active party.";
+                else if (!IsLeaderUnlocked())
+                    error = "Cannot set captain selection: only the party leader can choose map/mode.";
+                else
+                {
+                    string normalizedMap = NormalizeMapId(mapId);
+                    string normalizedMode = NormalizeMode(mode);
+                    if (normalizedMap == null)
+                        error = "Cannot set captain selection: invalid map id.";
+                    else if (normalizedMode == null)
+                        error = "Cannot set captain selection: mode must be Competitive, Wingman, Casual or Practice.";
+                    else if (!string.Equals(_selectedMapId, normalizedMap, StringComparison.Ordinal) ||
+                             !string.Equals(_selectedMode, normalizedMode, StringComparison.Ordinal))
+                    {
+                        _selectedMapId = normalizedMap;
+                        _selectedMode = normalizedMode;
+                        snapshot = BuildStateUnlocked();
+                    }
+                    else
+                        snapshot = BuildStateUnlocked();
+                }
+            }
+
+            if (error != null)
+            {
+                RaiseError(error);
+                return false;
+            }
+
+            CaptainSelectionChanged?.Invoke(snapshot);
+            PartyChanged?.Invoke(snapshot);
+            return true;
+        }
+
+        /// <summary>
+        /// Leader-only (130): publishes (or clears, with empty code+room) the room members
+        /// should follow into the captain's room/queue. The relay code is the primary target;
+        /// the directory room id is the fallback for public rooms. Map/mode default to the
+        /// current captain selection when empty/invalid. This service holds no transport, so
+        /// publishing or later leaving the party never disconnects any room.
+        /// </summary>
+        public bool TrySetCaptainFollowRoom(string relayCode, string roomId, string mapId, string mode)
+        {
+            UgsPartyState snapshot = null;
+            string error = null;
+
+            lock (_lock)
+            {
+                if (!HasPartyUnlocked())
+                    error = "Cannot set follow room: no active party.";
+                else if (!IsLeaderUnlocked())
+                    error = "Cannot set follow room: only the party leader can publish the follow target.";
+                else
+                {
+                    string normalizedCode = NormalizeCode(relayCode);
+                    string normalizedRoomId = NormalizeId(roomId);
+                    if (normalizedRoomId.Length > 64)
+                        error = "Cannot set follow room: room id is too long.";
+                    else if (normalizedCode.Length > 0 && normalizedCode.Length != 6)
+                        error = "Cannot set follow room: relay code must be 6 characters.";
+                    else
+                    {
+                        _followRelayCode = normalizedCode;
+                        _followRoomId = normalizedRoomId;
+                        _followMapId = NormalizeMapId(mapId) ?? _selectedMapId;
+                        _followMode = NormalizeMode(mode) ?? _selectedMode;
+                        snapshot = BuildStateUnlocked();
+                    }
+                }
+            }
+
+            if (error != null)
+            {
+                RaiseError(error);
+                return false;
+            }
+
+            FollowTargetChanged?.Invoke(snapshot);
+            PartyChanged?.Invoke(snapshot);
+            return true;
+        }
+
+        /// <summary>
         /// Removes a member from the party. Only the leader can kick other members.
         /// </summary>
         public Task<bool> KickMemberAsync(string playerId)
@@ -1106,6 +1271,12 @@ namespace CS2Prototype.Network.UGS.Sessions
                 PartyCode = _partyCode,
                 LeaderPlayerId = _leaderPlayerId,
                 MaxMembers = _maxMembers,
+                SelectedMapId = _selectedMapId,
+                SelectedMode = _selectedMode,
+                FollowRelayCode = _followRelayCode,
+                FollowRoomId = _followRoomId,
+                FollowMapId = _followMapId,
+                FollowMode = _followMode,
                 Members = new List<UgsPartyMemberInfo>(_members.Count)
             };
 
@@ -1125,6 +1296,12 @@ namespace CS2Prototype.Network.UGS.Sessions
             _partyCode = string.Empty;
             _leaderPlayerId = string.Empty;
             _maxMembers = DefaultMaxMembers;
+            _selectedMapId = "mirage";
+            _selectedMode = "Competitive";
+            _followRelayCode = string.Empty;
+            _followRoomId = string.Empty;
+            _followMapId = string.Empty;
+            _followMode = string.Empty;
             _members.Clear();
             _invites.Clear();
         }
@@ -1185,9 +1362,42 @@ namespace CS2Prototype.Network.UGS.Sessions
         {
             if (maxMembers < MinMembers)
                 return MinMembers;
-            if (maxMembers > MaxMembersLimit)
-                return MaxMembersLimit;
+            if (maxMembers > PartyHardMaxMembers)
+                return PartyHardMaxMembers;
             return maxMembers;
+        }
+
+        // Mirrors RoomRules.ValidMapId without taking a Core dependency in this service.
+        private static string NormalizeMapId(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
+
+            string normalized = value.Trim().ToLowerInvariant();
+            if (normalized.Length > 40 || normalized == "training")
+                return null;
+
+            foreach (char c in normalized)
+            {
+                bool valid = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+                if (!valid)
+                    return null;
+            }
+
+            return normalized;
+        }
+
+        private static string NormalizeMode(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
+
+            string normalized = value.Trim();
+            if (string.Equals(normalized, "Competitive", StringComparison.OrdinalIgnoreCase)) return "Competitive";
+            if (string.Equals(normalized, "Wingman", StringComparison.OrdinalIgnoreCase)) return "Wingman";
+            if (string.Equals(normalized, "Casual", StringComparison.OrdinalIgnoreCase)) return "Casual";
+            if (string.Equals(normalized, "Practice", StringComparison.OrdinalIgnoreCase)) return "Practice";
+            return null;
         }
 
         private static string GeneratePartyCode()

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
+using CS2Prototype.AI;
 using CS2Prototype.Combat;
 using CS2Prototype.Core;
 using CS2Prototype.Multiplayer;
@@ -35,6 +36,9 @@ namespace CS2Prototype.UI
         private int _lastUtilityCount = -1;
         private static readonly Color UtilityBase=new Color(.76f,.81f,.9f,1f);
         private float _taken, _given, _recapUntil, _nextProbe;
+        private RectTransform _damageDirWedge;
+        private Image _damageDirImage;
+        private float _damageDirUntil;
         private int _takenHits, _givenHits;
         private float _confirmedGiven;
         private int _confirmedHits;
@@ -69,6 +73,20 @@ namespace CS2Prototype.UI
             _recapPanel.blocksRaycasts=false;
             _recap = AddLabel(rect,"DeathRecap",font,18,new Vector2(.5f,.5f),Vector2.zero,new Vector2(476f,106f),TextAnchor.MiddleLeft);
             _recapPanel.gameObject.SetActive(false);
+            // Directional damage wedge: a short bar orbiting the crosshair on
+            // the side the shot came from (front = top). Created in code like
+            // the recap panel above; shown/faded from OnDamage/LateUpdate.
+            var wedgeGo = new GameObject("DamageDirection", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            _damageDirWedge = wedgeGo.GetComponent<RectTransform>();
+            _damageDirWedge.SetParent(_layer, false);
+            _damageDirWedge.SetAsLastSibling();
+            _damageDirWedge.anchorMin = _damageDirWedge.anchorMax = new Vector2(.5f, .5f);
+            _damageDirWedge.sizeDelta = new Vector2(72f, 16f);
+            _damageDirWedge.anchoredPosition = new Vector2(0f, 110f);
+            _damageDirImage = wedgeGo.GetComponent<Image>();
+            _damageDirImage.color = new Color(1f, .32f, .24f, .95f);
+            _damageDirImage.raycastTarget = false;
+            wedgeGo.SetActive(false);
             for (int i = 0; i < _friends.Length; i++)
             {
                 _friends[i] = AddLabel(_layer, "Teammate", font, 16, new Vector2(.5f, .5f), Vector2.zero, new Vector2(190, 30), TextAnchor.MiddleCenter);
@@ -138,13 +156,82 @@ namespace CS2Prototype.UI
         private void OnDamage(HealthSystem target, string attacker, float health, float armor)
         {
             if (_health == null || _health.IsDead || !isActiveAndEnabled || (health <= 0f && armor <= 0f)) return;
-            if (target == _health) { _taken += health; _takenHits++; }
+            if (target == _health) { _taken += health; _takenHits++; ShowDamageDirection(attacker); }
             else if (string.Equals(attacker, "Você", StringComparison.Ordinal) ||
                 (_pawn != null && string.Equals(attacker, _pawn.gameObject.name, StringComparison.Ordinal)))
             {
                 _given += health;
                 _givenHits++;
             }
+        }
+
+        // DamageApplied carries the attacker name only, so resolve that name to
+        // a live transform (bot GameObject name, or remote avatar playerName).
+        // Unresolvable sources (C4, grenades, fall) simply keep the plain
+        // damage vignette from GameManager without a directional wedge.
+        private bool TryGetAttackerPosition(string attacker, out Vector3 pos)
+        {
+            pos = default;
+            if (string.IsNullOrWhiteSpace(attacker)) return false;
+            for (int i = 0; i < BotAI.ActiveBots.Count; i++)
+            {
+                BotAI bot = BotAI.ActiveBots[i];
+                if (bot != null && string.Equals(bot.gameObject.name, attacker, StringComparison.Ordinal))
+                {
+                    pos = bot.transform.position;
+                    return true;
+                }
+            }
+            var net = OnlineMultiplayerManager.Instance;
+            if (net != null && net.IsOnlineActive)
+            {
+                foreach (var pair in net.RemotePlayers)
+                {
+                    var avatar = pair.Value;
+                    if (avatar != null && string.Equals(avatar.playerName, attacker, StringComparison.Ordinal))
+                    {
+                        pos = avatar.transform.position;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private void ShowDamageDirection(string attacker)
+        {
+            if (_damageDirWedge == null || _damageDirImage == null) return;
+            Camera cam = _view != null ? _view : Camera.main;
+            if (cam == null) return;
+            if (!TryGetAttackerPosition(attacker, out Vector3 attackerPos))
+            {
+                HideDamageDirection();
+                return;
+            }
+            Vector3 origin = _pawn != null ? _pawn.transform.position : cam.transform.position;
+            Vector3 toAttacker = attackerPos - origin;
+            toAttacker.y = 0f;
+            if (toAttacker.sqrMagnitude < 0.01f) return;
+            Vector3 forward = cam.transform.forward;
+            forward.y = 0f;
+            if (forward.sqrMagnitude < 0.001f) return;
+            forward.Normalize();
+            // Signed angle around Y: ahead = 0 (wedge on top), right = +90,
+            // behind = 180. Screen offset uses sin/cos so +90 lands on the right.
+            float signed = Vector3.SignedAngle(forward, toAttacker.normalized, Vector3.up);
+            float rad = signed * Mathf.Deg2Rad;
+            const float radius = 110f;
+            _damageDirWedge.anchoredPosition = new Vector2(Mathf.Sin(rad) * radius, Mathf.Cos(rad) * radius);
+            _damageDirWedge.localRotation = Quaternion.Euler(0f, 0f, -signed);
+            _damageDirImage.color = new Color(1f, .32f, .24f, .95f);
+            _damageDirUntil = Time.unscaledTime + 0.9f;
+            _damageDirWedge.gameObject.SetActive(true);
+        }
+
+        private void HideDamageDirection()
+        {
+            if (_damageDirWedge != null && _damageDirWedge.gameObject.activeSelf)
+                _damageDirWedge.gameObject.SetActive(false);
         }
 
         private void OnConfirmedNetworkDamage(float appliedHealth, int roundNumber)
@@ -186,6 +273,7 @@ namespace CS2Prototype.UI
             _given = _taken = _confirmedGiven = 0f;
             _givenHits = _takenHits = _confirmedHits = 0;
             _recapSummary = null;
+            HideDamageDirection();
             if (_recapPanel != null) { _recapPanel.alpha = 0f; _recapPanel.gameObject.SetActive(false); }
             if (_recap != null) _recap.gameObject.SetActive(true);
         }
@@ -210,6 +298,17 @@ namespace CS2Prototype.UI
 
             if (_recapPanel != null && _recapPanel.gameObject.activeSelf && Time.unscaledTime >= _recapUntil)
             { _recapPanel.alpha = 0f; _recapPanel.gameObject.SetActive(false); }
+            if (_damageDirWedge != null && _damageDirWedge.gameObject.activeSelf)
+            {
+                float remain = _damageDirUntil - Time.unscaledTime;
+                if (remain <= 0f) HideDamageDirection();
+                else
+                {
+                    Color c = _damageDirImage.color;
+                    c.a = .95f * Mathf.Clamp01(remain / 0.9f);
+                    _damageDirImage.color = c;
+                }
+            }
             UpdateFriends();
         }
 

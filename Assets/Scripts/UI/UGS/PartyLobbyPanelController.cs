@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
+using CS2Prototype.Multiplayer;
 using CS2Prototype.Network.UGS.Sessions;
 
 namespace CS2Prototype.UI.UGS
@@ -47,10 +48,22 @@ namespace CS2Prototype.UI.UGS
         [Header("Status")]
         [SerializeField] private Text statusText;
 
+        [Header("Party 2-5 (130)")]
+        [SerializeField] private Button leavePartyButton;
+        [SerializeField] private Button followCaptainButton;
+        [SerializeField] private Text captainSelectionText;
+        [Tooltip("Leader-only: map id applied on end-edit via UgsPartyService.TrySetCaptainSelection.")]
+        [SerializeField] private InputField captainMapInputField;
+        [Tooltip("Leader-only: Competitive/Wingman/Casual/Practice, applied on end-edit.")]
+        [SerializeField] private InputField captainModeInputField;
+        [Tooltip("When true, leader start creates the captain's custom room through OnlineMultiplayerManager instead of only firing LeaderStartRequested/onLeaderStartRequested. The shipped prefab has no persistent call and no C# subscriber, so this is the functional path; uncheck to restore event-only behavior.")]
+        [SerializeField] private bool createPartyRoomOnLeaderStart = true;
+
         private readonly List<Text> _spawnedMemberEntries = new List<Text>();
         private bool _eventsSubscribed;
         private bool _isBusy;
         private bool _localReady;
+        private OnlineMultiplayerManager _manager;
 
         /// <summary>Raised when the local leader requests match start.</summary>
         public event Action LeaderStartRequested;
@@ -71,6 +84,8 @@ namespace CS2Prototype.UI.UGS
                     SubscribeToService();
                 }
 
+                BindServiceToManager();
+
                 RefreshAll();
             }
         }
@@ -89,7 +104,25 @@ namespace CS2Prototype.UI.UGS
             ResolveServiceIfNeeded();
             BindUi();
             SubscribeToService();
+            BindServiceToManager();
             RefreshAll();
+        }
+
+        private OnlineMultiplayerManager ResolveManager()
+        {
+            if (_manager == null)
+                _manager = FindFirstObjectByType<OnlineMultiplayerManager>();
+            return _manager;
+        }
+
+        private void BindServiceToManager()
+        {
+            if (partyService == null)
+                return;
+
+            OnlineMultiplayerManager manager = ResolveManager();
+            if (manager != null)
+                manager.BindPartyService(partyService);
         }
 
         private void OnDisable()
@@ -196,6 +229,30 @@ namespace CS2Prototype.UI.UGS
                 joinByCodeButton.onClick.RemoveListener(OnJoinByCodeClicked);
                 joinByCodeButton.onClick.AddListener(OnJoinByCodeClicked);
             }
+
+            if (leavePartyButton != null)
+            {
+                leavePartyButton.onClick.RemoveListener(OnLeavePartyClicked);
+                leavePartyButton.onClick.AddListener(OnLeavePartyClicked);
+            }
+
+            if (followCaptainButton != null)
+            {
+                followCaptainButton.onClick.RemoveListener(OnFollowCaptainClicked);
+                followCaptainButton.onClick.AddListener(OnFollowCaptainClicked);
+            }
+
+            if (captainMapInputField != null)
+            {
+                captainMapInputField.onEndEdit.RemoveListener(OnCaptainSelectionEdited);
+                captainMapInputField.onEndEdit.AddListener(OnCaptainSelectionEdited);
+            }
+
+            if (captainModeInputField != null)
+            {
+                captainModeInputField.onEndEdit.RemoveListener(OnCaptainSelectionEdited);
+                captainModeInputField.onEndEdit.AddListener(OnCaptainSelectionEdited);
+            }
         }
 
         private void UnbindUi()
@@ -205,6 +262,10 @@ namespace CS2Prototype.UI.UGS
             if (copyInviteCodeButton != null) copyInviteCodeButton.onClick.RemoveListener(OnCopyInviteCodeClicked);
             if (createPartyButton != null) createPartyButton.onClick.RemoveListener(OnCreatePartyClicked);
             if (joinByCodeButton != null) joinByCodeButton.onClick.RemoveListener(OnJoinByCodeClicked);
+            if (leavePartyButton != null) leavePartyButton.onClick.RemoveListener(OnLeavePartyClicked);
+            if (followCaptainButton != null) followCaptainButton.onClick.RemoveListener(OnFollowCaptainClicked);
+            if (captainMapInputField != null) captainMapInputField.onEndEdit.RemoveListener(OnCaptainSelectionEdited);
+            if (captainModeInputField != null) captainModeInputField.onEndEdit.RemoveListener(OnCaptainSelectionEdited);
         }
 
         private void SubscribeToService()
@@ -217,6 +278,8 @@ namespace CS2Prototype.UI.UGS
             partyService.ReadyStateChanged += HandleReadyStateChanged;
             partyService.LeaderChanged += HandleLeaderChanged;
             partyService.InviteUpdated += HandleInviteUpdated;
+            partyService.CaptainSelectionChanged += HandlePartyChanged;
+            partyService.FollowTargetChanged += HandlePartyChanged;
             _eventsSubscribed = true;
         }
 
@@ -230,6 +293,8 @@ namespace CS2Prototype.UI.UGS
             partyService.ReadyStateChanged -= HandleReadyStateChanged;
             partyService.LeaderChanged -= HandleLeaderChanged;
             partyService.InviteUpdated -= HandleInviteUpdated;
+            partyService.CaptainSelectionChanged -= HandlePartyChanged;
+            partyService.FollowTargetChanged -= HandlePartyChanged;
             _eventsSubscribed = false;
         }
 
@@ -275,6 +340,7 @@ namespace CS2Prototype.UI.UGS
             RefreshMemberList(state);
             RefreshInviteCode(state);
             RefreshReadyStatus(state);
+            RefreshCaptainSelection(state);
             RefreshButtons(state);
         }
 
@@ -407,6 +473,41 @@ namespace CS2Prototype.UI.UGS
                 readyButtonText.text = _localReady ? "UNREADY" : "READY";
         }
 
+        private void RefreshCaptainSelection(UgsPartyState state)
+        {
+            if (state == null && partyService != null)
+                state = partyService.GetPartyState();
+
+            string map = state != null && !string.IsNullOrWhiteSpace(state.SelectedMapId) ? state.SelectedMapId : "mirage";
+            string mode = state != null && !string.IsNullOrWhiteSpace(state.SelectedMode) ? state.SelectedMode : "Competitive";
+            bool hasFollow = state != null && (!string.IsNullOrWhiteSpace(state.FollowRelayCode) || !string.IsNullOrWhiteSpace(state.FollowRoomId));
+
+            if (captainSelectionText != null)
+            {
+                if (partyService == null || !partyService.HasParty)
+                    captainSelectionText.text = "Captain: -";
+                else if (!string.IsNullOrWhiteSpace(state.FollowRelayCode))
+                    captainSelectionText.text = $"Captain: {map} / {mode} • Room: AB-{state.FollowRelayCode}";
+                else if (!string.IsNullOrWhiteSpace(state.FollowRoomId))
+                    captainSelectionText.text = $"Captain: {map} / {mode} • Room: directory room";
+                else
+                    captainSelectionText.text = $"Captain: {map} / {mode}" + (hasFollow ? string.Empty : " • Room: none yet");
+            }
+
+            // Reflect the leader's selection without fighting the user while they type.
+            if (captainMapInputField != null && !captainMapInputField.isFocused && captainMapInputField.text != map)
+                captainMapInputField.text = map;
+            if (captainModeInputField != null && !captainModeInputField.isFocused && captainModeInputField.text != mode)
+                captainModeInputField.text = mode;
+        }
+
+        private int PartyMemberCount(UgsPartyState state)
+        {
+            if (state == null && partyService != null)
+                state = partyService.GetPartyState();
+            return state != null && state.Members != null ? state.Members.Count : 0;
+        }
+
         private void RefreshButtons(UgsPartyState state = null)
         {
             bool inParty = partyService != null && partyService.HasParty;
@@ -419,8 +520,22 @@ namespace CS2Prototype.UI.UGS
             if (startButton != null)
             {
                 startButton.gameObject.SetActive(!inParty || isLeader);
-                bool canStart = inParty && isLeader && !_isBusy && AreAllMembersReady(state);
+                int count = PartyMemberCount(state);
+                bool canStart = inParty && isLeader && !_isBusy &&
+                    count >= UgsPartyService.MinMembers && count <= UgsPartyService.PartyHardMaxMembers &&
+                    AreAllMembersReady(state);
                 startButton.interactable = canStart;
+            }
+
+            if (leavePartyButton != null)
+                leavePartyButton.interactable = inParty && !_isBusy;
+
+            if (followCaptainButton != null)
+            {
+                UgsPartyState followState = state ?? partyService?.GetPartyState();
+                bool hasFollowTarget = followState != null &&
+                    (!string.IsNullOrWhiteSpace(followState.FollowRelayCode) || !string.IsNullOrWhiteSpace(followState.FollowRoomId));
+                followCaptainButton.interactable = inParty && !isLeader && !_isBusy && hasFollowTarget;
             }
 
             if (startButtonText != null)
@@ -502,11 +617,34 @@ namespace CS2Prototype.UI.UGS
             }
 
             UgsPartyState state = partyService.GetPartyState();
+            int count = PartyMemberCount(state);
+            if (count < UgsPartyService.MinMembers || count > UgsPartyService.PartyHardMaxMembers)
+            {
+                SetStatus($"Party needs {UgsPartyService.MinMembers}-{UgsPartyService.PartyHardMaxMembers} members to start (now {count}).", true);
+                RefreshButtons();
+                return;
+            }
+
             if (!AreAllMembersReady(state))
             {
                 SetStatus("All party members must be ready.", true);
                 RefreshButtons();
                 return;
+            }
+
+            if (createPartyRoomOnLeaderStart)
+            {
+                OnlineMultiplayerManager manager = ResolveManager();
+                if (manager != null && manager.CreateCustomRoomForParty("Party Room", false, partyService))
+                {
+                    // The captain's room now exists; members follow via FollowRelayCode
+                    // (published by the manager tick). The shipped prefab/scene has no
+                    // LeaderStartRequested subscriber, so returning here is safe; uncheck
+                    // createPartyRoomOnLeaderStart to use the event-only path instead.
+                    SetStatus("Captain room created. Members: use FOLLOW CAPTAIN.", false);
+                    RefreshButtons(state);
+                    return;
+                }
             }
 
             SetStatus("Leader start requested.", false);
@@ -520,6 +658,74 @@ namespace CS2Prototype.UI.UGS
                 Debug.LogError($"[PartyLobbyPanelController] Leader start handler failed: {ex}");
                 SetStatus("Failed to start match.", true);
             }
+        }
+
+        private void OnLeavePartyClicked()
+        {
+            if (partyService == null)
+            {
+                SetStatus("Party service unavailable.", true);
+                return;
+            }
+
+            // Leaving the party only mutates UgsPartyService state; it never touches the
+            // room transport, so an active room connection survives leaving (130).
+            RunPartyOperation(async () =>
+            {
+                bool ok = await partyService.LeavePartyAsync();
+                SetStatus(ok ? "Left party. Room connection (if any) is unchanged." : "Failed to leave party.", !ok);
+                return ok;
+            });
+        }
+
+        private void OnFollowCaptainClicked()
+        {
+            if (partyService == null || !partyService.HasParty)
+            {
+                SetStatus("Not in a party.", true);
+                return;
+            }
+
+            if (partyService.IsLeader)
+            {
+                SetStatus("You are the captain; create/start the room instead of following.", true);
+                return;
+            }
+
+            OnlineMultiplayerManager manager = ResolveManager();
+            if (manager == null)
+            {
+                SetStatus("Online manager unavailable.", true);
+                return;
+            }
+
+            manager.BindPartyService(partyService);
+            manager.FollowPartyCaptain();
+            SetStatus("Following captain…", false);
+        }
+
+        private void OnCaptainSelectionEdited(string _)
+        {
+            if (partyService == null || !partyService.HasParty)
+                return;
+
+            if (!partyService.IsLeader)
+            {
+                SetStatus("Only the leader can choose map/mode.", true);
+                RefreshCaptainSelection(partyService.GetPartyState());
+                return;
+            }
+
+            UgsPartyState state = partyService.GetPartyState();
+            string map = captainMapInputField != null && !string.IsNullOrWhiteSpace(captainMapInputField.text)
+                ? captainMapInputField.text : state.SelectedMapId;
+            string mode = captainModeInputField != null && !string.IsNullOrWhiteSpace(captainModeInputField.text)
+                ? captainModeInputField.text : state.SelectedMode;
+
+            if (partyService.TrySetCaptainSelection(map, mode))
+                SetStatus($"Captain selection: {partyService.SelectedMapId} / {partyService.SelectedMode}.", false);
+            // Failure is already surfaced through the service Error event (HandlePartyError).
+            RefreshCaptainSelection(partyService.GetPartyState());
         }
 
         private void OnCopyInviteCodeClicked()

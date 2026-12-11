@@ -13,6 +13,7 @@ namespace CS2Prototype.Audio
         private AudioSource _voice;
         private float _cueUntil, _fade;
         private float _duck = 1f;
+        private float _externalDuck = 1f, _externalDuckTarget = 1f;
 
         internal void SetMixer(AudioMixerGroup group)
         {
@@ -46,7 +47,13 @@ namespace CS2Prototype.Audio
         {
             _cueUntil = Time.unscaledTime + .25f;
             _duck = .18f;
-            if (_voice != null) _voice.volume = BedVolume * _fade * _duck;
+            if (_voice != null) _voice.volume = BedVolume * _fade * _duck * _externalDuck;
+        }
+
+        /// <summary>Sustained duck owned by RoundTensionMusic; smoothed in Update.</summary>
+        internal void SetExternalDuck(float duck)
+        {
+            _externalDuckTarget = Mathf.Clamp(duck, .08f, 1f);
         }
 
         private void QueueRender()
@@ -64,7 +71,8 @@ namespace CS2Prototype.Audio
             _duck = Mathf.MoveTowards(_duck, Time.unscaledTime < _cueUntil ? .18f : 1f, dt * 1.7f);
             _fade = Mathf.MoveTowards(_fade, _playing == _requested && _voice.clip != null ? 1f : 0f,
                 dt * (_playing == _requested ? 1.65f : 5f));
-            _voice.volume = BedVolume * _fade * _duck;
+            _externalDuck = Mathf.MoveTowards(_externalDuck, _externalDuckTarget, dt * 2.5f);
+            _voice.volume = BedVolume * _fade * _duck * _externalDuck;
             if (_playing != _requested && _fade <= 0f) StopVoice();
 
             if (_render == null || !_render.IsCompleted)
@@ -107,6 +115,8 @@ namespace CS2Prototype.Audio
         {
             _playing = MapSoundscapeProfile.Palette.None;
             _fade = 0f;
+            // External duck is owned by RoundTensionMusic (restored to 1 on its
+            // stop/disable/destroy); do not stomp its state on a palette swap.
             if (_voice == null || _voice.clip == null) return;
             _voice.Stop();
             _voice.volume = 0f;

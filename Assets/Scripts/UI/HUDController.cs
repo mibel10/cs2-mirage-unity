@@ -10,6 +10,19 @@ using CS2Prototype.Weapons;
 
 namespace CS2Prototype.UI
 {
+    // Kill classification shown as extra tags in the killfeed. Produced by the
+    // shooter (WeaponController knows head region, wall penetration, scope
+    // state and smoke at hit time) and consumed by AddKillfeedEntry below.
+    [System.Flags]
+    public enum KillFlags
+    {
+        None = 0,
+        Headshot = 1 << 0,
+        Wallbang = 1 << 1,
+        NoScope = 1 << 2,
+        ThroughSmoke = 1 << 3
+    }
+
     public class HUDController : MonoBehaviour
     {
         [Header("Crosshair & Feedback")]
@@ -96,10 +109,22 @@ namespace CS2Prototype.UI
         private struct KillEntry
         {
             public string text;
+            public KillFlags flags;
+            public float expiresAt;
+        }
+
+        // Shooter-side context armed just before a hit resolves (the killfeed
+        // entry itself is emitted synchronously by GameManager's OnDied handler
+        // during ApplyHit, or later by the network for remote kills).
+        private struct PendingKillContext
+        {
+            public string victim;
+            public KillFlags flags;
             public float expiresAt;
         }
 
         private readonly List<KillEntry> _killfeed = new List<KillEntry>();
+        private readonly List<PendingKillContext> _pendingKills = new List<PendingKillContext>(4);
         private float _hitmarkerTimer;
         private float _damageFlashAlpha;
         private float _warningToastTimer;
@@ -380,7 +405,11 @@ namespace CS2Prototype.UI
             if (hitmarkerImage != null && _hitmarkerTimer > 0f)
             {
                 _hitmarkerTimer -= Time.deltaTime;
-                if (_hitmarkerTimer <= 0f) hitmarkerImage.gameObject.SetActive(false);
+                if (_hitmarkerTimer <= 0f)
+                {
+                    hitmarkerImage.gameObject.SetActive(false);
+                    hitmarkerImage.rectTransform.localScale = Vector3.one;
+                }
             }
 
             if (damageVignetteImage != null && _damageFlashAlpha > 0f)
@@ -518,12 +547,19 @@ namespace CS2Prototype.UI
             if (crosshairRight != null) crosshairRight.anchoredPosition = new Vector2(finalGap, 0f);
         }
 
-        public void TriggerHitMarker(bool isHeadshot)
+        public void TriggerHitMarker(bool isHeadshot) => TriggerHitMarker(isHeadshot, false);
+
+        // Kill hitmarker: stronger/longer red than a plain headshot hit, so a
+        // lethal hit is distinguishable without reading the killfeed.
+        public void TriggerHitMarker(bool isHeadshot, bool isKill)
         {
             if (hitmarkerImage == null) return;
-            hitmarkerImage.color = isHeadshot ? new Color(1f, 0.22f, 0.22f, 0.95f) : new Color(1f, 1f, 1f, 0.85f);
+            hitmarkerImage.color = isKill
+                ? new Color(1f, 0.16f, 0.16f, 1f)
+                : isHeadshot ? new Color(1f, 0.22f, 0.22f, 0.95f) : new Color(1f, 1f, 1f, 0.85f);
+            hitmarkerImage.rectTransform.localScale = isKill ? Vector3.one * 1.35f : Vector3.one;
             hitmarkerImage.gameObject.SetActive(true);
-            _hitmarkerTimer = isHeadshot ? 0.16f : 0.10f;
+            _hitmarkerTimer = isKill ? 0.22f : isHeadshot ? 0.16f : 0.10f;
         }
 
         public void TriggerDamageFlash()
@@ -670,13 +706,74 @@ namespace CS2Prototype.UI
             roundBannerText.color = color;
         }
 
-        public void AddKillfeedEntry(string killer, string weapon, bool isHeadshot, string victim)
+        public void AddKillfeedEntry(string killer, string weapon, bool isHeadshot, string victim) =>
+            AddKillfeedEntry(killer, weapon, isHeadshot, victim, KillFlags.None);
+
+        public void AddKillfeedEntry(string killer, string weapon, bool isHeadshot, string victim, KillFlags flags)
         {
-            string hsTag = isHeadshot ? " <color=#FF4444>[HS]</color>" : "";
-            string line = $"{killer} [{weapon}]{hsTag} {victim}";
-            _killfeed.Add(new KillEntry { text = line, expiresAt = Time.time + 5.5f });
+            KillFlags all = flags | ConsumePendingKillFlags(killer, victim);
+            if (isHeadshot) all |= KillFlags.Headshot;
+            string hsTag = (all & KillFlags.Headshot) != 0 ? " <color=#FF4444>[HS]</color>" : "";
+            string extraTags = "";
+            if ((all & KillFlags.Wallbang) != 0) extraTags += " <color=#FFB347>[WB]</color>";
+            if ((all & KillFlags.NoScope) != 0) extraTags += " <color=#7FD4FF>[NO-SCOPE]</color>";
+            if ((all & KillFlags.ThroughSmoke) != 0) extraTags += " <color=#C9D2DE>[SMOKE]</color>";
+            string line = $"{killer} [{weapon}]{hsTag}{extraTags} {victim}";
+            _killfeed.Add(new KillEntry { text = line, flags = all, expiresAt = Time.time + 5.5f });
             if (_killfeed.Count > 5) _killfeed.RemoveAt(0);
             RefreshKillfeedText();
+        }
+
+        // Called by the shooter's WeaponController immediately before a hit
+        // resolves. Local bot kills consume it synchronously inside ApplyHit
+        // (GameManager's OnDied handler adds the killfeed entry); remote kills
+        // consume it when the network kill message arrives, hence the longer
+        // lifetime the caller passes for SendHitToRemote hits.
+        public void ArmPendingKillFlags(string victim, KillFlags flags, float lifetime = 0.5f)
+        {
+            if (string.IsNullOrEmpty(victim) || flags == KillFlags.None) return;
+            PrunePendingKills();
+            _pendingKills.RemoveAll(p => string.Equals(p.victim, victim, System.StringComparison.OrdinalIgnoreCase));
+            _pendingKills.Add(new PendingKillContext
+            {
+                victim = victim,
+                flags = flags,
+                expiresAt = Time.time + Mathf.Max(0.05f, lifetime)
+            });
+            if (_pendingKills.Count > 4) _pendingKills.RemoveAt(0);
+        }
+
+        // The hit did not kill: drop its context so it cannot leak into the
+        // victim's next (unrelated) killfeed entry.
+        public void ClearPendingKillFlags(string victim)
+        {
+            if (string.IsNullOrEmpty(victim)) return;
+            _pendingKills.RemoveAll(p => string.Equals(p.victim, victim, System.StringComparison.OrdinalIgnoreCase));
+        }
+
+        private KillFlags ConsumePendingKillFlags(string killer, string victim)
+        {
+            if (string.IsNullOrEmpty(victim)) return KillFlags.None;
+            PrunePendingKills();
+            // Online, only attach context to kills credited to this player;
+            // another player's killfeed entry must not inherit our flags.
+            var net = OnlineMultiplayerManager.Instance;
+            if (net != null && net.IsOnlineActive &&
+                !string.Equals(killer, net.LocalPlayerName, System.StringComparison.Ordinal)) return KillFlags.None;
+            for (int i = 0; i < _pendingKills.Count; i++)
+            {
+                if (!string.Equals(_pendingKills[i].victim, victim, System.StringComparison.OrdinalIgnoreCase)) continue;
+                KillFlags flags = _pendingKills[i].flags;
+                _pendingKills.RemoveAt(i);
+                return flags;
+            }
+            return KillFlags.None;
+        }
+
+        private void PrunePendingKills()
+        {
+            for (int i = _pendingKills.Count - 1; i >= 0; i--)
+                if (Time.time >= _pendingKills[i].expiresAt) _pendingKills.RemoveAt(i);
         }
 
         private void RefreshKillfeedText()

@@ -60,6 +60,58 @@ namespace CS2Prototype.Audio
         }
     }
 
+    /// <summary>
+    /// Pure tension curve for the last-10-seconds round clock music
+    /// (RoundTensionMusic). Continuous at entry (10s remaining) and at the
+    /// deadline (0s), so cadence/pitch/volume never jump between frames.
+    /// No Unity audio objects here: testable from EditMode tests like
+    /// C4BipController.IntervalFor above.
+    /// </summary>
+    public static class RoundTensionCurve
+    {
+        public const float WindowSeconds = 10f;
+
+        public static bool InWindow(float remaining) =>
+            float.IsFinite(remaining) && remaining > 0f && remaining <= WindowSeconds;
+
+        /// <summary>0 at 10s remaining, 1 at 0s, smoothstepped in between.</summary>
+        public static float Intensity(float remaining)
+        {
+            if (!float.IsFinite(remaining)) return 0f;
+            float t = Mathf.Clamp01(1f - remaining / WindowSeconds);
+            return t * t * (3f - 2f * t);
+        }
+
+        /// <summary>Slow pulse at entry (~57 BPM) tightening to ~230 BPM at zero.</summary>
+        public static float IntervalFor(float remaining)
+        {
+            float u = Mathf.Pow(Intensity(remaining), 1.25f);
+            return Mathf.Lerp(1.05f, .26f, u);
+        }
+
+        /// <summary>Low pulse pitch; the bright tick uses a wider, higher sweep.</summary>
+        public static float PitchFor(float remaining, bool bright)
+        {
+            float u = Intensity(remaining);
+            return bright ? Mathf.Lerp(.95f, 1.65f, u) : Mathf.Lerp(.82f, 1.42f, u);
+        }
+
+        /// <summary>
+        /// User volume scaled by intensity with a short entry fade, so activation
+        /// at exactly 10.000s is silent and swells in over the first ~0.9s.
+        /// </summary>
+        public static float VolumeFor(float remaining, float userVolume)
+        {
+            if (!float.IsFinite(remaining) || !float.IsFinite(userVolume)) return 0f;
+            float entry = Mathf.Clamp01((WindowSeconds - remaining) / .9f);
+            return Mathf.Clamp01(userVolume) * Mathf.Lerp(.30f, 1f, Intensity(remaining)) * entry;
+        }
+
+        /// <summary>Bright tick layers onto beats from mid-window, off-beats near the end.</summary>
+        public static bool TickOnBeat(float remaining) => Intensity(remaining) >= .50f;
+        public static bool TickOffBeat(float remaining) => Intensity(remaining) >= .80f;
+    }
+
     public static class FakeDefuseAudio
     {
         public static float AudibleRadius = 12f;

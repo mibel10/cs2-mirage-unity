@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using CS2Prototype.Core;
 using UnityEngine;
 
 namespace CS2Prototype.AI
@@ -28,6 +29,13 @@ namespace CS2Prototype.AI
         private float nextDecision, pendingSince, rotationUntil;
         private int round = int.MinValue, pendingSite = -1, rotationSite = -1, defuserId;
         private BotTeam team;
+        // Item 107 fake plant: 0 none, 1 going, 2 planting, 3 aborted (rotate
+        // to the other site), 4 converted to a real plant (CT contact seen).
+        private const int FakeGoing = 1, FakePlanting = 2, FakeAborted = 3, FakeConverted = 4;
+        private int fakePhase, fakeSite, currentObjectiveSite;
+        // Item 102 execute utility designation for this decision tick.
+        private int utilityThrowerId, utilityFlashId;
+        private Vector3 utilityStand, utilityTarget, flashStand, flashTarget;
         public int RebuildCount { get; private set; }
         public int MemberCount => roster.Count;
         public int RotationSite => rotationSite;
@@ -47,6 +55,7 @@ namespace CS2Prototype.AI
             {
                 round = context.Round; team = context.Team; slots.Clear(); defuserId = 0;
                 pendingSite = rotationSite = -1; rotationUntil = 0;
+                fakePhase = 0; fakeSite = 0; currentObjectiveSite = 0;
             }
             context.HasSiteA &= BotTeamRules.Finite(context.SiteA);
             context.HasSiteB &= BotTeamRules.Finite(context.SiteB);
@@ -74,7 +83,9 @@ namespace CS2Prototype.AI
                 }
             for (int i = 0; i < roster.Count; i++) { roles[i] = BotTeamRole.None; sites[i] = context.ValidSite(0); }
             UpdateRotation(now, context);
+            UpdateFakePlant(now, context);
             AssignRoles(context);
+            DesignateUtility(context);
             RebuildCount++;
             for (int i = 0; i < roster.Count; i++) BuildDestination(i, now, context, anchors);
             return true;
@@ -112,6 +123,64 @@ namespace CS2Prototype.AI
             if (candidate < 0 && now >= rotationUntil) rotationSite = -1;
         }
 
+        // Item 107: deterministic per-round fake plant. The carrier heads to
+        // the attacked site and starts planting; once the plant is partially
+        // done (>= FakePlantAbortProgress) with no CT contact info near that
+        // site, the plant aborts and the whole T side rotates to the other
+        // site. If a fresh CT contact near the fake site exists instead, the
+        // fake converts into a real plant (no rotation).
+        private void UpdateFakePlant(float now, BotTeamContext context)
+        {
+            int carrier = -1;
+            for (int i = 0; i < roster.Count; i++)
+                if (roster[i].IsCarrier) { carrier = i; break; }
+            if (fakePhase == 0)
+            {
+                if (context.Team == BotTeam.Terrorists && carrier >= 0 && !context.BombPlanted &&
+                    context.HasObjectives && context.HasSiteA && context.HasSiteB &&
+                    BotTeamRules.ShouldFakePlant(context.Round))
+                {
+                    fakeSite = context.ValidSite(context.AttackSite);
+                    fakePhase = FakeGoing;
+                }
+                return;
+            }
+            if (carrier < 0) { fakePhase = FakeConverted; return; } // carrier lost: no fake this round
+            if (fakePhase == FakeGoing && roster[carrier].PlantProgress > .001f) fakePhase = FakePlanting;
+            if (fakePhase != FakePlanting || roster[carrier].PlantProgress < BotTeamRules.FakePlantAbortProgress) return;
+            Vector3 sitePos = context.SitePosition(fakeSite);
+            bool ctNear = context.HasContact && context.ContactUntil > now &&
+                BotTeamRules.Finite(context.ContactPosition) &&
+                (sitePos - context.ContactPosition).sqrMagnitude <= 22f * 22f;
+            fakePhase = ctNear ? FakeConverted : FakeAborted;
+        }
+
+        // Item 102: designate one Support bot carrying a smoke as the execute
+        // thrower (registered lineup for this map/site) and the Entry bot
+        // carrying a flash as the entry-flash thrower.
+        private void DesignateUtility(BotTeamContext c)
+        {
+            utilityThrowerId = utilityFlashId = 0;
+            utilityStand = utilityTarget = flashStand = flashTarget = default;
+            if (c.Team != BotTeam.Terrorists || c.BombPlanted || !c.HasObjectives) return;
+            int site = currentObjectiveSite;
+            Vector3 sitePos = c.SitePosition(site);
+            for (int i = 0; i < roster.Count; i++)
+            {
+                if (roles[i] == BotTeamRole.Support && roster[i].HasSmoke && !roster[i].IsCarrier &&
+                    BotUtilitySpots.TryResolve(c.MapId, site, UtilityType.Smoke, sitePos, roster[i].Position,
+                        out Vector3 stand, out Vector3 target, out _))
+                { utilityThrowerId = roster[i].Id; utilityStand = stand; utilityTarget = target; break; }
+            }
+            for (int i = 0; i < roster.Count; i++)
+            {
+                if (roles[i] == BotTeamRole.Entry && roster[i].HasFlash &&
+                    BotUtilitySpots.TryResolve(c.MapId, site, UtilityType.Flash, sitePos, roster[i].Position,
+                        out Vector3 stand, out Vector3 target, out _))
+                { utilityFlashId = roster[i].Id; flashStand = stand; flashTarget = target; break; }
+            }
+        }
+
         private int Assign(BotTeamRole role, int site, bool preserve = true)
         {
             if (preserve)
@@ -134,6 +203,11 @@ namespace CS2Prototype.AI
                 return;
             }
             int objectiveSite = c.ValidSite(c.BombPlanted ? c.PlantedSite : c.AttackSite);
+            // Item 107: while faking, the attacked site is the fake one; after
+            // the abort the whole side rotates to the other site.
+            if (!c.BombPlanted && fakePhase == FakeAborted) objectiveSite = fakeSite == 0 ? 1 : 0;
+            else if (!c.BombPlanted && fakePhase != 0 && fakePhase != FakeConverted) objectiveSite = c.ValidSite(fakeSite);
+            currentObjectiveSite = objectiveSite;
             if (c.BombPlanted && c.Team == BotTeam.CounterTerrorists)
             {
                 int elected = ElectDefuser(c);
@@ -223,7 +297,8 @@ namespace CS2Prototype.AI
             Vector3 arc = Quaternion.Euler(0, slot.Lane * 137.508f, 0) * Vector3.forward;
             Vector3 desired = objective + arc * (c.BombPlanted ? 7f : 6f);
             Vector3 look = objective + arc * 16f;
-            bool exact = role == BotTeamRole.Defuser || role == BotTeamRole.Carrier || role == BotTeamRole.RecoverBomb;
+            bool exact = role == BotTeamRole.Defuser || role == BotTeamRole.Carrier || role == BotTeamRole.RecoverBomb ||
+                member.Id == utilityThrowerId || member.Id == utilityFlashId;
             bool hold = role == BotTeamRole.Cover || role == BotTeamRole.Defender || role == BotTeamRole.Rotator ||
                 c.BombPlanted && role == BotTeamRole.Support;
             if (exact) desired = role == BotTeamRole.RecoverBomb ? c.LooseBombPosition : objective;
@@ -246,6 +321,10 @@ namespace CS2Prototype.AI
             }
             if (role == BotTeamRole.Rotator && rotationSite < 0 && c.HasSiteA && c.HasSiteB)
                 desired = Vector3.Lerp(c.SiteA, c.SiteB, .5f);
+            // Item 102: designated throwers go to the lineup stand point; the
+            // carrier-follow offset above must not move them off it.
+            if (member.Id == utilityThrowerId) { desired = utilityStand; look = utilityTarget; }
+            else if (member.Id == utilityFlashId) { desired = flashStand; look = flashTarget; }
             if (c.HasContact && c.ContactUntil > now && BotTeamRules.Finite(c.ContactPosition))
             {
                 look = c.ContactPosition;
@@ -262,8 +341,13 @@ namespace CS2Prototype.AI
             }
             if (slot.HasDestination) reserved.Add(slot.Destination);
             slot.Role = role; slot.Phase = phase; slot.Site = site;
+            bool isThrower = member.Id == utilityThrowerId, isFlasher = member.Id == utilityFlashId;
             slot.Plan = new BotTeamPlan(role, phase, slot.Destination, look, slot.HasDestination,
-                hold, slot.Lane, site, RebuildCount);
+                hold, slot.Lane, site, RebuildCount,
+                slot.HasDestination && (isThrower || isFlasher),
+                isThrower ? utilityTarget : isFlasher ? flashTarget : default,
+                isFlasher ? UtilityType.Flash : UtilityType.Smoke,
+                role == BotTeamRole.Carrier && (fakePhase == FakeGoing || fakePhase == FakePlanting));
         }
 
         private Vector3 SelectAnchor(Vector3 desired, IReadOnlyList<Vector3> anchors, List<Vector3> occupied, int ownId)

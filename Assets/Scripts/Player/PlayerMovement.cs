@@ -29,6 +29,14 @@ namespace CS2Prototype.Player
         public float gravity = -19.8f;
         public float jumpBufferWindow = 0.14f;
 
+        [Header("Edgebug (landing exactly on a box/platform edge)")]
+        public const float DefaultEdgeBugMinFallSpeed = 7f;
+        public const float DefaultEdgeBugMaxSupportRatio = 0.5f;
+        public const float DefaultEdgeBugEdgeMargin = 0.2f;
+        public float edgeBugMinFallSpeed = DefaultEdgeBugMinFallSpeed;
+        public float edgeBugMaxSupportRatio = DefaultEdgeBugMaxSupportRatio;
+        public float edgeBugEdgeMargin = DefaultEdgeBugEdgeMargin;
+
         [Header("Crouch Settings")]
         public float standingHeight = 1.8f;
         public float crouchHeight = 1.15f;
@@ -89,6 +97,9 @@ namespace CS2Prototype.Player
         public float SourceUnitsSpeed => CurrentHorizontalSpeed * (250f / Mathf.Max(0.01f, runSpeed));
         public bool IsPhysicallyGrounded => _cc != null && _cc.isGrounded && _verticalVelocity <= 0f;
         public bool IsGrounded => IsPhysicallyGrounded || (_verticalVelocity <= 0f && _groundedGraceTimer > 0f);
+        public Vector3 Velocity => new Vector3(_horizontalVelocity.x, _verticalVelocity, _horizontalVelocity.z);
+        public float VerticalVelocity => _verticalVelocity;
+        public bool LastLandingWasEdgeBug { get; private set; }
         public Quaternion AimRotation => (cameraTransform != null && cameraTransform.parent != null
             ? cameraTransform.parent.rotation : transform.rotation) * Quaternion.Euler(_cameraPitch, 0f, 0f);
         public Vector2 VisualRecoil => new Vector2(_recoilPitch, _recoilYaw);
@@ -299,6 +310,7 @@ namespace CS2Prototype.Player
             _tagStartMultiplier = 1f;
             _strideDistance = 0f;
             _landingDip = 0f;
+            LastLandingWasEdgeBug = false;
             IsCrouching = IsWalking = false;
             lastHitCaliberPower = 1f;
             _currentSurface = SurfaceType.Concrete;
@@ -358,7 +370,13 @@ namespace CS2Prototype.Player
             bool jump = CrossPlatformInput.GetJumpDown();
             Vector2 move = CrossPlatformInput.GetMoveAxis();
             if (MoveOnLadder(move, jump)) return;
-            if (jump) _jumpBufferTimer = Mathf.Max(PhysicsSlice, jumpBufferWindow);
+            // Tolerant bhop: a fresh press/scroll tick arms the buffer, and
+            // holding jump while falling at speed keeps it armed, so landing
+            // immediately re-jumps (Step's jumped branch skips ground friction
+            // and the ground-speed clamp, preserving speed up to maxBhopSpeed).
+            if (jump || (CrossPlatformInput.GetJumpHeld() && _verticalVelocity <= 0f &&
+                         _currentPlanarSpeed > 0.5f))
+                _jumpBufferTimer = Mathf.Max(PhysicsSlice, jumpBufferWindow);
             Vector3 wish = transform.right * move.x + transform.forward * move.y;
             wish.y = 0f;
             float strength = Mathf.Clamp01(wish.magnitude);
@@ -490,6 +508,7 @@ namespace CS2Prototype.Player
                 (grounded || _groundedGraceTimer > 0f);
             if (jumped)
             {
+                LastLandingWasEdgeBug = false;
                 _jumpBufferTimer = _groundedGraceTimer = 0f;
                 _verticalVelocity = jumpForce;
                 AirAccelerate(direction, airWishSpeedCap * inputStrength, airAccelerate * 0.5f, dt);
@@ -571,12 +590,114 @@ namespace CS2Prototype.Player
 
         private void Land(float speed)
         {
+            // Edgebug: no landing dip/thud, just a click. This game has no
+            // landing fall-damage path for PlayerMovement to waive (fall
+            // damage exists only as the Killzone trigger), so the landing
+            // audio/dip is the penalty being suppressed; LastLandingWasEdgeBug
+            // exposes the outcome to any future fall-damage consumer.
+            LastLandingWasEdgeBug = TryEdgeBug(speed);
+            if (LastLandingWasEdgeBug)
+            {
+                _strideDistance = 0f;
+                _audio?.PlaySound(SoundType.ScopeClick, 0.55f);
+                return;
+            }
             float strength = LandingStrength(speed);
             if (strength <= 0f) return;
             _landingDip = Mathf.Max(_landingDip, .11f * strength);
             _audio?.PlayFootstep(_currentSurface, transform.position, .17f + .37f * strength,
                 local: true, pace: FootstepPace.Landing);
             _strideDistance = 0f;
+        }
+
+        // Conservative by construction: purely cosmetic (no velocity, grace
+        // or jump change), one-shot per landing, and it requires a fast fall
+        // onto genuinely partial support right at a collider edge, so it
+        // cannot be chained into flight or reused as a floor.
+        private bool TryEdgeBug(float fallSpeed)
+        {
+            if (!float.IsFinite(fallSpeed) || fallSpeed < edgeBugMinFallSpeed) return false;
+            SampleEdgeSupport(out float supportRatio, out float edgeDistance);
+            return IsEdgeBugLanding(fallSpeed, supportRatio, edgeDistance,
+                edgeBugMinFallSpeed, edgeBugMaxSupportRatio, edgeBugEdgeMargin);
+        }
+
+        internal static bool IsEdgeBugLanding(float fallSpeed, float supportRatio, float edgeDistance,
+            float minFallSpeed, float maxSupportRatio, float edgeMargin)
+        {
+            return float.IsFinite(fallSpeed) && float.IsFinite(supportRatio) &&
+                float.IsFinite(edgeDistance) && float.IsFinite(minFallSpeed) &&
+                float.IsFinite(maxSupportRatio) && float.IsFinite(edgeMargin) &&
+                fallSpeed >= minFallSpeed &&
+                supportRatio > 0f && supportRatio <= maxSupportRatio &&
+                edgeDistance >= 0f && edgeDistance <= edgeMargin;
+        }
+
+        internal static bool IsEdgeBugLanding(float fallSpeed, float supportRatio, float edgeDistance) =>
+            IsEdgeBugLanding(fallSpeed, supportRatio, edgeDistance,
+                DefaultEdgeBugMinFallSpeed, DefaultEdgeBugMaxSupportRatio, DefaultEdgeBugEdgeMargin);
+
+        private readonly RaycastHit[] _edgeHits = new RaycastHit[16];
+
+        // Samples the capsule footprint (center + 8 ring points at 85% radius)
+        // straight down: supportRatio is the supported fraction, and
+        // edgeDistance is how close the nearest supported point lies to its
+        // collider's bounds edge in XZ (nearest of the four faces).
+        private void SampleEdgeSupport(out float supportRatio, out float edgeDistance)
+        {
+            supportRatio = 0f;
+            edgeDistance = float.PositiveInfinity;
+            if (_cc == null) return;
+            float scale = Mathf.Max(Mathf.Abs(transform.lossyScale.x), Mathf.Abs(transform.lossyScale.z));
+            float radius = Mathf.Max(.01f, (_cc.radius - _cc.skinWidth * .25f) * scale) * .85f;
+            Vector3 feet = transform.TransformPoint(_cc.center - Vector3.up * (_cc.height * .5f));
+            int supported = 0;
+            const int samples = 9;
+            for (int i = 0; i < samples; i++)
+            {
+                Vector3 point = feet;
+                if (i > 0)
+                {
+                    float a = (i - 1) * Mathf.PI * .25f;
+                    point += (transform.right * Mathf.Cos(a) + transform.forward * Mathf.Sin(a)) * radius;
+                }
+                if (CastDownForEdge(point, out RaycastHit hit))
+                {
+                    supported++;
+                    edgeDistance = Mathf.Min(edgeDistance, EdgeDistanceInBounds(hit));
+                }
+            }
+            supportRatio = supported / (float)samples;
+        }
+
+        private bool CastDownForEdge(Vector3 feet, out RaycastHit hit)
+        {
+            hit = default;
+            int count = Physics.RaycastNonAlloc(feet + Vector3.up * .25f, Vector3.down, _edgeHits, .6f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            bool found = false;
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit candidate = _edgeHits[i];
+                if (candidate.collider == null || candidate.collider == _cc ||
+                    candidate.collider.transform.IsChildOf(transform) || candidate.normal.y < .55f)
+                    continue;
+                if (!found || candidate.distance < hit.distance)
+                {
+                    hit = candidate;
+                    found = true;
+                }
+            }
+            // Ground within ~0.2m below the feet (ray starts 0.25m above them).
+            return found && hit.distance <= .45f;
+        }
+
+        private static float EdgeDistanceInBounds(RaycastHit hit)
+        {
+            Bounds b = hit.collider.bounds;
+            Vector3 p = hit.point;
+            return Mathf.Min(Mathf.Min(p.x - b.min.x, b.max.x - p.x),
+                Mathf.Min(p.z - b.min.z, b.max.z - p.z));
         }
 
         internal static float LandingStrength(float speed) => Mathf.InverseLerp(3.2f, 11f, speed);

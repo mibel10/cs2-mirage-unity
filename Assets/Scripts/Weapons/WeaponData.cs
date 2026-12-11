@@ -54,6 +54,9 @@ namespace CS2Prototype.Weapons
         public int killReward = 300;
         public bool isAutomatic;
         public bool hasScope;
+        // Scoped bolt-action weapons (AWP / SSG 08) eligible for the optional
+        // hold-to-repeat accessibility auto-fire; a user setting, not per-weapon state.
+        public bool supportsHeldAutoFire;
         public bool isMelee;
         public float moveSpeedMultiplier = 1.0f;
         public float baseDamage;
@@ -238,6 +241,7 @@ namespace CS2Prototype.Weapons
                         killReward = 300,
                         isAutomatic = false,
                         hasScope = true,
+                        supportsHeldAutoFire = true,
                         moveSpeedMultiplier = 0.96f,
                         baseDamage = 65f, // 2 body shots to kill (130 dmg), 1-shot headshot
                         armorPenetration = 0.85f,
@@ -270,6 +274,7 @@ namespace CS2Prototype.Weapons
                         killReward = 100,
                         isAutomatic = false,
                         hasScope = true,
+                        supportsHeldAutoFire = true,
                         moveSpeedMultiplier = 0.82f,
                         baseDamage = 115f, // 1-shot torso/head kill
                         armorPenetration = 0.975f,
@@ -543,6 +548,11 @@ namespace CS2Prototype.Weapons
                     return GetDefinition(WeaponId.Glock);
             }
         }
+
+        // Only true for the scoped bolt-action pair (AWP / SSG 08): the held-fire
+        // accessibility toggle never turns semi-auto rifles/pistols automatic.
+        public static bool IsHeldAutoFireWeapon(WeaponDefinition def) =>
+            def != null && def.supportsHeldAutoFire && def.hasScope;
 
         private static Vector2[] BuildAk47SprayPattern()
         {

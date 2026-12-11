@@ -6,7 +6,10 @@ namespace CS2Prototype.Core
         Premier = 1,
         Wingman = 2,
         Deathmatch = 3,
-        Casual = 4
+        Casual = 4,
+        // Offline practice scenario only (see GameManager.TryStartRetakes): it never
+        // goes through StartMatch/StartRound, so this preset is declarative data.
+        Retakes = 5
     }
 
     public class GameModeRules
@@ -34,6 +37,10 @@ namespace CS2Prototype.Core
                     r.playersPerTeam = 5; r.roundsToWin = 9; r.activeBombsites = 2; break;
                 case GameMode.Deathmatch:
                     r.playersPerTeam = 0; r.roundsToWin = 0; r.hasBomb = false; r.overtime = false; r.activeBombsites = 0; r.roundTimeSeconds = 600; break;
+                case GameMode.Retakes:
+                    // CT side = player + 1 allied bot, vs a configurable T count (default 3).
+                    // Endless instant retries: no match score, the scenario keeps its own tally.
+                    r.playersPerTeam = 2; r.roundsToWin = 0; r.activeBombsites = 1; r.roundTimeSeconds = 40; r.overtime = false; break;
             }
             return r;
         }

@@ -81,6 +81,31 @@ namespace CS2Prototype.AI
         private Vector3 _routeGoal, _coverPoint;
         private float _reloadUntil, _nextBurst, _nextContactShare, _nextCoverSearch, _plantProgress;
         private bool _hasCover;
+        // Items 102/107: this bot's own utility inventory and fake-plant state.
+        private UtilityInventory _utility = new UtilityInventory();
+        private bool _boughtThisSpawn, _wasFakePlanting;
+        private float _utilityAimUntil;
+        private int _fakePlantBeat;
+        internal bool HasSmokeUtility => _utility != null && _utility.GetCount(UtilityType.Smoke) > 0;
+        internal bool HasFlashUtility => _utility != null && _utility.GetCount(UtilityType.Flash) > 0;
+        internal float CarrierPlantProgress => isBombCarrier && !_hasPlanted ? _plantProgress : 0f;
+
+        // The project has no per-bot money or utility price table (GameManager
+        // only tracks the human's PlayerMoney), so each local bot keeps a
+        // small persistent economy keyed by its stable roster name: CS2
+        // prices (smoke $300, flash $200), round win $3250 and the standard
+        // loss-bonus ladder, credited on the bot's first buy of each round.
+        public const int SmokePrice = 300, FlashPrice = 200;
+        private sealed class BotEconomyState
+        {
+            public int Money, LossStreak, LastRound, LastCtScore, LastTScore, LastBuyRound = int.MinValue;
+        }
+        private static readonly System.Collections.Generic.Dictionary<string, BotEconomyState> BotEconomies =
+            new System.Collections.Generic.Dictionary<string, BotEconomyState>(16);
+        private BotEconomyState _economy;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetBotEconomies() => BotEconomies.Clear();
         private bool _initialized, _directRouteClear;
         private int _targetScanCursor;
         private float _nextDirectRouteCheck;
@@ -128,6 +153,17 @@ namespace CS2Prototype.AI
             _defusePlanSite = _defusePost = null; _objective = null; _hasPlanted = false;
             TeamPlan = default; _initialized = true;
             _roundsInMagazine = 30; _reloadUntil = _nextBurst = 0; _plantProgress = 0;
+            _utility = new UtilityInventory(); _boughtThisSpawn = false;
+            _utilityAimUntil = 0f; _wasFakePlanting = false; _fakePlantBeat = 0;
+            _economy = null;
+            if (!string.IsNullOrEmpty(botName) && BotEconomies.TryGetValue(botName, out BotEconomyState saved))
+                _economy = saved;
+            if (_economy == null)
+            {
+                _economy = new BotEconomyState { Money = _game != null ?
+                    EconomyManager.ClampMoney(_game.startingMoney) : 800 };
+                if (!string.IsNullOrEmpty(botName)) BotEconomies[botName] = _economy;
+            }
             _playerTarget = playerTarget;
             _playerHealth = _playerTarget != null ? _playerTarget.GetComponent<HealthSystem>() : null;
             _humanTarget = _playerTarget;
@@ -241,10 +277,17 @@ namespace CS2Prototype.AI
                 return;
             }
             if (_game != null && !_game.IsTrainingMode && _game.CurrentRoundPhase != GameManager.LocalRoundPhase.Live)
-            { LeaveDefuse(); _plantProgress = 0; return; }
+            {
+                // Item 102: bots buy their own smoke/flash during buy freeze,
+                // from their own persistent economy (see BotEconomyState).
+                if (_game.CurrentRoundPhase == GameManager.LocalRoundPhase.BuyFreeze) TryBuyUtilities();
+                LeaveDefuse(); _plantProgress = 0; return;
+            }
+            if (_game != null && _game.IsTrainingMode) TryBuyUtilities();
             if (_teamDirector == null && !_freeForAll) _teamDirector = BotTeamDirector.Join(this, _waypoints, _game);
             _teamDirector?.Tick(Time.time, Time.frameCount);
             if (_teamDirector != null && _teamDirector.TryGetPlan(this, out BotTeamPlan plan)) TeamPlan = plan;
+            SyncCarrierSiteFromPlan();
 
             if (_humanTarget == null && Time.time >= _nextTargetLookup)
             {
@@ -389,6 +432,77 @@ namespace CS2Prototype.AI
                 blocked ? 1.5f : 2.3f);
         }
 
+        // Runs once per spawn, during BuyFreeze (or training warmup). The
+        // round income is settled on the first buy attempt of a new round by
+        // comparing the public scoreboard against the last settled round.
+        private void TryBuyUtilities()
+        {
+            if (!LocalSimulationAllowed || _isDead || _boughtThisSpawn || _economy == null || _game == null) return;
+            int round = _game.RoundNumber;
+            if (_economy.LastBuyRound != round)
+            {
+                if (_economy.LastRound > 0 && round > _economy.LastRound)
+                {
+                    bool won = Team == BotTeam.CounterTerrorists ?
+                        _game.CtScore > _economy.LastCtScore : _game.TScore > _economy.LastTScore;
+                    if (won)
+                    {
+                        _economy.Money = EconomyManager.ClampMoney(_economy.Money + EconomyManager.RewardRoundWin());
+                        _economy.LossStreak = 0;
+                    }
+                    else
+                    {
+                        int[] bonus = { 1400, 1900, 2400, 2900, 3400 };
+                        _economy.Money = EconomyManager.ClampMoney(
+                            _economy.Money + bonus[Mathf.Min(_economy.LossStreak, bonus.Length - 1)]);
+                        _economy.LossStreak++;
+                    }
+                }
+                else if (round < _economy.LastRound)
+                {
+                    _economy.Money = EconomyManager.ClampMoney(_game.startingMoney);
+                    _economy.LossStreak = 0;
+                }
+                _economy.LastRound = round;
+                _economy.LastCtScore = _game.CtScore; _economy.LastTScore = _game.TScore;
+                _economy.LastBuyRound = round;
+            }
+            _boughtThisSpawn = true;
+            // Deterministic per-seat buy order (even seat: smoke first).
+            int seat = !string.IsNullOrEmpty(_botName) && char.IsDigit(_botName[_botName.Length - 1]) ?
+                _botName[_botName.Length - 1] - '0' : 0;
+            if (seat % 2 == 0) { TryBuyUtility(UtilityType.Smoke, SmokePrice); TryBuyUtility(UtilityType.Flash, FlashPrice); }
+            else { TryBuyUtility(UtilityType.Flash, FlashPrice); TryBuyUtility(UtilityType.Smoke, SmokePrice); }
+        }
+
+        private void TryBuyUtility(UtilityType type, int price)
+        {
+            if (_utility == null || _economy.Money < price || !_utility.CanAdd(type)) return;
+            if (!_utility.Add(type)) return;
+            _economy.Money = EconomyManager.ClampMoney(_economy.Money - price);
+            _audio?.PlaySoundAtPoint(SoundType.BuySuccess, transform.position, .3f);
+        }
+
+        // Item 107 rotation sync: the planner may flip the attacked site
+        // (fake-plant abort); the carrier must retarget its plant site, and a
+        // fake plant interrupted by that flip plays its abort cue exactly once.
+        private void SyncCarrierSiteFromPlan()
+        {
+            if (!isBombCarrier || _hasPlanted || _game == null || targetBombsite == null ||
+                TeamPlan.Role != BotTeamRole.Carrier || !TeamPlan.HasDestination) return;
+            Transform wanted = TeamPlan.Site == 1 && _game.CurrentGameMode != GameMode.Wingman &&
+                _game.bombSiteB != null ? _game.bombSiteB : _game.bombSiteA;
+            if (wanted == null || wanted == targetBombsite) return;
+            targetBombsite = wanted;
+            targetSiteName = TeamPlan.Site == 1 ? "B" : "A";
+            _plantProgress = 0f; _fakePlantBeat = 0;
+            if (_wasFakePlanting)
+            {
+                _wasFakePlanting = false;
+                _audio?.PlaySoundAtPoint(SoundType.BombDefuseStart, transform.position, .8f);
+            }
+        }
+
         private bool TryPlayObjective()
         {
             if (Team == BotTeam.Terrorists && !isBombCarrier && TeamPlan.Role == BotTeamRole.RecoverBomb &&
@@ -417,6 +531,22 @@ namespace CS2Prototype.AI
                     lineChecked && lineOpen)
                 {
                     _plantProgress = BombInteractionRules.Advance(_plantProgress, true, Time.deltaTime, BombInteractionRules.PlantSeconds);
+                    // Item 107: a fake plant ticks like a real one (audible to
+                    // the human and fed to the CT side as plant-sound contact)
+                    // but never completes; the planner aborts it at partial
+                    // progress and rotates the side to the other site.
+                    if (TeamPlan.FakePlant)
+                    {
+                        _wasFakePlanting = true;
+                        int beat = Mathf.FloorToInt(_plantProgress * 6f);
+                        if (beat != _fakePlantBeat)
+                        {
+                            _fakePlantBeat = beat;
+                            _audio?.PlaySoundAtPoint(SoundType.ScopeClick, transform.position, .65f);
+                            _teamDirector?.ObservePlantSound(transform.position);
+                        }
+                    }
+                    else _wasFakePlanting = false;
                     ApplyGravityAndMove(Vector3.zero);
                     if (_plantProgress >= 1)
                     {
@@ -426,7 +556,7 @@ namespace CS2Prototype.AI
                             _game != null && _game.CurrentGameMode == GameMode.Wingman ? "A" : targetSiteName);
                     }
                 }
-                else { _plantProgress = 0; AdvanceViaWaypoints(destination, chaseSpeed * .9f); }
+                else { _plantProgress = 0; _fakePlantBeat = 0; AdvanceViaWaypoints(destination, chaseSpeed * .9f); }
                 return true;
             }
 
@@ -504,18 +634,68 @@ namespace CS2Prototype.AI
             Vector3 delta = TeamPlan.Destination - transform.position;
             if (delta.sqrMagnitude > 2.25f)
             {
+                _utilityAimUntil = 0f;
                 float speed = TeamPlan.Role == BotTeamRole.Entry || TeamPlan.Role == BotTeamRole.Defuser ||
                     TeamPlan.Role == BotTeamRole.RecoverBomb ? chaseSpeed : patrolSpeed;
                 AdvanceViaWaypoints(TeamPlan.Destination, speed);
             }
             else
             {
+                // Item 102: at the plan's execution point a designated thrower
+                // throws its registered lineup before the entry proceeds.
+                if (TryThrowPlannedUtility()) return true;
                 Vector3 look = TeamPlan.LookAt - transform.position; look.y = 0;
                 float scan = Mathf.Sin(Time.time * .65f + TeamPlan.Lane) * 30f;
                 RotateTowards(Quaternion.Euler(0, scan, 0) * look.normalized, 4f);
                 ApplyGravityAndMove(Vector3.zero);
             }
             return true;
+        }
+
+        // Item 102: grounded lineup throw from the plan execution point. The
+        // launch velocity is ballistic-solved to the registered target and
+        // the grenade then flies/bounces under GrenadeBehavior physics like
+        // a human throw (no jumpthrow bonus: the bot stays grounded).
+        private bool TryThrowPlannedUtility()
+        {
+            if (!TeamPlan.HasUtilityTarget || _seesPlayer || _utility == null ||
+                _utility.GetCount(TeamPlan.UtilityKind) <= 0) return false;
+            Vector3 toTarget = TeamPlan.UtilityTarget - transform.position;
+            if (toTarget.sqrMagnitude < .25f) return false;
+            Vector3 flat = toTarget; flat.y = 0f;
+            if (flat.sqrMagnitude > .01f) RotateTowards(flat.normalized, 8f);
+            if (_utilityAimUntil <= 0f)
+            {
+                _utilityAimUntil = Time.time + .35f;
+                ApplyGravityAndMove(Vector3.zero);
+                return true;
+            }
+            if (Time.time < _utilityAimUntil) { ApplyGravityAndMove(Vector3.zero); return true; }
+            _utilityAimUntil = 0f;
+            Vector3 origin = transform.position + Vector3.up * 1.55f + transform.forward * .45f;
+            float gravity = Mathf.Abs(Physics.gravity.y) > .01f ? Mathf.Abs(Physics.gravity.y) : 9.81f;
+            if (!BotBallistics.TrySolve(origin, TeamPlan.UtilityTarget, 14f, gravity, out Vector3 velocity, out _))
+                return false;
+            if (!_utility.Use(TeamPlan.UtilityKind)) return false;
+            SpawnBotGrenade(TeamPlan.UtilityKind, origin, velocity);
+            _audio?.PlaySoundAtPoint(SoundType.WeaponDropPickup, origin, .6f);
+            return true;
+        }
+
+        // Same offline projectile GrenadeThrowController spawns for the human
+        // (SpawnProjectile is private there); bot throws stay local/offline.
+        private void SpawnBotGrenade(UtilityType type, Vector3 position, Vector3 velocity)
+        {
+            GameObject grenade = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            grenade.name = $"BotGrenade_{type}";
+            grenade.transform.position = position;
+            grenade.transform.localScale = Vector3.one * GrenadeBehavior.CollisionRadius * 2f;
+            grenade.GetComponent<Collider>().enabled = false;
+            var renderer = grenade.GetComponent<Renderer>();
+            var props = new MaterialPropertyBlock();
+            props.SetColor("_Color", type == UtilityType.Smoke ? Color.gray : Color.white);
+            renderer.SetPropertyBlock(props);
+            grenade.AddComponent<GrenadeBehavior>().Launch(type, gameObject, velocity);
         }
 
         private bool TryHoldDefusePost()
@@ -1035,6 +1215,11 @@ namespace CS2Prototype.AI
         private void HandleDied(HealthSystem health, string attacker, string weapon, bool isHeadshot)
         {
             if (_isDead) return;
+            // Kill reward for the killer bot's own economy (bot kills credit
+            // the shooter's roster name, see FireAtPlayer).
+            if (LocalSimulationAllowed && !string.IsNullOrEmpty(attacker) && attacker != _botName &&
+                BotEconomies.TryGetValue(attacker, out BotEconomyState killerEconomy))
+                killerEconomy.Money = EconomyManager.ClampMoney(killerEconomy.Money + 300);
             _teamDirector?.CarrierLost(this, transform.position);
             _isDead = true;
             GetComponentInChildren<MirageOperatorModel>()?.Freeze();
