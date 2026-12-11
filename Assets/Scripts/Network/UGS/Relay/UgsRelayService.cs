@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using UnityEngine;
 
 #if UNITY_SERVICES_RELAY
 using Unity.Services.Relay;
@@ -101,7 +102,16 @@ namespace CS2Prototype.Network.UGS.Relay
                     return UgsRelayHostResult.Failed("Relay allocation creation returned null.");
                 }
 
-                string joinCode = await RelayService.Instance.GetJoinCodeAsync(allocation.AllocationId).ConfigureAwait(false);
+                string joinCode;
+                try
+                {
+                    joinCode = await RelayService.Instance.GetJoinCodeAsync(allocation.AllocationId).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[UgsRelayService] GetJoinCodeAsync failed; allocation {allocation.AllocationId} may be orphaned until expiry: {ex.Message}");
+                    throw;
+                }
                 if (string.IsNullOrWhiteSpace(joinCode))
                 {
                     return UgsRelayHostResult.Failed("Relay join code was empty.");
@@ -116,7 +126,18 @@ namespace CS2Prototype.Network.UGS.Relay
                 };
 
 #if UNITY_NETWORKING_TRANSPORT
-                TryPopulateHostServerData(result, allocation);
+                if (!TryPopulateHostServerData(result, allocation))
+                {
+                    return new UgsRelayHostResult
+                    {
+                        Success = false,
+                        Error = "Relay allocation was created but RelayServerData could not be built; transport cannot connect.",
+                        JoinCode = joinCode,
+                        MaxPlayers = maxPlayers,
+                        Allocation = allocation,
+                        HasServerData = false
+                    };
+                }
 #endif
 
                 return result;
@@ -162,7 +183,17 @@ namespace CS2Prototype.Network.UGS.Relay
                 };
 
 #if UNITY_NETWORKING_TRANSPORT
-                TryPopulateClientServerData(result, joinAllocation);
+                if (!TryPopulateClientServerData(result, joinAllocation))
+                {
+                    return new UgsRelayJoinResult
+                    {
+                        Success = false,
+                        Error = "Relay join succeeded but RelayServerData could not be built; transport cannot connect.",
+                        JoinCode = normalizedJoinCode,
+                        JoinAllocation = joinAllocation,
+                        HasServerData = false
+                    };
+                }
 #endif
 
                 return result;
@@ -180,31 +211,35 @@ namespace CS2Prototype.Network.UGS.Relay
         }
 
 #if UNITY_SERVICES_RELAY && UNITY_NETWORKING_TRANSPORT
-        private static void TryPopulateHostServerData(UgsRelayHostResult result, Allocation allocation)
+        private static bool TryPopulateHostServerData(UgsRelayHostResult result, Allocation allocation)
         {
             try
             {
                 result.ServerData = allocation.ToRelayServerData("dtls");
                 result.HasServerData = true;
+                return true;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // Transport Relay API shape can vary by package version; allocation/join code remain valid.
+                Debug.LogWarning($"[UgsRelayService] Failed to build host RelayServerData: {ex.Message}");
                 result.HasServerData = false;
+                return false;
             }
         }
 
-        private static void TryPopulateClientServerData(UgsRelayJoinResult result, JoinAllocation joinAllocation)
+        private static bool TryPopulateClientServerData(UgsRelayJoinResult result, JoinAllocation joinAllocation)
         {
             try
             {
                 result.ServerData = joinAllocation.ToRelayServerData("dtls");
                 result.HasServerData = true;
+                return true;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // Transport Relay API shape can vary by package version; allocation/join code remain valid.
+                Debug.LogWarning($"[UgsRelayService] Failed to build client RelayServerData: {ex.Message}");
                 result.HasServerData = false;
+                return false;
             }
         }
 #endif

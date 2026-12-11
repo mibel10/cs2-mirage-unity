@@ -70,6 +70,10 @@ namespace CS2Prototype.UI.UGS
         [Header("Behavior")]
         [SerializeField] private bool autoHideOnMatchFound;
         [SerializeField] private float matchFoundDisplaySeconds = 2f;
+        [Tooltip("Fail Searching after this many seconds. Zero disables the deadline.")]
+        [SerializeField] private float searchTimeoutSeconds = 180f;
+        [Tooltip("Fail Connecting after this many seconds. Zero disables the deadline.")]
+        [SerializeField] private float connectingTimeoutSeconds = 60f;
 
         private readonly List<Button> _runtimeQueueButtons = new List<Button>();
         private readonly List<UnityEngine.Events.UnityAction> _runtimeQueueActions = new List<UnityEngine.Events.UnityAction>();
@@ -78,7 +82,10 @@ namespace CS2Prototype.UI.UGS
         private float _searchElapsedSeconds;
         private float _estimatedWaitSeconds = -1f;
         private float _matchFoundTimer;
+        private float _connectingElapsedSeconds;
         private bool _listenersBound;
+        private bool _pingConfigured;
+        private bool _matchFoundAutoHidden;
 
         /// <summary>Raised when the player requests to start searching the selected queue.</summary>
         public event Action<string> QueueSearchRequested;
@@ -130,12 +137,25 @@ namespace CS2Prototype.UI.UGS
             {
                 _searchElapsedSeconds += Time.unscaledDeltaTime;
                 UpdateTimeLabels();
+                if (searchTimeoutSeconds > 0f && _searchElapsedSeconds >= searchTimeoutSeconds)
+                {
+                    SetFailed("Matchmaking timed out. Please try again.");
+                }
             }
-            else if (_state == SearchState.MatchFound && autoHideOnMatchFound && matchFoundDisplaySeconds > 0f)
+            else if (_state == SearchState.Connecting)
+            {
+                _connectingElapsedSeconds += Time.unscaledDeltaTime;
+                if (connectingTimeoutSeconds > 0f && _connectingElapsedSeconds >= connectingTimeoutSeconds)
+                {
+                    SetFailed("Connection timed out. Please try again.");
+                }
+            }
+            else if (_state == SearchState.MatchFound && autoHideOnMatchFound && matchFoundDisplaySeconds > 0f && !_matchFoundAutoHidden)
             {
                 _matchFoundTimer -= Time.unscaledDeltaTime;
                 if (_matchFoundTimer <= 0f)
                 {
+                    _matchFoundAutoHidden = true;
                     SetVisible(false);
                 }
             }
@@ -243,7 +263,9 @@ namespace CS2Prototype.UI.UGS
 
             _state = SearchState.Searching;
             _searchElapsedSeconds = 0f;
+            _connectingElapsedSeconds = 0f;
             _matchFoundTimer = 0f;
+            _matchFoundAutoHidden = false;
             if (_estimatedWaitSeconds < 0f)
                 _estimatedWaitSeconds = 30f;
 
@@ -284,6 +306,7 @@ namespace CS2Prototype.UI.UGS
         public void SetMatchFound(string statusMessage = null)
         {
             _state = SearchState.MatchFound;
+            _matchFoundAutoHidden = false;
             _matchFoundTimer = Mathf.Max(0f, matchFoundDisplaySeconds);
             RefreshStateUI(string.IsNullOrWhiteSpace(statusMessage) ? "Match found! Connecting..." : statusMessage);
             SearchStateChanged?.Invoke(_state);
@@ -292,6 +315,7 @@ namespace CS2Prototype.UI.UGS
         public void SetConnecting(string statusMessage = null)
         {
             _state = SearchState.Connecting;
+            _connectingElapsedSeconds = 0f;
             RefreshStateUI(string.IsNullOrWhiteSpace(statusMessage) ? "Connecting to match..." : statusMessage);
             SearchStateChanged?.Invoke(_state);
         }
@@ -307,7 +331,9 @@ namespace CS2Prototype.UI.UGS
         {
             _state = SearchState.Idle;
             _searchElapsedSeconds = 0f;
+            _connectingElapsedSeconds = 0f;
             _matchFoundTimer = 0f;
+            _matchFoundAutoHidden = false;
             RefreshStateUI(string.IsNullOrWhiteSpace(statusMessage) ? "Select a queue and start matchmaking." : statusMessage);
             SearchStateChanged?.Invoke(_state);
         }
@@ -437,7 +463,17 @@ namespace CS2Prototype.UI.UGS
             pingFilterSlider.wholeNumbers = true;
             pingFilterSlider.minValue = min;
             pingFilterSlider.maxValue = max;
-            pingFilterSlider.SetValueWithoutNotify(ClampPing(pingFilterDefault));
+            if (!_pingConfigured)
+            {
+                pingFilterSlider.SetValueWithoutNotify(ClampPing(pingFilterDefault));
+                _pingConfigured = true;
+            }
+            else
+            {
+                // Preserve the user's current value on re-enable instead of silently
+                // resetting the slider to the default without notifying subscribers.
+                pingFilterSlider.SetValueWithoutNotify(ClampPing(Mathf.RoundToInt(pingFilterSlider.value)));
+            }
         }
 
         private void RefreshQueueSelectionUI()

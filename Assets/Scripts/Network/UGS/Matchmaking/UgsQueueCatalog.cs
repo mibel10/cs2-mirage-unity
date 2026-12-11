@@ -79,7 +79,9 @@ namespace CS2Prototype.Network.UGS.Matchmaking
             RoundTimeSeconds = roundTimeSeconds;
             OvertimeEnabled = overtimeEnabled;
             MapSelectionMode = mapSelectionMode;
-            MapPool = mapPool ?? Array.Empty<string>();
+            MapPool = mapPool == null
+                ? Array.Empty<string>()
+                : Array.AsReadOnly(new List<string>(mapPool).ToArray());
         }
 
         /// <summary>Stable matchmaking queue identifier used by UGS/backend APIs.</summary>
@@ -249,7 +251,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         /// <summary>Returns true when the queue ID exists in the catalog.</summary>
         public static bool Contains(string queueId)
         {
-            return !string.IsNullOrWhiteSpace(queueId) && QueuesById.ContainsKey(queueId);
+            return !string.IsNullOrWhiteSpace(queueId) && QueuesById.ContainsKey(queueId.Trim());
         }
 
         /// <summary>Gets a queue definition by ID.</summary>
@@ -261,7 +263,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 return false;
             }
 
-            return QueuesById.TryGetValue(queueId, out definition);
+            return QueuesById.TryGetValue(queueId.Trim(), out definition);
         }
 
         /// <summary>Gets a queue definition by ID or throws when unknown.</summary>

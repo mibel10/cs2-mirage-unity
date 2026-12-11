@@ -68,10 +68,23 @@ namespace CS2Prototype.Core
             if (!CanAct || !hasStart || (Drill != MovementTrainingDrill.CounterStrafe && !hasFinish) ||
                 (Drill == MovementTrainingDrill.CornerEntry && !hasCorner))
             { if (CanAct) Status = "Faltam pontos: marque início e, conforme o exercício, quina/chegada."; return false; }
+            var map = game.ActiveMap != null ? game.ActiveMap.transform : null;
+            if (map == null) { Status = "Mapa ativo indisponível; marque outro início."; return false; }
+            Vector3 worldStart = map.TransformPoint(start.feet);
+            Vector3 worldCorner = map.TransformPoint(corner);
+            Vector3 worldFinish = map.TransformPoint(finish);
+            // Pré-valida as distâncias (mesmos limites de Metrics.Begin) antes do
+            // teleporte: pontos próximos não podem resetar o jogador sem tentativa.
+            if ((Drill != MovementTrainingDrill.CounterStrafe && (worldFinish - worldStart).sqrMagnitude < 9f) ||
+                (Drill == MovementTrainingDrill.CornerEntry &&
+                 ((worldCorner - worldStart).sqrMagnitude < 2.25f || (worldFinish - worldCorner).sqrMagnitude < 2.25f)))
+            {
+                Status = "Pontos muito próximos: chegada ≥ 3 m do início; quina ≥ 1,5 m de cada extremo.";
+                return false;
+            }
             if (!game.TryRestorePracticePose(start)) { Status = "Início bloqueado ou sem suporte; marque outro início."; return false; }
-            var map = game.ActiveMap.transform;
-            bool begun = Metrics.Begin(Drill, pawn.transform.position, map.TransformPoint(corner),
-                map.TransformPoint(finish), pawn.AccuracySpeedLimit, Time.timeAsDouble);
+            bool begun = Metrics.Begin(Drill, pawn.transform.position, worldCorner,
+                worldFinish, pawn.AccuracySpeedLimit, Time.timeAsDouble);
             Status = begun ? Metrics.Message : "Pontos muito próximos: chegada ≥ 3 m do início; quina ≥ 1,5 m de cada extremo.";
             return begun;
         }

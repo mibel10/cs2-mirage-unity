@@ -36,6 +36,8 @@ namespace CS2Prototype.UI.UGS
     public class ChatPanelController : MonoBehaviour
     {
         private const int MaxMessages = 100;
+        private const int MaxMessageLength = 320;
+        private const float SendCooldownSeconds = 0.5f;
 
         [Header("Roots & Panels")]
         public GameObject panelRoot;
@@ -64,6 +66,8 @@ namespace CS2Prototype.UI.UGS
 
         private readonly List<ChatEntry> _messages = new List<ChatEntry>();
         private ChatChannel _currentChannel = ChatChannel.All;
+        private float _nextSubmitTime;
+        private bool _scrollPending;
 
         /// <summary>Raised when the local player submits a chat message (already parsed for channel/prefix).</summary>
         public event Action<string, ChatChannel> OnMessageSubmitted;
@@ -78,6 +82,11 @@ namespace CS2Prototype.UI.UGS
             if (maxMessages < 1)
             {
                 maxMessages = MaxMessages;
+            }
+
+            if (chatInput != null && chatInput.characterLimit == 0)
+            {
+                chatInput.characterLimit = MaxMessageLength;
             }
         }
 
@@ -136,6 +145,12 @@ namespace CS2Prototype.UI.UGS
 
         private void Update()
         {
+            if (_scrollPending)
+            {
+                _scrollPending = false;
+                ApplyScrollToBottom();
+            }
+
             if (chatInput == null)
             {
                 return;
@@ -311,6 +326,19 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
+            if (Time.unscaledTime < _nextSubmitTime)
+            {
+                SetStatus("Please wait before sending another message.");
+                return;
+            }
+
+            if (message.Length > MaxMessageLength)
+            {
+                message = message.Substring(0, MaxMessageLength);
+            }
+
+            _nextSubmitTime = Time.unscaledTime + SendCooldownSeconds;
+
             // Update current channel to reflect command if used
             _currentChannel = targetChannel;
             RefreshChannelUI();
@@ -336,6 +364,11 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
+            if (message.Length > MaxMessageLength)
+            {
+                message = message.Substring(0, MaxMessageLength);
+            }
+
             var entry = new ChatEntry(sender ?? "Player", message, channel);
             _messages.Add(entry);
 
@@ -359,6 +392,11 @@ namespace CS2Prototype.UI.UGS
             if (string.IsNullOrWhiteSpace(message))
             {
                 return;
+            }
+
+            if (message.Length > MaxMessageLength)
+            {
+                message = message.Substring(0, MaxMessageLength);
             }
 
             _messages.Add(new ChatEntry("SYSTEM", message, ChatChannel.All));
@@ -394,12 +432,44 @@ namespace CS2Prototype.UI.UGS
                 string sender = string.IsNullOrEmpty(e.sender) ? "Player" : e.sender;
                 sb.Append(prefix);
                 sb.Append(' ');
-                sb.Append(sender);
+                sb.Append(SanitizeForLog(sender));
                 sb.Append(": ");
-                sb.AppendLine(e.text);
+                sb.AppendLine(SanitizeForLog(e.text));
             }
 
             chatLogText.text = sb.ToString();
+        }
+
+        private static string SanitizeForLog(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            // Prevent rich-text injection and forged log lines from remote sender/text.
+            var sb = new StringBuilder(value.Length);
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (c == '<' || c == '>')
+                {
+                    continue;
+                }
+
+                if (c == '\r' || c == '\n')
+                {
+                    sb.Append(' ');
+                    continue;
+                }
+
+                if (!char.IsControl(c))
+                {
+                    sb.Append(c);
+                }
+            }
+
+            return sb.ToString();
         }
 
         private void ScrollToBottom()
@@ -409,7 +479,17 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
-            // Delay one frame effect by forcing next layout; simple approach: set normalized pos.
+            // Coalesce bursts: at most one forced canvas update per frame (see Update).
+            _scrollPending = true;
+        }
+
+        private void ApplyScrollToBottom()
+        {
+            if (scrollRect == null)
+            {
+                return;
+            }
+
             Canvas.ForceUpdateCanvases();
             scrollRect.verticalNormalizedPosition = 0f;
         }

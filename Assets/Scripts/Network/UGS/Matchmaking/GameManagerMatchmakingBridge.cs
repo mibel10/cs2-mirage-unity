@@ -71,14 +71,36 @@ namespace CS2Prototype.Network.UGS.Matchmaking
             LastMatchmakingTeam = preferredTeam == "T" ? "T" : "CT";
             LastMatchmakingMapId = string.IsNullOrWhiteSpace(preferredMapId) ? "mirage" : preferredMapId.Trim();
 
+            if (IsMatchmakingActive)
+                return;
+
             IsMatchmakingActive = true;
-            try
+            InvokeSafely(OnMatchmakingStarted, "OnMatchmakingStarted");
+        }
+
+        private static void InvokeSafely(Action eventHandler, string eventName)
+        {
+            if (eventHandler == null) return;
+            foreach (Delegate handler in eventHandler.GetInvocationList())
             {
-                OnMatchmakingStarted?.Invoke();
+                try { ((Action)handler)(); }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[GameManagerMatchmakingBridge] {eventName} handler threw: {ex}");
+                }
             }
-            catch (Exception ex)
+        }
+
+        private static void InvokeSafely<T>(Action<T> eventHandler, T arg, string eventName)
+        {
+            if (eventHandler == null) return;
+            foreach (Delegate handler in eventHandler.GetInvocationList())
             {
-                Debug.LogWarning($"[GameManagerMatchmakingBridge] OnMatchmakingStarted handler threw: {ex.Message}");
+                try { ((Action<T>)handler)(arg); }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[GameManagerMatchmakingBridge] {eventName} handler threw: {ex}");
+                }
             }
         }
 
@@ -93,14 +115,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
             }
 
             IsMatchmakingActive = false;
-            try
-            {
-                OnMatchmakingCancelled?.Invoke(reason);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[GameManagerMatchmakingBridge] OnMatchmakingCancelled handler threw: {ex.Message}");
-            }
+            InvokeSafely(OnMatchmakingCancelled, reason, "OnMatchmakingCancelled");
         }
 
         /// <summary>
@@ -109,7 +124,15 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         /// </summary>
         public void NotifyMatchFound(MatchFoundData data)
         {
-            if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected) return;
+            if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected)
+            {
+                if (IsMatchmakingActive)
+                {
+                    IsMatchmakingActive = false;
+                    InvokeSafely(OnMatchmakingCancelled, "Match found ignored in Protected (EAC) pool.", "OnMatchmakingCancelled");
+                }
+                return;
+            }
             if (data == null)
             {
                 data = new MatchFoundData
@@ -121,14 +144,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
 
             IsMatchmakingActive = false;
 
-            try
-            {
-                OnMatchFound?.Invoke(data);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[GameManagerMatchmakingBridge] OnMatchFound handler threw: {ex.Message}");
-            }
+            InvokeSafely(OnMatchFound, data, "OnMatchFound");
 
             if (autoStartOnlineMatchOnFound)
             {

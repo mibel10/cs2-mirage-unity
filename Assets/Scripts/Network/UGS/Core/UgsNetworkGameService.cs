@@ -59,7 +59,8 @@ namespace CS2Prototype.Network.UGS.Core
         public string StatusMessage { get; private set; } = "UGS Ready";
         public int LocalOnlineKills { get; private set; }
         public int LocalOnlineDeaths { get; private set; }
-        public Dictionary<int, RemotePlayerAvatar> RemotePlayers => _remotePlayers;
+        // Snapshot copy: callers must not mutate the live map and desync the peer/client mappings.
+        public Dictionary<int, RemotePlayerAvatar> RemotePlayers => new Dictionary<int, RemotePlayerAvatar>(_remotePlayers);
 
         public event Action<string> OnHostReady;
         public event Action OnClientJoined;
@@ -75,6 +76,8 @@ namespace CS2Prototype.Network.UGS.Core
         public event Action<Vector3, string, int> OnBombPlantedReceived;
         public event Action<int, string> OnBombDefuseRequested;
         public event Action<Vector3> OnBombExplodedReceived;
+        // Raised for SHOOT packets (origin, sender peer id, SoundType as int). Subscribers should ignore their own peer id.
+        internal event Action<Vector3, int, int> OnShootSoundReceived;
 
         private void Awake()
         {
@@ -91,9 +94,11 @@ namespace CS2Prototype.Network.UGS.Core
 
         private void OnDestroy()
         {
-            if (Instance == this)
-                Instance = null;
+            // A duplicate destroyed in Awake must not Disconnect (and Shutdown) the live singleton's NetworkManager.
+            if (Instance != this)
+                return;
 
+            Instance = null;
             Disconnect();
         }
 
@@ -115,6 +120,13 @@ namespace CS2Prototype.Network.UGS.Core
             _rateLimiter.SetRule("shoot", NetworkRateLimitRule.PerWindow(30, 1.0));
             _rateLimiter.SetRule("bomb", NetworkRateLimitRule.PerWindow(4, 5.0));
             _rateLimiter.SetRule("purchase", NetworkRateLimitRule.PerWindow(12, 5.0));
+            _rateLimiter.SetRule("rstart", NetworkRateLimitRule.PerWindow(4, 5.0));
+            _rateLimiter.SetRule("rsync", NetworkRateLimitRule.PerWindow(30, 1.0));
+            _rateLimiter.SetRule("rend", NetworkRateLimitRule.PerWindow(4, 5.0));
+            _rateLimiter.SetRule("bexplode", NetworkRateLimitRule.PerWindow(4, 5.0));
+            _rateLimiter.SetRule("welcome", NetworkRateLimitRule.PerWindow(4, 5.0));
+            // Any action without its own rule is still bounded (fail-closed default).
+            _rateLimiter.SetDefaultRule(NetworkRateLimitRule.PerWindow(30, 1.0));
         }
 
         public async void StartHostAsync(string playerName, string team, string mapId = "mirage")
@@ -124,6 +136,14 @@ namespace CS2Prototype.Network.UGS.Core
 
         public async Task<bool> StartHostInternalAsync(string playerName, string team, string mapId = "mirage", bool openBridge = false)
         {
+            // Serialize start/join attempts: a concurrent second attempt must not Disconnect the first
+            // (which would orphan its Relay allocation when it resumes).
+            if (IsConnecting)
+            {
+                Debug.LogWarning("[UgsNetworkGameService] Ignored concurrent StartHost attempt while a connection attempt is already in progress.");
+                return false;
+            }
+
             ResolveDependencies();
             if (!IsAvailable)
             {
@@ -201,10 +221,11 @@ namespace CS2Prototype.Network.UGS.Core
             IsClient = false;
             IsJoined = !_protectedRelay;
             LocalPeerId = 1;
+            hostAuthorityValidator?.SetHostAuthority(true);
             RoomCode = relayResult.JoinCode;
             InviteCode = relayResult.JoinCode;
             SetStatus(_protectedRelay ? "Sala EAC criada. Aguardando jogador protegido." : $"UGS Relay Host Ready — Code: {InviteCode}");
-            OnHostReady?.Invoke(InviteCode);
+            SafeInvoke(() => OnHostReady?.Invoke(InviteCode), "OnHostReady");
             return true;
         }
 
@@ -215,6 +236,12 @@ namespace CS2Prototype.Network.UGS.Core
 
         public async Task<bool> JoinByCodeInternalAsync(string inviteCode, string playerName, string team, string expectedProtectedPeer = null, bool openBridge = false)
         {
+            if (IsConnecting)
+            {
+                Debug.LogWarning("[UgsNetworkGameService] Ignored concurrent Join attempt while a connection attempt is already in progress.");
+                return false;
+            }
+
             ResolveDependencies();
             if (!IsAvailable)
             {
@@ -302,6 +329,7 @@ namespace CS2Prototype.Network.UGS.Core
             RegisterMessaging();
             IsClient = true;
             IsHost = false;
+            hostAuthorityValidator?.SetHostAuthority(false);
             return true;
         }
 
@@ -329,6 +357,9 @@ namespace CS2Prototype.Network.UGS.Core
             _peerIdToClientId.Clear();
             _remotePlayers.Clear();
             _nextPeerId = 2;
+            _rateLimiter.ResetAll();
+            hostAuthorityValidator?.ClearAllState();
+            hostAuthorityValidator?.InvalidateHostAuthority();
             SetStatus("Disconnected");
         }
 
@@ -356,7 +387,8 @@ namespace CS2Prototype.Network.UGS.Core
             if (_peerIdToClientId.TryGetValue(targetPeerId, out ulong clientId))
                 SendToClient(clientId, payload);
             else
-                BroadcastFromHost(payload);
+                // An addressed sync must never fall back to broadcast: every client would apply another peer's sync.
+                Debug.LogWarning($"[UgsNetworkGameService] SendRoundSyncToPeer dropped: unknown peer {targetPeerId}.");
         }
 
         public void BroadcastRoundEnd(bool ctWon, int ctScore, int tScore, string bannerMsg)
@@ -430,7 +462,7 @@ namespace CS2Prototype.Network.UGS.Core
                 {
                     IsConnecting=false;
                     IsJoined=true;
-                    OpenMatchConnected?.Invoke();
+                    SafeInvoke(() => OpenMatchConnected?.Invoke(), "OpenMatchConnected");
                 }
                 return;
             }
@@ -448,7 +480,7 @@ namespace CS2Prototype.Network.UGS.Core
                 _clientIdToPeerId[clientId] = peerId;
                 _peerIdToClientId[peerId] = clientId;
                 SendToClient(clientId, $"WELCOME|{peerId}|{Sanitize(CurrentMapId)}");
-                OnPeerJoined?.Invoke(peerId, $"Player_{peerId}", "T");
+                SafeInvoke(() => OnPeerJoined?.Invoke(peerId, $"Player_{peerId}", "T"), "OnPeerJoined");
             }
             else if (clientId == networkManager.LocalClientId)
             {
@@ -456,7 +488,7 @@ namespace CS2Prototype.Network.UGS.Core
                 IsJoined = true;
                 SetStatus($"Connected to UGS Relay ({InviteCode})");
                 SendToClient(NetworkManager.ServerClientId, $"HELLO|{Sanitize(LocalPlayerName)}|{Sanitize(LocalTeam)}");
-                OnClientJoined?.Invoke();
+                SafeInvoke(() => OnClientJoined?.Invoke(), "OnClientJoined");
             }
         }
 
@@ -465,7 +497,7 @@ namespace CS2Prototype.Network.UGS.Core
             if (IsOpenMatchBridge)
             {
                 if (IsHost || clientId == networkManager.LocalClientId)
-                    OpenMatchDisconnected?.Invoke(clientId,IsHost);
+                    SafeInvoke(() => OpenMatchDisconnected?.Invoke(clientId, IsHost), "OpenMatchDisconnected");
                 return;
             }
             if (_protectedRelay)
@@ -487,7 +519,9 @@ namespace CS2Prototype.Network.UGS.Core
                     _clientIdToPeerId.Remove(clientId);
                     _peerIdToClientId.Remove(peerId);
                     _remotePlayers.Remove(peerId);
-                    OnPeerLeft?.Invoke(peerId);
+                    _rateLimiter.ResetPeer(clientId.ToString(CultureInfo.InvariantCulture));
+                    hostAuthorityValidator?.ClearPeerState(peerId);
+                    SafeInvoke(() => OnPeerLeft?.Invoke(peerId), "OnPeerLeft");
                 }
             }
             else if (clientId == networkManager.LocalClientId)
@@ -508,7 +542,7 @@ namespace CS2Prototype.Network.UGS.Core
                 return;
 
             reader.ReadValueSafe(out int length);
-            if (length <= 0 || length > (IsOpenMatchBridge ? 4096 : (_protectedRelay && !IsJoined ? 4300 : 65536)) || !reader.TryBeginRead(length))
+            if (length <= 0 || length > (IsOpenMatchBridge ? 4096 : (_protectedRelay ? 4300 : 65536)) || !reader.TryBeginRead(length))
                 return;
 
             byte[] bytes = new byte[length];
@@ -520,7 +554,7 @@ namespace CS2Prototype.Network.UGS.Core
                 if (HandleProtectedFrame(senderClientId, message)) return;
                 if (senderClientId != _eacRemote || !message.StartsWith("MRGAME|", StringComparison.Ordinal)) return;
                 string packet = message.Substring(7);
-                if (IsJoined && _eacFailure == null) ProtectedGamePacket?.Invoke(packet);
+                if (IsJoined && _eacFailure == null) SafeInvoke(() => ProtectedGamePacket?.Invoke(packet), "ProtectedGamePacket");
                 else if (networkManager.IsServer && _eacVerified && _eacRemoteReady && packet == "SYNC_CAPS|1")
                     _pendingProtectedCapability=true;
                 else if (networkManager.IsServer && _eacVerified && _eacRemoteReady && _pendingProtectedHello == null
@@ -538,79 +572,184 @@ namespace CS2Prototype.Network.UGS.Core
             if (parts.Length == 0) return;
 
             string senderKey = senderClientId.ToString(CultureInfo.InvariantCulture);
+            bool fromServer = IsServerSender(senderClientId);
             switch (parts[0])
             {
                 case "WELCOME" when parts.Length >= 3:
-                    LocalPeerId = ParseInt(parts[1], LocalPeerId);
-                    CurrentMapId = parts[2];
+                    if (!fromServer || IsHost)
+                    {
+                        Debug.LogWarning($"[UgsNetworkGameService] Rejected WELCOME from non-host sender {senderClientId}.");
+                        break;
+                    }
+                    if (!TryConsumeRate(senderKey, "welcome"))
+                        break;
+                    int welcomePeer = ParseInt(parts[1], -1);
+                    string welcomeMap = TruncateField(parts[2], 48);
+                    if (welcomePeer <= 0 || welcomeMap.Length == 0)
+                        break;
+                    LocalPeerId = welcomePeer;
+                    CurrentMapId = welcomeMap;
                     break;
 
                 case "HELLO" when (IsHost || _protectedRelay) && parts.Length >= 3:
                     if (_clientIdToPeerId.TryGetValue(senderClientId, out int helloPeer))
-                        OnPeerJoined?.Invoke(helloPeer, parts[1], parts[2]);
+                        SafeInvoke(() => OnPeerJoined?.Invoke(helloPeer, TruncateField(parts[1], 48), TruncateField(parts[2], 16)), "OnPeerJoined");
                     break;
 
                 case "HIT" when parts.Length >= 6:
                     if (IsHost)
                     {
-                        if (!_rateLimiter.TryConsume(senderKey, "hit").Allowed)
+                        if (!TryConsumeRate(senderKey, "hit"))
+                            break;
+
+                        // Identity is derived from the authenticated sender, never trusted from the payload.
+                        int claimedAttacker = ParseInt(parts[1], -1);
+                        int attacker;
+                        if (fromServer)
+                            attacker = LocalPeerId;
+                        else if (!_clientIdToPeerId.TryGetValue(senderClientId, out attacker))
                         {
-                            Debug.LogWarning($"[UgsNetworkGameService] Rate-limited HIT from client {senderClientId}.");
-                            return;
+                            Debug.LogWarning($"[UgsNetworkGameService] Rejected HIT from unregistered client {senderClientId}.");
+                            break;
+                        }
+                        if (claimedAttacker != attacker)
+                        {
+                            Debug.LogWarning($"[UgsNetworkGameService] Rejected HIT with spoofed attacker {claimedAttacker} (sender is peer {attacker}).");
+                            break;
                         }
 
-                        int attacker = ParseInt(parts[1], -1);
                         int target = ParseInt(parts[2], -1);
                         float dmg = ParseFloat(parts[3], 0f);
-                        if (hostAuthorityValidator != null)
+                        string weapon = TruncateField(parts[4], 32);
+                        bool headshot = parts[5] == "1";
+                        if (target < 0 || attacker == target || weapon.Length == 0 || !IsFinite(dmg) || dmg <= 0f)
                         {
-                            var req = HitValidationRequest.CreateDefault(attacker, target, dmg, parts[4]);
-                            var verdict = hostAuthorityValidator.ValidateHit(req);
-                            if (!verdict.IsAccepted)
-                            {
-                                Debug.LogWarning($"[UgsNetworkGameService] Rejected HIT: {verdict}");
-                                return;
-                            }
+                            Debug.LogWarning("[UgsNetworkGameService] Rejected malformed HIT.");
+                            break;
                         }
 
-                        BroadcastFromHost(message);
+                        // Fail-closed: without a validator no hit is relayed. CreateDefault is fail-closed for the
+                        // authoritative fields this layer cannot know (alive/team/LOS), so hits stay rejected until
+                        // the host populates them from its own state.
+                        if (hostAuthorityValidator == null)
+                        {
+                            Debug.LogError("[UgsNetworkGameService] Rejected HIT: HostAuthorityValidator is missing (fail-closed).");
+                            break;
+                        }
+                        var req = HitValidationRequest.CreateDefault(attacker, target, dmg, weapon);
+                        req.IsHeadshot = headshot;
+                        var verdict = hostAuthorityValidator.ValidateHit(req);
+                        if (!verdict.IsAccepted)
+                        {
+                            Debug.LogWarning($"[UgsNetworkGameService] Rejected HIT: {verdict}");
+                            break;
+                        }
+
+                        BroadcastFromHost($"HIT|{attacker}|{target}|{F(dmg)}|{Sanitize(weapon)}|{(headshot ? 1 : 0)}");
                     }
                     break;
 
                 case "RSTART" when parts.Length >= 8:
-                    OnRoundStartReceived?.Invoke(
+                    if (!IsServerSender(senderClientId) || !TryConsumeRate(senderKey, "rstart"))
+                        break;
+                    float freezeSecs = ParseFloat(parts[4]);
+                    float roundSecs = ParseFloat(parts[5]);
+                    if (!IsFinite(freezeSecs) || !IsFinite(roundSecs))
+                        break;
+                    SafeInvoke(() => OnRoundStartReceived?.Invoke(
                         ParseInt(parts[1]), ParseInt(parts[2]), ParseInt(parts[3]),
-                        ParseFloat(parts[4]), ParseFloat(parts[5]), ParseInt(parts[6], -1),
-                        parts[7] == "1");
+                        freezeSecs, roundSecs, ParseInt(parts[6], -1),
+                        parts[7] == "1"), "OnRoundStartReceived");
                     break;
 
                 case "RSYNC" when parts.Length >= 14:
-                    OnRoundSyncReceived?.Invoke(
+                    if (!IsServerSender(senderClientId) || !TryConsumeRate(senderKey, "rsync"))
+                        break;
+                    float syncTimeRem = ParseFloat(parts[4]);
+                    Vector3 syncBombPos = new Vector3(ParseFloat(parts[9]), ParseFloat(parts[10]), ParseFloat(parts[11]));
+                    float syncBombTime = ParseFloat(parts[13]);
+                    if (!IsFinite(syncTimeRem) || !IsFinite(syncBombPos) || !IsFinite(syncBombTime))
+                        break;
+                    SafeInvoke(() => OnRoundSyncReceived?.Invoke(
                         ParseInt(parts[1]), ParseInt(parts[2]), ParseInt(parts[3]),
-                        ParseFloat(parts[4]), parts[5] == "1", parts[6] == "1",
+                        syncTimeRem, parts[5] == "1", parts[6] == "1",
                         ParseInt(parts[7], -1), parts[8] == "1",
-                        new Vector3(ParseFloat(parts[9]), ParseFloat(parts[10]), ParseFloat(parts[11])),
-                        parts[12], ParseFloat(parts[13]));
+                        syncBombPos, TruncateField(parts[12], 32), syncBombTime), "OnRoundSyncReceived");
                     break;
 
                 case "REND" when parts.Length >= 5:
-                    OnRoundEndReceived?.Invoke(parts[1] == "1", ParseInt(parts[2]), ParseInt(parts[3]), parts[4]);
+                    if (!IsServerSender(senderClientId) || !TryConsumeRate(senderKey, "rend"))
+                        break;
+                    SafeInvoke(() => OnRoundEndReceived?.Invoke(parts[1] == "1", ParseInt(parts[2]), ParseInt(parts[3]), TruncateField(parts[4], 96)), "OnRoundEndReceived");
+                    break;
+
+                case "SHOOT" when parts.Length >= 6:
+                    if (!TryConsumeRate(senderKey, "shoot"))
+                        break;
+                    Vector3 shootOrigin = new Vector3(ParseFloat(parts[2]), ParseFloat(parts[3]), ParseFloat(parts[4]));
+                    if (!IsFinite(shootOrigin))
+                        break;
+                    int shooter = ParseInt(parts[1], -1);
+                    if (IsHost && !fromServer)
+                    {
+                        if (!_clientIdToPeerId.TryGetValue(senderClientId, out int derivedShooter))
+                        {
+                            Debug.LogWarning($"[UgsNetworkGameService] Rejected SHOOT from unregistered client {senderClientId}.");
+                            break;
+                        }
+                        shooter = derivedShooter;
+                    }
+                    int shootSound = ParseInt(parts[5], -1);
+                    SafeInvoke(() => OnShootSoundReceived?.Invoke(shootOrigin, shooter, shootSound), "OnShootSoundReceived");
+                    if (IsHost && !fromServer)
+                        BroadcastFromHost($"SHOOT|{shooter}|{F(shootOrigin.x)}|{F(shootOrigin.y)}|{F(shootOrigin.z)}|{shootSound}");
                     break;
 
                 case "BPLANT" when parts.Length >= 6:
-                    if (IsHost && !_rateLimiter.TryConsume(senderKey, "bomb").Allowed) return;
+                    if (IsHost && !TryConsumeRate(senderKey, "bomb"))
+                        break;
                     Vector3 plantPos = new Vector3(ParseFloat(parts[2]), ParseFloat(parts[3]), ParseFloat(parts[4]));
-                    OnBombPlantedReceived?.Invoke(plantPos, parts[5], ParseInt(parts[1], -1));
-                    if (IsHost) BroadcastFromHost(message);
+                    if (!IsFinite(plantPos))
+                        break;
+                    int planter = ParseInt(parts[1], -1);
+                    if (IsHost && !fromServer)
+                    {
+                        if (!_clientIdToPeerId.TryGetValue(senderClientId, out int derivedPlanter))
+                        {
+                            Debug.LogWarning($"[UgsNetworkGameService] Rejected BPLANT from unregistered client {senderClientId}.");
+                            break;
+                        }
+                        planter = derivedPlanter;
+                    }
+                    string plantSite = TruncateField(parts[5], 32);
+                    SafeInvoke(() => OnBombPlantedReceived?.Invoke(plantPos, plantSite, planter), "OnBombPlantedReceived");
+                    if (IsHost)
+                        BroadcastFromHost($"BPLANT|{planter}|{F(plantPos.x)}|{F(plantPos.y)}|{F(plantPos.z)}|{Sanitize(plantSite)}");
                     break;
 
                 case "BDEFUSE" when parts.Length >= 3:
-                    if (IsHost && !_rateLimiter.TryConsume(senderKey, "bomb").Allowed) return;
-                    OnBombDefuseRequested?.Invoke(ParseInt(parts[1], -1), parts[2]);
+                    if (IsHost && !TryConsumeRate(senderKey, "bomb"))
+                        break;
+                    int defuser = ParseInt(parts[1], -1);
+                    if (IsHost && !fromServer)
+                    {
+                        if (!_clientIdToPeerId.TryGetValue(senderClientId, out int derivedDefuser))
+                        {
+                            Debug.LogWarning($"[UgsNetworkGameService] Rejected BDEFUSE from unregistered client {senderClientId}.");
+                            break;
+                        }
+                        defuser = derivedDefuser;
+                    }
+                    SafeInvoke(() => OnBombDefuseRequested?.Invoke(defuser, TruncateField(parts[2], 48)), "OnBombDefuseRequested");
                     break;
 
                 case "BEXPLODE" when parts.Length >= 4:
-                    OnBombExplodedReceived?.Invoke(new Vector3(ParseFloat(parts[1]), ParseFloat(parts[2]), ParseFloat(parts[3])));
+                    if (!IsServerSender(senderClientId) || !TryConsumeRate(senderKey, "bexplode"))
+                        break;
+                    Vector3 blastPos = new Vector3(ParseFloat(parts[1]), ParseFloat(parts[2]), ParseFloat(parts[3]));
+                    if (!IsFinite(blastPos))
+                        break;
+                    SafeInvoke(() => OnBombExplodedReceived?.Invoke(blastPos), "OnBombExplodedReceived");
                     break;
             }
         }
@@ -660,7 +799,7 @@ namespace CS2Prototype.Network.UGS.Core
         private void SetStatus(string status)
         {
             StatusMessage = status ?? string.Empty;
-            OnStatusChanged?.Invoke(StatusMessage);
+            SafeInvoke(() => OnStatusChanged?.Invoke(StatusMessage), "OnStatusChanged");
         }
 
         private void FailConnection(string error)
@@ -668,8 +807,39 @@ namespace CS2Prototype.Network.UGS.Core
             IsConnecting = false;
             SetStatus(error);
             Debug.LogError($"[UgsNetworkGameService] {error}");
-            OnConnectionFailed?.Invoke(error);
+            SafeInvoke(() => OnConnectionFailed?.Invoke(error), "OnConnectionFailed");
         }
+
+        // Host-authoritative commands (RSTART/RSYNC/REND/BEXPLODE/WELCOME) are only accepted from the server sender.
+        private bool IsServerSender(ulong senderClientId) =>
+            networkManager != null && senderClientId == NetworkManager.ServerClientId;
+
+        private bool TryConsumeRate(string senderKey, string action)
+        {
+            if (_rateLimiter.TryConsume(senderKey, action).Allowed)
+                return true;
+            Debug.LogWarning($"[UgsNetworkGameService] Rate-limited '{action}' from client {senderKey}.");
+            return false;
+        }
+
+        // A throwing subscriber must not abort NGO dispatch or block session processing.
+        private static void SafeInvoke(Action invoke, string eventName)
+        {
+            if (invoke == null)
+                return;
+            try { invoke(); }
+            catch (Exception ex) { Debug.LogException(ex); }
+        }
+
+        private static string TruncateField(string value, int maxLength)
+        {
+            if (string.IsNullOrEmpty(value))
+                return string.Empty;
+            return value.Length <= maxLength ? value : value.Substring(0, maxLength);
+        }
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+        private static bool IsFinite(Vector3 value) => IsFinite(value.x) && IsFinite(value.y) && IsFinite(value.z);
 
         private static string Sanitize(string value) => string.IsNullOrEmpty(value) ? string.Empty : value.Replace("|", "/");
         private static string F(float value) => value.ToString("G9", CultureInfo.InvariantCulture);

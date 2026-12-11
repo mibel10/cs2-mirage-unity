@@ -51,6 +51,7 @@ namespace CS2Prototype.Multiplayer
             {
                 case "UTIL_REQ":
                     if (IsHost && p.Length == 8 && GetPeerIdByEndpoint(sender) is int peer && peer > 1 &&
+                        _roomRate.TryConsume(peer.ToString(CultureInfo.InvariantCulture), "util").Allowed &&
                         Int(p,2,1,int.MaxValue,out int request) && UtilType(p,3,out int type) &&
                         Int(p,4,0,2,out int strength) && Vec(p,5,1.001f,out var aim) &&
                         aim.sqrMagnitude >= .92f && aim.sqrMagnitude <= 1.02f)

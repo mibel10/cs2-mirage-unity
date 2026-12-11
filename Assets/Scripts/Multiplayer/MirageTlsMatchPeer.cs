@@ -32,9 +32,13 @@ namespace CS2Prototype.Multiplayer
 
         public IPEndPoint Endpoint { get; }
         internal long EstablishedAtMs { get; set; }
+        // Set by the session layer once EAC verification completes; pre-verification
+        // frame rate is capped far lower (see RunReader).
+        internal volatile bool Verified;
 
         public void Authenticate(string dnsName, X509Certificate2 serverCertificate)
         {
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             stream = new SslStream(tcp.GetStream(), false)
             {
                 ReadTimeout = 10000,
@@ -44,6 +48,11 @@ namespace CS2Prototype.Multiplayer
                 stream.AuthenticateAsClient(dnsName, null, SslProtocols.None, true);
             else
                 stream.AuthenticateAsServer(serverCertificate, false, SslProtocols.None, false);
+            // Total handshake deadline: per-read timeouts alone let a peer drip
+            // one byte per window and hold a pending slot indefinitely.
+            if (System.Diagnostics.Stopwatch.GetTimestamp() - started >
+                System.Diagnostics.Stopwatch.Frequency * 10)
+                throw new AuthenticationException("TLS handshake deadline exceeded");
             if (stream.SslProtocol != SslProtocols.Tls12 && (int)stream.SslProtocol != 12288 /* TLS 1.3 */)
                 throw new AuthenticationException("TLS 1.2 or later required");
             // TLS authentication cannot hang indefinitely. Once active, game heartbeat
@@ -82,7 +91,7 @@ namespace CS2Prototype.Multiplayer
                     window = now;
                     count = 0;
                 }
-                if (++count > 512) throw new InvalidDataException("TLS frame rate exceeded");
+                if (++count > (Verified ? 512 : 32)) throw new InvalidDataException("TLS frame rate exceeded");
                 var payload = new byte[n];
                 ReadExact(stream, payload);
                 handleFrame(Utf8.GetString(payload));

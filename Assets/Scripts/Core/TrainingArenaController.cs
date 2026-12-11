@@ -48,6 +48,7 @@ namespace CS2Prototype.Core
         private GameManager _gameManager;
         private TrainingLadder _ladder;
         private double _challengeClock;
+        private bool _challengeFinished;
 
         private static readonly string[] TutorialSteps =
         {
@@ -73,6 +74,7 @@ namespace CS2Prototype.Core
             ActiveChallenge = challenge;
             Difficulty = Mathf.Clamp(difficulty, 0, 2);
             IsTrainingActive = true;
+            _challengeFinished = false;
             Score = 0;
             TargetsHit = 0;
             _totalReactionMs = 0f;
@@ -102,6 +104,7 @@ namespace CS2Prototype.Core
         public void StopTraining()
         {
             IsTrainingActive = false;
+            _challengeFinished = false;
             _playerMovement?.SetTrainingLadder(null, null);
             ClearTarget();
             _hud?.SetInteractionPrompt("");
@@ -119,7 +122,16 @@ namespace CS2Prototype.Core
 
         private void Update()
         {
-            if (!IsTrainingActive) return;
+            if (!IsTrainingActive)
+            {
+                // Concluído: F8 reinicia (promessa do banner). BeginTraining limpa
+                // _challengeFinished, então o ramo inativo de PracticeTrainingController
+                // não processa o mesmo F8 uma segunda vez no mesmo estado.
+                if (_challengeFinished && _gameManager != null && _gameManager.CanSamplePractice &&
+                    Input.GetKeyDown(KeyCode.F8))
+                    BeginTraining(ActiveChallenge, Difficulty);
+                return;
+            }
             if (_gameManager == null || !_gameManager.IsOfflinePractice) { StopTraining(); return; }
             // Update still runs at timeScale zero; modal UI must not reset a challenge.
             if (!_gameManager.CanSamplePractice) return;
@@ -270,6 +282,9 @@ namespace CS2Prototype.Core
         private void FinishChallenge()
         {
             ClearTarget();
+            IsTrainingActive = false;
+            _challengeFinished = true;
+            _hud?.SetInteractionPrompt("");
             int prevBest = GetPersonalBest(ActiveChallenge, Difficulty);
             bool newRecord = Score > prevBest;
             if (newRecord)

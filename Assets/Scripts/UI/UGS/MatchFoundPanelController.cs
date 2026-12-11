@@ -34,6 +34,7 @@ namespace CS2Prototype.UI.UGS
         private int _acceptedPlayers;
         private int _totalPlayers;
         private bool _hasAccepted;
+        private bool _finished;
         private bool _timerRunning;
         private bool _visible;
 
@@ -60,6 +61,19 @@ namespace CS2Prototype.UI.UGS
             if (panelRoot != null)
             {
                 _visible = panelRoot.activeSelf;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (acceptButton != null)
+            {
+                acceptButton.onClick.RemoveListener(OnAcceptClicked);
+            }
+
+            if (declineButton != null)
+            {
+                declineButton.onClick.RemoveListener(OnDeclineClicked);
             }
         }
 
@@ -90,6 +104,7 @@ namespace CS2Prototype.UI.UGS
             _timerDuration = timeoutSeconds > 0f ? timeoutSeconds : Mathf.Max(0.1f, defaultAcceptTimeoutSeconds);
             _timeRemaining = _timerDuration;
             _hasAccepted = false;
+            _finished = false;
             _timerRunning = true;
             _visible = true;
 
@@ -147,12 +162,13 @@ namespace CS2Prototype.UI.UGS
 
         public void OnAcceptClicked()
         {
-            if (!_visible || _hasAccepted)
+            if (!_visible || _hasAccepted || _finished)
             {
                 return;
             }
 
             _hasAccepted = true;
+            _finished = true;
             _timerRunning = false;
             SetButtonsInteractable(false, keepDeclineDisabled: true);
             SetStatus("Entrada confirmada.");
@@ -162,11 +178,12 @@ namespace CS2Prototype.UI.UGS
 
         public void OnDeclineClicked()
         {
-            if (!_visible)
+            if (!_visible || _hasAccepted || _finished)
             {
                 return;
             }
 
+            _finished = true;
             _timerRunning = false;
             SetButtonsInteractable(false, keepDeclineDisabled: true);
             SetStatus("Partida recusada.");
@@ -175,10 +192,12 @@ namespace CS2Prototype.UI.UGS
 
         private void HandleTimerExpired()
         {
-            if (_hasAccepted)
+            if (_hasAccepted || _finished)
             {
                 return;
             }
+
+            _finished = true;
 
             SetButtonsInteractable(false, keepDeclineDisabled: true);
             SetStatus("Tempo esgotado.");

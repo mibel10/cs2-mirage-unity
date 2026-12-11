@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using CS2Prototype.Multiplayer;
@@ -28,6 +29,12 @@ namespace CS2Prototype.Network.UGS.Sessions
         private GameManagerAdapter _gameManager;
         private OnlineMultiplayerManagerAdapter _onlineManager;
         private ReconnectSnapshot _lastSnapshot;
+        private string _lastSnapshotHostId = string.Empty;
+        private string _pendingHostId;
+        private object _pendingContext;
+        private string _pendingSourceEvent;
+        private bool _hasPendingSignal;
+        private Coroutine _pendingRoutine;
         private string _lastHostId = string.Empty;
         private bool _migrationInProgress;
         private float _lastMigrationTime = -999f;
@@ -167,9 +174,19 @@ namespace CS2Prototype.Network.UGS.Sessions
             }
 
             if (snapshot != null)
+            {
                 _lastSnapshot = snapshot;
+                _lastSnapshotHostId = _lastHostId;
+            }
 
             return snapshot;
+        }
+
+        private bool SnapshotMatchesCurrentHost()
+        {
+            if (_lastSnapshot == null) return false;
+            if (string.IsNullOrEmpty(_lastHostId) || string.IsNullOrEmpty(_lastSnapshotHostId)) return true;
+            return string.Equals(_lastSnapshotHostId, _lastHostId, StringComparison.Ordinal);
         }
 
         /// <summary>
@@ -436,9 +453,18 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         private void HandleHostMigrationSignal(string newHostId, object context, string sourceEvent = null)
         {
-            // Debounce noisy duplicate events from multiple bound surfaces.
+            // Debounce noisy duplicate events from multiple bound surfaces, but
+            // coalesce the latest signal instead of dropping it silently.
             if (Time.unscaledTime - _lastMigrationTime < 0.35f)
+            {
+                _pendingHostId = newHostId;
+                _pendingContext = context;
+                _pendingSourceEvent = sourceEvent;
+                _hasPendingSignal = true;
+                if (_pendingRoutine == null)
+                    _pendingRoutine = StartCoroutine(ProcessPendingSignalRoutine());
                 return;
+            }
 
             _migrationInProgress = true;
             _lastMigrationTime = Time.unscaledTime;
@@ -474,9 +500,13 @@ namespace CS2Prototype.Network.UGS.Sessions
                     _lastSnapshot = snapshot;
                     rebound = TryRebindState(snapshot);
                 }
-                else
+                else if (SnapshotMatchesCurrentHost())
                 {
                     rebound = TryRebindState(_lastSnapshot);
+                }
+                else if (logEvents)
+                {
+                    Debug.LogWarning("[UgsHostMigrationService] Skipping stale snapshot rebind: snapshot host does not match the current signal host.");
                 }
             }
             catch (Exception ex)
@@ -496,6 +526,19 @@ namespace CS2Prototype.Network.UGS.Sessions
             {
                 Debug.LogWarning($"[UgsHostMigrationService] HostMigrationRebound handler error: {ex.Message}");
             }
+        }
+
+        private IEnumerator ProcessPendingSignalRoutine()
+        {
+            while (Time.unscaledTime - _lastMigrationTime < 0.35f)
+                yield return null;
+
+            _pendingRoutine = null;
+            if (!_hasPendingSignal)
+                yield break;
+
+            _hasPendingSignal = false;
+            HandleHostMigrationSignal(_pendingHostId, _pendingContext, _pendingSourceEvent);
         }
 
         private static string ExtractHostId(object obj)
@@ -668,13 +711,13 @@ namespace CS2Prototype.Network.UGS.Sessions
             public bool ApplyReconnectSnapshot(ReconnectSnapshot snapshot)
             {
                 if (!IsValid || snapshot == null) return false;
-                bool applied = false;
 
-                applied |= TryInvokeApply(_target, _type, "ApplyReconnectSnapshot", snapshot);
-                applied |= TryInvokeApply(_target, _type, "ApplyReconnectSnapshotBasicState", snapshot);
-                applied |= TryInvokeApply(_target, _type, "StoreReconnectSnapshot", snapshot);
-                applied |= TryInvokeApply(_target, _type, "OnHostMigrationSnapshot", snapshot);
-                applied |= TryInvokeApply(_target, _type, "RebindAfterHostMigration", snapshot);
+                // Stop at the first successful apply; never apply the same snapshot twice.
+                bool applied = TryInvokeApply(_target, _type, "ApplyReconnectSnapshot", snapshot)
+                    || TryInvokeApply(_target, _type, "ApplyReconnectSnapshotBasicState", snapshot)
+                    || TryInvokeApply(_target, _type, "StoreReconnectSnapshot", snapshot)
+                    || TryInvokeApply(_target, _type, "OnHostMigrationSnapshot", snapshot)
+                    || TryInvokeApply(_target, _type, "RebindAfterHostMigration", snapshot);
 
                 if (!applied)
                 {
@@ -696,6 +739,31 @@ namespace CS2Prototype.Network.UGS.Sessions
                     int t = ReadInt(type, target, "TScore");
                     if (round == 0 && ct == 0 && t == 0) return null;
 
+                    // Read the real planted-bomb state; never fabricate timer/site.
+                    // If a bomb is planted but its site/timer cannot be read, return
+                    // null so no partial snapshot is applied.
+                    const BindingFlags instanceFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                    object plantedObj = TryReadMember(type, target, "_plantedBomb", instanceFlags);
+                    bool bombPlanted = false;
+                    string bombSite = string.Empty;
+                    float bombTimeRemaining = 0f;
+                    if (plantedObj != null)
+                    {
+                        Type plantedType = plantedObj.GetType();
+                        object finished = TryReadMember(plantedType, plantedObj, "IsFinished", instanceFlags);
+                        bombPlanted = !(finished is bool finishedBool && finishedBool);
+                        if (bombPlanted)
+                        {
+                            object siteObj = TryReadMember(plantedType, plantedObj, "siteName", instanceFlags);
+                            object timeObj = TryReadMember(plantedType, plantedObj, "TimeRemaining", instanceFlags);
+                            bombSite = siteObj as string ?? string.Empty;
+                            if (timeObj is float timeFloat) bombTimeRemaining = timeFloat;
+                            else if (timeObj is int timeInt) bombTimeRemaining = timeInt;
+                            else return null;
+                            if (string.IsNullOrWhiteSpace(bombSite)) return null;
+                        }
+                    }
+
                     return new ReconnectSnapshot
                     {
                         roundNumber = round,
@@ -705,9 +773,9 @@ namespace CS2Prototype.Network.UGS.Sessions
                         isFreeze = ReadBool(type, target, "_onlineIsFreeze", "IsFreezeTime"),
                         isWarmup = ReadBool(type, target, "_onlineIsWarmup", "IsWarmup"),
                         bombCarrierPeerId = ReadInt(type, target, "_onlineBombCarrierPeerId", "BombCarrierPeerId", -1),
-                        bombPlanted = ReadBool(type, target, "_plantedBomb", "BombPlanted"),
-                        bombTimeRemaining = 0f,
-                        bombSite = "A"
+                        bombPlanted = bombPlanted,
+                        bombTimeRemaining = bombTimeRemaining,
+                        bombSite = bombSite
                     };
                 }
                 catch
@@ -767,11 +835,9 @@ namespace CS2Prototype.Network.UGS.Sessions
             public bool ApplyReconnectSnapshot(ReconnectSnapshot snapshot)
             {
                 if (!IsValid || snapshot == null) return false;
-                bool applied = false;
-
-                applied |= TryInvokeApply(_target, _type, "StoreReconnectSnapshot", snapshot);
-                applied |= TryInvokeApply(_target, _type, "ApplyReconnectSnapshot", snapshot);
-                applied |= TryInvokeApply(_target, _type, "ApplyReconnectSnapshotBasicState", snapshot);
+                bool applied = TryInvokeApply(_target, _type, "StoreReconnectSnapshot", snapshot)
+                    || TryInvokeApply(_target, _type, "ApplyReconnectSnapshot", snapshot)
+                    || TryInvokeApply(_target, _type, "ApplyReconnectSnapshotBasicState", snapshot);
 
                 if (!applied)
                 {
@@ -817,15 +883,23 @@ namespace CS2Prototype.Network.UGS.Sessions
                     MethodInfo m = methods[i];
                     if (!string.Equals(m.Name, methodName, StringComparison.Ordinal)) continue;
                     ParameterInfo[] ps = m.GetParameters();
-                    if (ps.Length == 1 && ps[0].ParameterType.IsAssignableFrom(typeof(ReconnectSnapshot)))
+                    try
                     {
-                        m.Invoke(target, new object[] { snapshot });
-                        return true;
+                        if (ps.Length == 1 && ps[0].ParameterType.IsAssignableFrom(typeof(ReconnectSnapshot)))
+                        {
+                            m.Invoke(target, new object[] { snapshot });
+                            return true;
+                        }
+                        if (ps.Length == 1 && ps[0].ParameterType == typeof(byte[]))
+                        {
+                            m.Invoke(target, new object[] { snapshot.ToBytes() });
+                            return true;
+                        }
                     }
-                    if (ps.Length == 1 && ps[0].ParameterType == typeof(byte[]))
+                    catch (Exception ex)
                     {
-                        m.Invoke(target, new object[] { snapshot.ToBytes() });
-                        return true;
+                        Debug.LogWarning($"[UgsHostMigrationService] Apply method '{methodName}' on {type.Name} failed: {ex.GetBaseException().Message}");
+                        return false;
                     }
                 }
             }

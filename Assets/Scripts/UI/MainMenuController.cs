@@ -518,7 +518,9 @@ namespace CS2Prototype.UI
             {
                 sensitivitySlider.minValue = 0.5f;
                 sensitivitySlider.maxValue = 5.0f;
-                sensitivitySlider.value = _playerMovement != null ? _playerMovement.mouseSensitivity : 2.0f;
+                sensitivitySlider.value = PlayerPrefs.HasKey("CS2_Set_Sensitivity")
+                    ? Mathf.Clamp(PlayerPrefs.GetFloat("CS2_Set_Sensitivity"), 0.5f, 5.0f)
+                    : (_playerMovement != null ? _playerMovement.mouseSensitivity : 2.0f);
                 OnSensitivityChanged(sensitivitySlider.value);
             }
 
@@ -526,7 +528,9 @@ namespace CS2Prototype.UI
             {
                 fovSlider.minValue = 65f;
                 fovSlider.maxValue = 100f;
-                fovSlider.value = _weaponController != null ? _weaponController.defaultFov : 75f;
+                fovSlider.value = PlayerPrefs.HasKey("CS2_Set_Fov")
+                    ? Mathf.Clamp(PlayerPrefs.GetFloat("CS2_Set_Fov"), 65f, 100f)
+                    : (_weaponController != null ? _weaponController.defaultFov : 75f);
                 OnFovChanged(fovSlider.value);
             }
 
@@ -534,7 +538,9 @@ namespace CS2Prototype.UI
             {
                 volumeSlider.minValue = 0f;
                 volumeSlider.maxValue = 1f;
-                volumeSlider.value = AudioListener.volume;
+                volumeSlider.value = PlayerPrefs.HasKey("CS2_Set_Volume")
+                    ? Mathf.Clamp01(PlayerPrefs.GetFloat("CS2_Set_Volume"))
+                    : AudioListener.volume;
                 OnVolumeChanged(volumeSlider.value);
             }
 
@@ -756,7 +762,8 @@ namespace CS2Prototype.UI
             title.anchorMax = new Vector2(.87f, .38f);
             title.offsetMin = title.offsetMax = Vector2.zero;
             _mapCatalogCaption = frame.GetComponent<Text>();
-            _mapCatalogCaption.font = playMapNameText.font;
+            _mapCatalogCaption.font = playMapNameText?.font ?? onlineStatusText?.font
+                ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             _mapCatalogCaption.fontSize = 18;
             _mapCatalogCaption.resizeTextForBestFit = true;
             _mapCatalogCaption.resizeTextMinSize = 11;
@@ -833,6 +840,7 @@ namespace CS2Prototype.UI
         {
             _selectedMapIndex = index;
             _gameManager?.SelectMap(index);
+            if (_gameManager != null) _selectedMapIndex = _gameManager.ActiveMapIndex;
             MapDefinition active = _gameManager != null ? _gameManager.ActiveMap : null;
 
             if (playMapNameText != null && active != null) playMapNameText.text = active.displayName;
@@ -844,8 +852,8 @@ namespace CS2Prototype.UI
                     if (map != null && map.mapId != "training") count++;
             if (_offlineMapLabel != null) _offlineMapLabel.text = $"{count} MAPAS · VER LISTA";
             if (_relayArenaLabel != null) _relayArenaLabel.text = $"{count} MAPAS · VER LISTA";
-            UpdateMapButtonHighlights(playMapButtons, index);
-            UpdateMapButtonHighlights(onlineMapButtons, index);
+            UpdateMapButtonHighlights(playMapButtons, _selectedMapIndex);
+            UpdateMapButtonHighlights(onlineMapButtons, _selectedMapIndex);
         }
 
         private void UpdateMapButtonHighlights(Button[] buttons, int activeIdx)
@@ -1427,12 +1435,16 @@ namespace CS2Prototype.UI
 
         private void OnSensitivityChanged(float val)
         {
+            val = Mathf.Clamp(val, 0.5f, 5f);
+            PlayerPrefs.SetFloat("CS2_Set_Sensitivity", val);
             if (_playerMovement != null) _playerMovement.mouseSensitivity = val;
             if (sensitivityValueText != null) sensitivityValueText.text = val.ToString("0.0");
         }
 
         private void OnFovChanged(float val)
         {
+            val = Mathf.Clamp(val, 65f, 100f);
+            PlayerPrefs.SetFloat("CS2_Set_Fov", val);
             if (_weaponController != null) _weaponController.defaultFov = val;
             if (playerCamera != null) playerCamera.fieldOfView = val;
             if (fovValueText != null) fovValueText.text = Mathf.RoundToInt(val) + "°";
@@ -1440,6 +1452,8 @@ namespace CS2Prototype.UI
 
         private void OnVolumeChanged(float val)
         {
+            val = Mathf.Clamp01(val);
+            PlayerPrefs.SetFloat("CS2_Set_Volume", val);
             AudioListener.volume = val;
             if (volumeValueText != null) volumeValueText.text = Mathf.RoundToInt(val * 100f) + "%";
         }

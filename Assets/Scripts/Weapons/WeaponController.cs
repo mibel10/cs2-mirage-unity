@@ -55,6 +55,8 @@ namespace CS2Prototype.Weapons
         private int _scopeLevel;
         private bool _canShoot = true;
         private const float InspectDuration = 1.25f;
+        // Fallback wall thickness (m) for non-BoxCollider walls; see MeasureWallThickness.
+        private const float NominalWallThicknessMeters = 1f;
         private float _inspectTimer;
         private GameManager _presentationGame;
         private string _presentationTeam;
@@ -113,6 +115,14 @@ namespace CS2Prototype.Weapons
 
         public bool HasWeaponInSlot(WeaponSlot slot) =>
             (int)slot >= 0 && (int)slot < _slots.Length && _slots[(int)slot] != null;
+
+        public bool HasWeapon(WeaponId id)
+        {
+            WeaponDefinition def = WeaponDatabase.GetDefinition(id);
+            if (def == null) return false;
+            int slot = (int)def.slot;
+            return slot >= 0 && slot < _slots.Length && _slots[slot] != null && _slots[slot].def.id == id;
+        }
 
         public int PurchaseStampIfUnused(WeaponId id)
         {
@@ -652,6 +662,18 @@ namespace CS2Prototype.Weapons
         private void CancelReload()
         {
             if (_reloadRig != null) _reloadRig.Apply(0f,0f,false,false);
+            // A reload canceled after its ammo transfer committed (68-78% mark in
+            // AdvanceReload) must still finish the latch/draw tail: SetCanShoot
+            // (plant/defuse, menus, freeze) would otherwise allow firing the seated
+            // magazine in the same frame the reload is canceled. Before the commit
+            // nothing was transferred and EquipSlot's draw time already gates firing.
+            if (_isReloading && _reloadCommitted)
+            {
+                _equipReadyTime = Mathf.Max(_equipReadyTime, _reloadEnd);
+                _nextFireTime = Mathf.Max(_nextFireTime, _reloadEnd);
+                if (_reloadOwner != null)
+                    _reloadOwner.nextFireTime = Mathf.Max(_reloadOwner.nextFireTime, _reloadEnd);
+            }
             _reloadOwner = null;
             _reloadCommitted = false;
             if (!_isReloading) return;
@@ -768,77 +790,96 @@ namespace CS2Prototype.Weapons
             Vector2 sprayAngle = ShotPresentation.Pattern(def, shotIndex);
             ActiveWeapon.shotSequence = _sprayIndex = Mathf.Min(256, shotIndex + 1);
 
-            Vector3 shotDir = CalculateSpreadDirection(AimRotation, totalSpreadDeg, sprayAngle);
-            Ray ray = new Ray(playerCamera.transform.position, shotDir);
-            var smokeNetwork = OnlineMultiplayerManager.Instance;
-            if (smokeNetwork != null && smokeNetwork.IsOnlineActive)
-            {
-                if (GrenadeSmoke.HasActive)
-                {
-                    if (_presentationGame == null) _presentationGame = FindFirstObjectByType<GameManager>();
-                    smokeNetwork.SubmitSmokeShot(_presentationGame, ray.origin, ray.direction, def.range);
-                }
-            }
-            else
-                GrenadeSmoke.DisplaceShot(ray.origin, ray.direction, def.range);
             Vector3 tracerStart = weaponHolder != null
                 ? weaponHolder.TransformPoint(new Vector3(0f, 0.03f, 0.45f))
                 : playerCamera.transform.position + playerCamera.transform.forward * 0.5f;
-            Vector3 tracerEnd = ray.origin + ray.direction * 70f;
 
-            if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox, out RemoteHitbox remoteHitbox))
+            // One trigger consumes one magazine round (decremented above) but fires
+            // def.pelletCount projectiles (9 for the Nova shotgun, 1 otherwise), each
+            // with its own spread/falloff/damage resolution around the same spray
+            // offset. Smoke displacement and the tracer stay on the first pellet
+            // only: the network smoke-shot proof binds one accepted shot per round
+            // (OnlineMultiplayerManager.SmokeShots), and one tracer avoids draining
+            // the 12-slot tracer pool per trigger. Cadence and recoil below remain
+            // once per trigger.
+            int pelletCount = Mathf.Max(1, def.pelletCount);
+            for (int pellet = 0; pellet < pelletCount; pellet++)
             {
-                tracerEnd = hit.point;
-                // CS2 distance damage falloff
-                float falloffMult = Mathf.Clamp(1f - (hit.distance / 50f) * def.damageFalloffPer50m, 0.55f, 1.0f);
-                float effectiveBaseDmg = def.baseDamage * falloffMult;
-
-                bool wallHit = hit.collider != null && hit.collider.CompareTag("Wall");
-                float wallThicknessEstimate = wallHit ? 1.0f : 0f;
-
-                if (wallHit && Ballistics.CanWallbang(def.armorPenetration, wallThicknessEstimate))
+                Vector3 shotDir = CalculateSpreadDirection(AimRotation, totalSpreadDeg, sprayAngle);
+                Ray ray = new Ray(playerCamera.transform.position, shotDir);
+                if (pellet == 0)
                 {
-                    tracerEnd = ApplyWallbang(def, ray, hit, wallThicknessEstimate, effectiveBaseDmg);
-                }
-                else if (hitbox != null)
-                {
-                    hitbox.ApplyHit(effectiveBaseDmg, "Você", def.displayName, def.armorPenetration);
-                    BulletImpact.Spawn(hit.point, hit.normal, true);
-                    _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
-                    _hud?.TriggerHitMarker(hitbox.isHead);
-                    TriggerHitFeedback(effectiveBaseDmg);
-                }
-                else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
-                {
-                    OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
-                    if (net != null && remoteHitbox.ownerAvatar.team != net.LocalTeam)
+                    var smokeNetwork = OnlineMultiplayerManager.Instance;
+                    if (smokeNetwork != null && smokeNetwork.IsOnlineActive)
                     {
-                        float dmg = effectiveBaseDmg * remoteHitbox.damageMultiplier;
-                        net.SendHitToRemote(remoteHitbox.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox.isHead);
-                        BulletImpact.Spawn(hit.point, hit.normal, true);
-                        _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
-                        _hud?.TriggerHitMarker(remoteHitbox.isHead);
-                        TriggerHitFeedback(dmg);
+                        if (GrenadeSmoke.HasActive)
+                        {
+                            if (_presentationGame == null) _presentationGame = FindFirstObjectByType<GameManager>();
+                            smokeNetwork.SubmitSmokeShot(_presentationGame, ray.origin, ray.direction, def.range);
+                        }
                     }
+                    else
+                        GrenadeSmoke.DisplaceShot(ray.origin, ray.direction, def.range);
                 }
-                else
+                Vector3 tracerEnd = ray.origin + ray.direction * 70f;
+
+                if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox, out RemoteHitbox remoteHitbox))
                 {
-                    BreakableGlass glass = hit.collider != null ? hit.collider.GetComponent<BreakableGlass>() : null;
-                    if (glass == null && hit.collider != null) glass = hit.collider.GetComponentInParent<BreakableGlass>();
-                    if (glass != null)
+                    tracerEnd = hit.point;
+                    // CS2 distance damage falloff
+                    float falloffMult = Mathf.Clamp(1f - (hit.distance / 50f) * def.damageFalloffPer50m, 0.55f, 1.0f);
+                    float effectiveBaseDmg = def.baseDamage * falloffMult;
+
+                    bool wallHit = hit.collider != null && hit.collider.CompareTag("Wall");
+                    // Real entry->exit thickness (m) when measurable; Ballistics'
+                    // capacity is the max meters this penetration ratio can punch
+                    // through (PenetrationCostPerMeter per meter), so gate on it.
+                    float wallThicknessMeters = wallHit ? MeasureWallThickness(ray, hit) : 0f;
+
+                    if (wallHit && Ballistics.PenetrationCapacityMeters(def.armorPenetration) > wallThicknessMeters)
                     {
-                        glass.OnHit(effectiveBaseDmg, hit.point);
-                        BulletImpact.Spawn(hit.point, hit.normal, false, hit.collider);
-                        _audio?.PlaySound(SoundType.BodyHit, 0.5f);
+                        tracerEnd = ApplyWallbang(def, ray, hit, wallThicknessMeters, effectiveBaseDmg);
+                    }
+                    else if (hitbox != null)
+                    {
+                        hitbox.ApplyHit(effectiveBaseDmg, "Você", def.displayName, def.armorPenetration);
+                        BulletImpact.Spawn(hit.point, hit.normal, true);
+                        _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
+                        _hud?.TriggerHitMarker(hitbox.isHead);
+                        TriggerHitFeedback(effectiveBaseDmg);
+                    }
+                    else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
+                    {
+                        OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
+                        if (net != null && remoteHitbox.ownerAvatar.team != net.LocalTeam)
+                        {
+                            float dmg = effectiveBaseDmg * remoteHitbox.damageMultiplier;
+                            net.SendHitToRemote(remoteHitbox.ownerAvatar.peerId, dmg, def.displayName, remoteHitbox.isHead);
+                            BulletImpact.Spawn(hit.point, hit.normal, true);
+                            _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
+                            _hud?.TriggerHitMarker(remoteHitbox.isHead);
+                            TriggerHitFeedback(dmg);
+                        }
                     }
                     else
                     {
-                        BulletImpact.Spawn(hit.point, hit.normal, false, hit.collider);
+                        BreakableGlass glass = hit.collider != null ? hit.collider.GetComponent<BreakableGlass>() : null;
+                        if (glass == null && hit.collider != null) glass = hit.collider.GetComponentInParent<BreakableGlass>();
+                        if (glass != null)
+                        {
+                            glass.OnHit(effectiveBaseDmg, hit.point);
+                            BulletImpact.Spawn(hit.point, hit.normal, false, hit.collider);
+                            _audio?.PlaySound(SoundType.BodyHit, 0.5f);
+                        }
+                        else
+                        {
+                            BulletImpact.Spawn(hit.point, hit.normal, false, hit.collider);
+                        }
                     }
                 }
-            }
 
-            SpawnBulletTracer(tracerStart, tracerEnd);
+                if (pellet == 0) SpawnBulletTracer(tracerStart, tracerEnd);
+            }
 
             float yawKick = sprayAngle.x * .14f + Random.Range(-def.recoilYawVariance, def.recoilYawVariance) * .28f;
             _movement?.AddRecoilKick(def.recoilPitch * .68f, yawKick);
@@ -900,16 +941,55 @@ namespace CS2Prototype.Weapons
             return !float.IsPositiveInfinity(nearest);
         }
 
-        private Vector3 ApplyWallbang(WeaponDefinition def, Ray ray, RaycastHit wallHit, float wallThicknessEstimate, float baseDamage)
+        // Wall thickness in real meters (entry -> exit face along the shot ray) for
+        // Ballistics' per-meter model: PenetrationCostPerMeter (0.25 ratio/m) is
+        // consumed per meter, so PenetrationCapacityMeters(pen) = pen / 0.25 is the
+        // max thickness a weapon can punch through. A single RaycastHit reports only
+        // the entry face, so BoxCollider walls (the map's wall colliders) are measured
+        // by slab-testing the ray against the collider's local box (the ray parameter
+        // t is identical in world and local space, hence world dir unit => meters).
+        // Any other collider has no measurable exit face here and falls back to
+        // NominalWallThicknessMeters, which Ballistics treats as exactly 1 m.
+        private static float MeasureWallThickness(Ray ray, RaycastHit hit)
+        {
+            if (hit.collider is BoxCollider box)
+            {
+                Matrix4x4 toLocal = box.transform.worldToLocalMatrix;
+                Vector3 origin = toLocal.MultiplyPoint(ray.origin);
+                Vector3 direction = toLocal.MultiplyVector(ray.direction);
+                Vector3 min = box.center - box.size * 0.5f;
+                Vector3 max = box.center + box.size * 0.5f;
+                float tNear = float.NegativeInfinity, tFar = float.PositiveInfinity;
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    float lo = min[axis], hi = max[axis], o = origin[axis], d = direction[axis];
+                    if (Mathf.Abs(d) < 1e-8f)
+                    {
+                        if (o < lo || o > hi) return NominalWallThicknessMeters;
+                        continue;
+                    }
+                    float t1 = (lo - o) / d, t2 = (hi - o) / d;
+                    if (t1 > t2) (t1, t2) = (t2, t1);
+                    tNear = Mathf.Max(tNear, t1);
+                    tFar = Mathf.Min(tFar, t2);
+                    if (tNear > tFar) return NominalWallThicknessMeters;
+                }
+                float thickness = tFar - hit.distance;
+                if (thickness > 0f && float.IsFinite(thickness)) return thickness;
+            }
+            return NominalWallThicknessMeters;
+        }
+
+        private Vector3 ApplyWallbang(WeaponDefinition def, Ray ray, RaycastHit wallHit, float wallThicknessMeters, float baseDamage)
         {
             BulletImpact.Spawn(wallHit.point, wallHit.normal, false, wallHit.collider);
 
-            if (!Ballistics.CanWallbang(def.armorPenetration, wallThicknessEstimate))
+            if (!Ballistics.CanWallbang(def.armorPenetration, wallThicknessMeters))
             {
                 return wallHit.point;
             }
 
-            float reducedDamage = Ballistics.DamageAfterPenetration(baseDamage, def.armorPenetration, wallThicknessEstimate);
+            float reducedDamage = Ballistics.DamageAfterPenetration(baseDamage, def.armorPenetration, wallThicknessMeters);
             float remainingRange = Mathf.Max(0f, def.range - wallHit.distance - 0.1f);
             Ray secondRay = new Ray(wallHit.point + ray.direction * 0.1f, ray.direction);
 
@@ -1024,6 +1104,10 @@ namespace CS2Prototype.Weapons
         private void AnimateViewModel()
         {
             if (weaponHolder == null) return;
+            // EquipProgress is 0 when ActiveWeapon is null, which would take the
+            // draw branch below and dereference ActiveWeapon.def (e.g. EquipSlot
+            // early-returning on an empty fallback slot in TryReturnUnused).
+            if (ActiveWeapon == null) return;
 
             Vector3 bobOffset = Vector3.zero;
             if (!_isReloading && _movement != null && _movement.IsGrounded && _movement.CurrentHorizontalSpeed > 0.5f)
@@ -1039,7 +1123,7 @@ namespace CS2Prototype.Weapons
 
             Vector3 targetPos = _holderBasePos + bobOffset;
             Quaternion targetRot = _holderBaseRot;
-            if (_isReloading)
+            if (_isReloading && _reloadOwner != null)
             {
                 float progress = ReloadProgress;
                 float seat = Mathf.InverseLerp(_reloadStarted, _reloadEnd, _reloadCommitAt);

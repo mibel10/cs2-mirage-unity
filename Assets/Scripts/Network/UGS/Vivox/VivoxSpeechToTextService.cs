@@ -2,7 +2,7 @@ using System;
 using System.Threading.Tasks;
 using UnityEngine;
 
-#if UNITY_SERVICES_VIVOX
+#if VIVOX && UNITY_SERVICES_VIVOX
 using Unity.Services.Vivox;
 #endif
 
@@ -43,7 +43,7 @@ namespace CS2Prototype.Network.UGS.Vivox
     /// </summary>
     public sealed class VivoxSpeechToTextService
     {
-        public const string VivoxDefine = "UNITY_SERVICES_VIVOX";
+        public const string VivoxDefine = "VIVOX && UNITY_SERVICES_VIVOX";
 
         private bool _isEnabled;
         private bool _isTranscribing;
@@ -76,18 +76,12 @@ namespace CS2Prototype.Network.UGS.Vivox
             }
         }
 
-        /// <summary>Whether Vivox speech-to-text support is available in this build.</summary>
-        public bool IsAvailable
-        {
-            get
-            {
-#if UNITY_SERVICES_VIVOX
-                return IsEnabled;
-#else
-                return false;
-#endif
-            }
-        }
+        /// <summary>
+        /// Whether a real speech-to-text bridge is wired in this build. Always false
+        /// today: Initialize/Start below are stubs even with the Vivox package present,
+        /// so reporting availability from IsEnabled would lie to callers/UI.
+        /// </summary>
+        public bool IsAvailable => false;
 
         /// <summary>Whether transcription is currently active.</summary>
         public bool IsTranscribing => _isTranscribing;
@@ -108,7 +102,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                 return Task.FromResult(false);
             }
 
-#if UNITY_SERVICES_VIVOX
+#if VIVOX && UNITY_SERVICES_VIVOX
             try
             {
                 // Vivox STT API wiring is intentionally isolated behind compile-time availability.
@@ -125,7 +119,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                 return Task.FromResult(false);
             }
 #else
-            const string unavailable = "Unity Vivox package is not available (UNITY_SERVICES_VIVOX not defined). Speech-to-text bridge is stubbed.";
+            const string unavailable = "Unity Vivox package is not available (Vivox defines not set). Speech-to-text bridge is stubbed.";
             Debug.LogWarning($"[VivoxSpeechToTextService] {unavailable}");
             SpeechToTextFailed?.Invoke(unavailable);
             return Task.FromResult(false);
@@ -150,7 +144,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                 return Task.FromResult(true);
             }
 
-#if UNITY_SERVICES_VIVOX
+#if VIVOX && UNITY_SERVICES_VIVOX
             try
             {
                 // Stub bridge point: wire real Vivox STT start call when available.
@@ -184,7 +178,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                 return Task.FromResult(true);
             }
 
-#if UNITY_SERVICES_VIVOX
+#if VIVOX && UNITY_SERVICES_VIVOX
             try
             {
                 // Stub bridge point: wire real Vivox STT stop call when available.

@@ -17,6 +17,7 @@ public static class OperationReactorTests
     [MenuItem("CS2 Prototype/Run Operation Reactor Tests")]
     public static void RunAll()
     {
+        if (Application.isPlaying) throw new InvalidOperationException("Execute as regressões fora de Play Mode.");
         passed=0;
         TestKnives(); TestDropTable(); TestBombRules(); TestHostHoldProof(); TestRoutes(); TestOperators(); TestReactor();
         Check(LauncherGraphicsProfiles.Read(new[]{"--mirage-profile=low-spec"},"competitive")==LauncherGraphicsProfile.LowSpec,

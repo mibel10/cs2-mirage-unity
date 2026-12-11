@@ -390,7 +390,7 @@ namespace CS2Prototype.Audio
                 data[i] = Mathf.Clamp(filtered * .92f + tail, -1f, 1f);
             }
             var clip = AudioClip.Create("SFX_Distant_" + type, data.Length, 1, SampleRate, false);
-            clip.SetData(data, 0);
+            if (!clip.SetData(data, 0)) { Destroy(clip); return source; }
             _distantShots.Add(type, clip);
             return clip;
         }
@@ -417,7 +417,7 @@ namespace CS2Prototype.Audio
                 data[i] = Mathf.Clamp((tone * (.52f - grit * .32f) + filtered * grit) * gate * tail, -.85f, .85f);
             }
             var clip = AudioClip.Create(name, data.Length, 1, SampleRate, false);
-            clip.SetData(data, 0);
+            if (!clip.SetData(data, 0)) { Destroy(clip); return null; }
             return clip;
         }
 
@@ -439,7 +439,7 @@ namespace CS2Prototype.Audio
                 data[i] = Mathf.Clamp((sole + resonance + filtered * grit) * envelope, -1f, 1f);
             }
             var result = AudioClip.Create(name, count, 1, SampleRate, false);
-            result.SetData(data, 0);
+            if (!result.SetData(data, 0)) { Destroy(result); return null; }
             return result;
         }
 
@@ -481,7 +481,7 @@ namespace CS2Prototype.Audio
             }
 
             AudioClip clip = AudioClip.Create(clipName, sampleCount, 1, SampleRate, false);
-            clip.SetData(data, 0);
+            if (!clip.SetData(data, 0)) { Destroy(clip); return null; }
             return clip;
         }
 
@@ -501,7 +501,7 @@ namespace CS2Prototype.Audio
             }
 
             AudioClip clip = AudioClip.Create(clipName, sampleCount, 1, SampleRate, false);
-            clip.SetData(data, 0);
+            if (!clip.SetData(data, 0)) { Destroy(clip); return null; }
             return clip;
         }
 
@@ -534,7 +534,7 @@ namespace CS2Prototype.Audio
             }
 
             AudioClip clip = AudioClip.Create(clipName, sampleCount, 1, SampleRate, false);
-            clip.SetData(data, 0);
+            if (!clip.SetData(data, 0)) { Destroy(clip); return null; }
             return clip;
         }
     }

@@ -42,6 +42,7 @@ if (-not $msbuild -or -not (Test-Path $msbuild)) {
 }
 
 Write-Host "[3/3] Packaging Xbox One .msix/.appx (Master x64 SideloadOnly)..." -ForegroundColor Cyan
+$buildStarted = Get-Date
 & $msbuild $SlnPath /p:Configuration=Master /p:Platform=x64 /p:UapAppxPackageBuildMode=SideloadOnly /p:AppxBundle=Never /p:GenerateAppxPackageOnBuild=true /m /v:minimal
 if ($LASTEXITCODE -ne 0) {
     Write-Error "MSBuild failed with exit code $LASTEXITCODE"
@@ -49,9 +50,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $pkg = Get-ChildItem (Join-Path $ProjectPath "Builds\XboxOne_UWP\AppPackages") -Recurse -Include "*.msix","*.appx" |
-    Where-Object { $_.FullName -notlike "*Dependencies*" -and $_.FullName -notlike "*Telemetry*" } |
+    Where-Object { $_.FullName -notlike "*Dependencies*" -and $_.FullName -notlike "*Telemetry*" -and $_.LastWriteTime -ge $buildStarted } |
     Sort-Object LastWriteTime -Descending |
     Select-Object -First 1
+if (-not $pkg) {
+    Write-Error "MSBuild terminou sem gerar pacote .msix/.appx nesta build. Verifique a pasta AppPackages."
+    exit 1
+}
 
 Write-Host ""
 Write-Host "=== XBOX ONE PACKAGE READY ===" -ForegroundColor Green

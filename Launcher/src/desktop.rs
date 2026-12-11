@@ -36,6 +36,7 @@ impl Default for Prefs {
 enum Event {
     Catalog(Result<Option<Candidate>>),
     Installed(Result<(Installed, Option<String>)>),
+    Prepared(std::result::Result<Command, String>, bool),
     Verified(Result<()>),
     Recovered(Result<Installed>),
     CleanupPreview(Result<store::CleanupPlan>),
@@ -175,8 +176,13 @@ impl State {
         ui.set_can_play(can_start && local.game.is_some());
         ui.set_can_protected(can_start && local.protected.is_ok());
         ui.set_show_eac_folder(compatible && local.protected.as_ref().is_ok_and(|(_, kit)| kit.setup_available));
+        let managed_path = self.installed.as_ref().map(|v| store::game_path(&self.folder, v));
+        let game_unverified = local.game.is_some() && managed_path.as_ref() != local.game.as_ref();
+        let protected_unverified = local.protected.as_ref().is_ok_and(|(p, _)| managed_path.as_ref() != Some(p));
         let (open_label, open_detail) = if !compatible {
             ("Windows x64 necessário", "Neste computador você pode consultar os downloads, mas não abrir esta build.".into())
+        } else if local.game.is_some() && game_unverified {
+            ("Pacote local (não verificado)", "Pacote ao lado do launcher sem inventário SHA-256; confira a origem dos arquivos. Sem Easy Anti-Cheat.".into())
         } else if local.game.is_some() {
             ("Arquivos prontos", "Sem Easy Anti-Cheat. A conexão com o Unity Relay é verificada dentro do jogo.".into())
         } else {
@@ -186,9 +192,11 @@ impl State {
             ("Windows x64 necessário", "A build protegida atual requer o inicializador oficial do EAC no Windows.".into())
         } else {
             match &local.protected {
-                Ok((_, kit)) if kit.setup_available => ("Arquivos prontos; sessão não confirmada",
+                Ok((_, kit)) if kit.setup_available => (
+                    if protected_unverified { "Pacote local (não verificado)" } else { "Arquivos prontos; sessão não confirmada" },
                     "Se o serviço ainda não estiver instalado, abra a pasta EAC e rode Install-MirageEac.ps1 como administrador. A proteção só é confirmada na sala.".into()),
-                Ok(_) => ("Arquivos prontos; sessão não confirmada",
+                Ok(_) => (
+                    if protected_unverified { "Pacote local (não verificado)" } else { "Arquivos prontos; sessão não confirmada" },
                     "Se o serviço ainda não estiver instalado, obtenha o instalador no pacote oficial. A proteção só é confirmada na sala.".into()),
                 Err(err) => ("Pacote protegido pendente", err.clone()),
             }
@@ -423,6 +431,26 @@ impl State {
                     Err(e) => self.status = format!("Seleção não recuperada: {e:#}"),
                 }
             }
+            Event::Prepared(result, protected) => {
+                self.operation = None;
+                match result.and_then(|mut cmd| {
+                    LaunchProfile::from_index(self.prefs.profile).unwrap_or(LaunchProfile::Saved).apply(&mut cmd);
+                    cmd.spawn().map_err(|e| e.to_string())
+                }) {
+                    Ok(child) => {
+                        self.child = Some(child);
+                        self.handoff_until = protected.then(|| Instant::now() + Duration::from_secs(15));
+                        self.next_game_probe = Instant::now();
+                        self.status = if protected {
+                            "Inicializador da Epic aberto. Conclua o login se solicitado e confirme a proteção na sala do jogo."
+                        } else {
+                            "Jogo iniciado no modo aberto."
+                        }
+                        .into();
+                    }
+                    Err(e) => self.status = format!("Não consegui abrir o jogo: {e}"),
+                }
+            }
             Event::Verified(result) => {
                 self.operation = None;
                 self.status = match result {
@@ -483,25 +511,33 @@ impl State {
             } else {
                 MatchPool::Open
             };
-            match launch::prepare(&folder, pool)
-                .and_then(|mut cmd| {
-                    LaunchProfile::from_index(self.prefs.profile).unwrap_or(LaunchProfile::Saved).apply(&mut cmd);
-                    cmd.spawn().map_err(|e| e.to_string())
-                })
-            {
-                Ok(child) => {
-                    self.child = Some(child);
-                    self.handoff_until = protected.then(|| Instant::now() + Duration::from_secs(15));
-                    self.next_game_probe = Instant::now();
-                    self.status = if protected {
-                        "Inicializador da Epic aberto. Conclua o login se solicitado e confirme a proteção na sala do jogo."
-                    } else {
-                        "Jogo iniciado no modo aberto."
+            // Installed (managed) copies carry a SHA-256 inventory: verify it on a
+            // worker thread before spawning. A local bundle beside the launcher
+            // has no inventory and is launched as-is (labelled unverified in paint).
+            let managed = self
+                .installed
+                .clone()
+                .filter(|v| store::game_path(&self.folder, v) == folder);
+            let cancel = Arc::new(Operation::default());
+            self.operation = Some(cancel.clone());
+            self.progress = 0.;
+            self.status = if managed.is_some() {
+                "Verificando SHA-256 dos arquivos antes de jogar…".into()
+            } else {
+                "Preparando o jogo…".into()
+            };
+            let tx = self.tx.clone();
+            let library = self.folder.clone();
+            std::thread::spawn(move || {
+                let result = (|| -> std::result::Result<Command, String> {
+                    if let Some(v) = &managed {
+                        store::verify(&library, v, &cancel.stop)
+                            .map_err(|e| format!("Verificação dos arquivos falhou: {e:#}"))?;
                     }
-                    .into();
-                }
-                Err(e) => self.status = format!("Não consegui abrir o jogo: {e}"),
-            }
+                    launch::prepare(&folder, pool)
+                })();
+                let _ = tx.send(Event::Prepared(result, protected));
+            });
         }
         #[cfg(not(windows))]
         {
@@ -672,15 +708,18 @@ pub fn run() -> Result<()> {
         .open(app.join("launcher.lock"))?;
     fs2::FileExt::try_lock_exclusive(&lock).context("O Mirage Launcher já está aberto")?;
     let mut settings_warning = None;
-    let mut prefs: Prefs = match fs::read(app.join("settings.json")) {
-        Ok(bytes) => match serde_json::from_slice(&bytes) {
+    // Bounded, plain-file read (same discipline as store control files):
+    // a huge or symlinked settings.json must not force allocation before the UI.
+    let settings_path = app.join("settings.json");
+    let mut prefs: Prefs = match fs::symlink_metadata(&settings_path) {
+        Err(_) => Prefs::default(),
+        Ok(_) => match store::json::<Prefs>(&settings_path, 64 * 1024) {
             Ok(prefs) => prefs,
             Err(e) => {
                 settings_warning = Some(format!("Configurações inválidas: {e}"));
                 Prefs::default()
             }
         },
-        Err(_) => Prefs::default(),
     };
     if LaunchProfile::from_index(prefs.profile).is_none() { prefs.profile = 0; }
     let folder = prefs

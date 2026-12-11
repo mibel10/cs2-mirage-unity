@@ -27,7 +27,7 @@ namespace CS2Prototype.UI
     /// - Press scale & active-state visual feedback (Crouch highlight)
     /// - Seamless drag-and-drop repositioning in Mobile HUD Edit Mode
     /// </summary>
-    public class TouchActionButton : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
+    public class TouchActionButton : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IPointerCancelHandler
     {
         public TouchButtonAction action;
         public bool allowDragLook; // True on right-side Fire button for aim-while-shooting!
@@ -179,6 +179,13 @@ namespace CS2Prototype.UI
         }
 
         public void OnPointerUp(PointerEventData eventData)
+        {
+            if (eventData.pointerId != _activePointerId) return;
+
+            ResetButton();
+        }
+
+        public void OnPointerCancel(PointerEventData eventData)
         {
             if (eventData.pointerId != _activePointerId) return;
 

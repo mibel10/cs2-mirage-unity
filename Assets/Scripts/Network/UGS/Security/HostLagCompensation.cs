@@ -51,7 +51,9 @@ namespace CS2Prototype.Network.UGS.Security
         {
             if (_instance != null && _instance != this)
             {
-                Debug.LogWarning("[HostLagCompensation] Multiple instances detected; keeping the newest instance.");
+                Debug.LogWarning("[HostLagCompensation] Multiple instances detected; destroying the duplicate and keeping the first.");
+                Destroy(gameObject);
+                return;
             }
 
             _instance = this;
@@ -646,7 +648,14 @@ namespace CS2Prototype.Network.UGS.Security
                     return false;
                 }
 
-                if (_snapshots.Count == 1 || shotServerTime <= _snapshots[0].ServerTime)
+                // Fail closed when the shot predates the retained history instead of silently
+                // validating against the oldest (possibly much newer) snapshot.
+                if (shotServerTime < _snapshots[0].ServerTime - 0.001f)
+                {
+                    return false;
+                }
+
+                if (shotServerTime <= _snapshots[0].ServerTime)
                 {
                     poses = ClonePoses(_snapshots[0].Poses);
                     return poses.Length > 0;

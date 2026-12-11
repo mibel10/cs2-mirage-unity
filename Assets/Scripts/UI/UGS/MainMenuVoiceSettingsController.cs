@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -19,6 +20,14 @@ namespace CS2Prototype.UI.UGS
         private const string SttPrefKey = "CS2_Vivox_SttOptIn";
         private const string VoicePrefKey = "CS2_Vivox_Enabled";
         private const string PttPrefKey = "CS2_Vivox_Ptt";
+        private const string VoiceVolumePrefKey = "CS2_Vivox_Volume";
+        private const string MicSensitivityPrefKey = "CS2_Vivox_MicSensitivity";
+
+        /// <summary>Raised when the STT toggle changes, so the voice coordinator can apply it live.</summary>
+        public event Action<bool> SttEnabledChanged;
+
+        public static float SavedVoiceVolume => Mathf.Clamp01(PlayerPrefs.GetFloat(VoiceVolumePrefKey, 1f));
+        public static float SavedMicSensitivity => Mathf.Clamp01(PlayerPrefs.GetFloat(MicSensitivityPrefKey, 0.5f));
 
         public static bool SavedVoiceEnabled => PlayerPrefs.GetInt(VoicePrefKey, 0) == 1;
         public static bool SavedPushToTalk => PlayerPrefs.GetInt(PttPrefKey, 1) == 1;
@@ -40,14 +49,16 @@ namespace CS2Prototype.UI.UGS
         public bool IsSttEnabled => sttEnabledToggle != null
             ? sttEnabledToggle.isOn
             : PlayerPrefs.GetInt(SttPrefKey, 0) == 1;
-        public float VoiceVolume => voiceVolumeSlider != null ? voiceVolumeSlider.value : 1f;
-        public float MicSensitivity => micSensitivitySlider != null ? micSensitivitySlider.value : 0.5f;
+        public float VoiceVolume => voiceVolumeSlider != null ? Mathf.Clamp01(voiceVolumeSlider.value) : SavedVoiceVolume;
+        public float MicSensitivity => micSensitivitySlider != null ? Mathf.Clamp01(micSensitivitySlider.value) : SavedMicSensitivity;
 
         private void Awake()
         {
             voiceEnabledToggle?.SetIsOnWithoutNotify(PlayerPrefs.GetInt(VoicePrefKey, 0) == 1);
             pushToTalkToggle?.SetIsOnWithoutNotify(PlayerPrefs.GetInt(PttPrefKey, 1) == 1);
             sttEnabledToggle?.SetIsOnWithoutNotify(PlayerPrefs.GetInt(SttPrefKey, 0) == 1);
+            voiceVolumeSlider?.SetValueWithoutNotify(SavedVoiceVolume);
+            micSensitivitySlider?.SetValueWithoutNotify(SavedMicSensitivity);
 
             BindUiEvents();
             RefreshStatus();
@@ -142,15 +153,20 @@ namespace CS2Prototype.UI.UGS
             PlayerPrefs.SetInt(SttPrefKey, enabled ? 1 : 0);
             PlayerPrefs.Save();
             RefreshStatus();
+            SttEnabledChanged?.Invoke(enabled);
         }
 
         private void OnVoiceVolumeChanged(float value)
         {
+            PlayerPrefs.SetFloat(VoiceVolumePrefKey, Mathf.Clamp01(value));
+            PlayerPrefs.Save();
             RefreshStatus();
         }
 
         private void OnMicSensitivityChanged(float value)
         {
+            PlayerPrefs.SetFloat(MicSensitivityPrefKey, Mathf.Clamp01(value));
+            PlayerPrefs.Save();
             RefreshStatus();
         }
 

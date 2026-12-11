@@ -20,7 +20,6 @@ namespace CS2Prototype.Editor.UGS
     {
         private const string MenuRoot = "CS2 Prototype/UGS/";
         private const string DefaultUgsConfigPath = "Assets/Resources/UgsConfig.asset";
-        private const string SuggestedDefine = "UGS_ENABLED";
 
         private static readonly string[] RecommendedPackages =
         {
@@ -143,13 +142,13 @@ namespace CS2Prototype.Editor.UGS
             if (configType == null)
             {
                 Debug.LogWarning(
-                    "[UGS] UgsConfig ScriptableObject type was not found in loaded assemblies. " +
-                    "Create a UgsConfig ScriptableObject class first, then rerun this command.");
+                    "[UGS] UgsConfig type was not found in loaded assemblies. " +
+                    "Ensure the UGS runtime assembly is loaded, then rerun this command.");
                 if (!Application.isBatchMode)
                 {
                     EditorUtility.DisplayDialog(
                         "UGS Config",
-                        "UgsConfig ScriptableObject type not found.\n\nCreate a UgsConfig class that inherits from ScriptableObject, then try again.",
+                        "UgsConfig type not found.\n\nEnsure the UGS runtime assembly is loaded, then try again.",
                         "OK");
                 }
                 return;
@@ -157,7 +156,17 @@ namespace CS2Prototype.Editor.UGS
 
             if (!typeof(ScriptableObject).IsAssignableFrom(configType))
             {
-                Debug.LogError($"[UGS] Found type '{configType.FullName}' but it does not inherit from ScriptableObject.");
+                // The real UgsConfig is a plain [Serializable] class serialized inline
+                // in UgsBootstrap.config; there is no .asset to create for it.
+                Debug.Log("[UGS] UgsConfig is a plain serializable type (not a ScriptableObject); " +
+                          "it is configured inline on UgsBootstrap.config, so no UgsConfig asset is created.");
+                if (!Application.isBatchMode)
+                {
+                    EditorUtility.DisplayDialog(
+                        "UGS Config",
+                        "UgsConfig is a plain [Serializable] type, not a ScriptableObject.\n\nIt is configured inline on the UgsBootstrap (config field); no separate asset is needed.",
+                        "OK");
+                }
                 return;
             }
 
@@ -250,7 +259,8 @@ namespace CS2Prototype.Editor.UGS
             report.AppendLine("[Scripting Define Symbols]");
 
             BuildTargetGroup[] groups = GetRelevantBuildTargetGroups();
-            bool anyMissingSuggested = false;
+            bool anyMissing = false;
+            bool hasUgsPackage = HasAnyUgsPackageInstalled();
 
             foreach (BuildTargetGroup group in groups)
             {
@@ -259,26 +269,25 @@ namespace CS2Prototype.Editor.UGS
 
                 report.AppendLine($"  {group}: {(string.IsNullOrWhiteSpace(defines) ? "<none>" : defines)}");
 
-                if (!defineSet.Contains(SuggestedDefine))
+                List<string> missing = RequiredUgsDefines.Where(d => !defineSet.Contains(d)).ToList();
+                if (missing.Count > 0)
                 {
-                    anyMissingSuggested = true;
-                }
-
-                bool hasUgsPackage = HasAnyUgsPackageInstalled();
-                if (hasUgsPackage && !defineSet.Contains(SuggestedDefine))
-                {
-                    report.AppendLine($"    SUGGESTION: Add '{SuggestedDefine}' when UGS integration code is gated behind defines.");
+                    anyMissing = true;
+                    if (hasUgsPackage)
+                    {
+                        report.AppendLine($"    MISSING: {string.Join(", ", missing)} (run '{MenuRoot}Apply UGS Scripting Defines').");
+                    }
                 }
             }
 
-            if (anyMissingSuggested)
+            if (anyMissing)
             {
-                report.AppendLine($"  SUGGESTION: Consider adding '{SuggestedDefine}' to relevant build targets once UGS runtime integration is wired.");
+                report.AppendLine($"  SUGGESTION: Apply the missing UGS defines above to the checked build targets (Standalone/Android).");
                 warnings++;
             }
             else
             {
-                report.AppendLine($"  OK: '{SuggestedDefine}' is present on checked build targets.");
+                report.AppendLine($"  OK: all required UGS defines are present on checked build targets.");
             }
         }
 
@@ -329,12 +338,19 @@ namespace CS2Prototype.Editor.UGS
             Type configType = FindUgsConfigType();
             if (configType == null)
             {
-                report.AppendLine("  INFO: UgsConfig ScriptableObject type not found. Skipping asset validation.");
-                report.AppendLine("  SUGGESTION: Add a UgsConfig ScriptableObject class to enable default config asset creation.");
+                report.AppendLine("  INFO: UgsConfig type not found. Skipping asset validation.");
+                report.AppendLine("  SUGGESTION: Ensure the UGS runtime assembly defining UgsConfig is loaded.");
                 return;
             }
 
             report.AppendLine($"  OK: UgsConfig type found: {configType.FullName}");
+
+            if (!typeof(ScriptableObject).IsAssignableFrom(configType))
+            {
+                // Plain [Serializable] config lives inline on UgsBootstrap.config; no .asset expected.
+                report.AppendLine("  OK: UgsConfig is a plain serializable type configured inline on UgsBootstrap.config (no asset expected).");
+                return;
+            }
 
             string existingPath = FindExistingAssetPath(configType);
             if (string.IsNullOrEmpty(existingPath))
@@ -383,12 +399,12 @@ namespace CS2Prototype.Editor.UGS
 
         private static BuildTargetGroup[] GetRelevantBuildTargetGroups()
         {
+            // Only the targets ApplyUgsScriptingDefines actually covers
+            // (Standalone/Android); validating iOS/WebGL would warn forever.
             var groups = new List<BuildTargetGroup>
             {
                 BuildTargetGroup.Standalone,
-                BuildTargetGroup.Android,
-                BuildTargetGroup.iOS,
-                BuildTargetGroup.WebGL
+                BuildTargetGroup.Android
             };
 
             return groups
@@ -452,7 +468,6 @@ namespace CS2Prototype.Editor.UGS
             // Prefer exact names first, then fall back to any type named UgsConfig.
             Type[] candidates = GetAllLoadedTypes()
                 .Where(t => t != null && string.Equals(t.Name, "UgsConfig", StringComparison.Ordinal))
-                .Where(typeof(ScriptableObject).IsAssignableFrom)
                 .Where(t => !t.IsAbstract)
                 .ToArray();
 

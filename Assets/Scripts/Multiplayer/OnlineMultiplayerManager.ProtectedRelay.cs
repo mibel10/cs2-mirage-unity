@@ -32,6 +32,7 @@ namespace CS2Prototype.Multiplayer
                 return;
             }
             LocalPlayerName = string.IsNullOrWhiteSpace(name) ? (hosting ? "Host" : "Jogador") : Sanitize(name.Trim());
+            if (LocalPlayerName.Length > 48) LocalPlayerName = LocalPlayerName.Substring(0, 48);
             LocalTeam = team == "T" ? "T" : "CT";
             CurrentMapId = string.IsNullOrWhiteSpace(map) ? "mirage" : Sanitize(map.Trim());
             LocalPeerId = hosting ? 1 : 0;
@@ -103,7 +104,8 @@ namespace CS2Prototype.Multiplayer
             TouchPeerHeartbeat(RelayRemoteEndpoint);
             if (TryAdmitReservedProtectedGuest(text)) return;
             int count = _hostPeers.Count;
-            ProcessPacket(RelayRemoteEndpoint, text);
+            try { ProcessPacket(RelayRemoteEndpoint, text); }
+            catch (Exception) { UnityEngine.Debug.LogWarning("[Online] Pacote da sala protegida descartado apos erro de processamento."); }
             if (IsHost && _hostPeers.Count > count)
             {
                 IsJoined = true;

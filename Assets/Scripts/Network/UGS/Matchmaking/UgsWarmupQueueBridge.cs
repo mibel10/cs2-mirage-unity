@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using System.Threading.Tasks;
 using CS2Prototype.Core;
 using UnityEngine;
 
@@ -112,7 +113,12 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 EnterWarmupArena();
             }
 
-            TryInvokeMatchmakingMethod(_boundMatchmakingService, "StartSearch", "BeginSearch", "StartMatchmaking", "FindMatch", "JoinQueue");
+            bool started = TryInvokeMatchmakingMethod(_boundMatchmakingService, "StartSearch", "BeginSearch", "StartMatchmaking", "FindMatch", "JoinQueue");
+            if (_boundMatchmakingService != null && !started)
+            {
+                Debug.LogWarning("[UgsWarmupQueueBridge] Bound matchmaking service exposes no start method; search cannot begin.");
+                Cancel("Matchmaking service unavailable");
+            }
         }
 
         /// <summary>Compatibility alias for queue-driven UIs.</summary>
@@ -154,8 +160,15 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         /// </summary>
         public void NotifyMatchFound(string matchId = "")
         {
+            string normalizedMatchId = matchId ?? string.Empty;
+            if ((_queue.State == WarmupState.MatchFound || _queue.State == WarmupState.Transitioning) &&
+                string.Equals(_pendingMatchId, normalizedMatchId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             ResolveSceneReferences();
-            _pendingMatchId = matchId ?? string.Empty;
+            _pendingMatchId = normalizedMatchId;
 
             if (_queue.State == WarmupState.Idle)
             {
@@ -202,7 +215,10 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 _trainingArena.BeginTraining(defaultChallenge, defaultDifficulty);
             }
 
-            WarmupArenaEntered?.Invoke();
+            if (_trainingArena != null && _trainingArena.IsTrainingActive)
+            {
+                WarmupArenaEntered?.Invoke();
+            }
         }
 
         /// <summary>
@@ -228,6 +244,11 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         /// <summary>Resets queue and local bridge state.</summary>
         public void ResetQueue()
         {
+            if (_queue.State == WarmupState.Searching || _queue.State == WarmupState.InWarmupArena)
+            {
+                TryInvokeMatchmakingMethod(_boundMatchmakingService, "CancelSearch", "CancelMatchmaking", "LeaveQueue", "Cancel");
+            }
+
             _pendingMatchId = string.Empty;
             StopTrainingArenaIfActive();
             if (_queue.State != WarmupState.Idle)
@@ -651,7 +672,17 @@ namespace CS2Prototype.Network.UGS.Matchmaking
 
                 try
                 {
-                    method.Invoke(target, null);
+                    object result = method.Invoke(target, null);
+                    if (result is Task task)
+                    {
+                        task.ContinueWith(completed =>
+                        {
+                            if (completed.IsFaulted && completed.Exception != null)
+                            {
+                                Debug.LogWarning($"[UgsWarmupQueueBridge] Matchmaking method {type.Name}.{name} failed: {completed.Exception.GetBaseException().Message}");
+                            }
+                        }, TaskContinuationOptions.OnlyOnFaulted);
+                    }
                     return true;
                 }
                 catch (Exception ex)

@@ -29,6 +29,23 @@ public static class AutoSceneBuilder
     [MenuItem("CS2 Prototype/Build And Save Scene")]
     public static void BuildAndSaveScene()
     {
+        if (Application.isPlaying)
+            throw new System.InvalidOperationException("[AutoSceneBuilder] BuildAndSaveScene must run in Edit Mode, not Play Mode.");
+
+        if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            return;
+
+        if (Application.isBatchMode)
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                Scene openScene = SceneManager.GetSceneAt(i);
+                if (openScene.isLoaded && openScene.isDirty)
+                    throw new System.InvalidOperationException(
+                        $"[AutoSceneBuilder] Scene '{openScene.path}' has unsaved changes in batch mode; refusing to discard it via NewScene(Single).");
+            }
+        }
+
         EnsureDirectories();
         ConfigureXboxInputAxes();
 
@@ -2512,11 +2529,11 @@ public static class AutoSceneBuilder
     {
         List<EditorBuildSettingsScene> scenes = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
         bool exists = false;
-        foreach (var s in scenes)
+        for (int i = 0; i < scenes.Count; i++)
         {
-            if (s.path == scenePath)
+            if (scenes[i].path == scenePath)
             {
-                s.enabled = true;
+                scenes[i] = new EditorBuildSettingsScene(scenePath, true);
                 exists = true;
                 break;
             }
@@ -2543,7 +2560,8 @@ public static class AutoSceneBuilder
         if (!Directory.Exists(outputDir)) Directory.CreateDirectory(outputDir);
         string exePath = Path.Combine(outputDir, "CS2Tactical.exe");
 
-        EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64);
+        if (!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64))
+            throw new System.Exception("SwitchActiveBuildTarget failed for StandaloneWindows64 (build module not installed?).");
         PlayerSettings.productName = "CS2 Tactical";
         PlayerSettings.companyName = "CS2Prototype";
 
@@ -2572,7 +2590,8 @@ public static class AutoSceneBuilder
         if (!Directory.Exists(outputDir)) Directory.CreateDirectory(outputDir);
         string apkPath = Path.Combine(outputDir, "CS2Tactical.apk");
 
-        EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android);
+        if (!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android))
+            throw new System.Exception("SwitchActiveBuildTarget failed for Android (build module not installed?).");
         EditorUserBuildSettings.buildAppBundle = false;
         PlayerSettings.productName = "CS2 Tactical";
         PlayerSettings.companyName = "CS2Prototype";
@@ -2605,7 +2624,8 @@ public static class AutoSceneBuilder
         string outputDir = Path.GetFullPath("Builds/XboxOne_UWP");
         if (!Directory.Exists(outputDir)) Directory.CreateDirectory(outputDir);
 
-        EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.WSA, BuildTarget.WSAPlayer);
+        if (!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.WSA, BuildTarget.WSAPlayer))
+            throw new System.Exception("SwitchActiveBuildTarget failed for WSAPlayer (build module not installed?).");
         EditorUserBuildSettings.wsaSubtarget = WSASubtarget.AnyDevice;
         EditorUserBuildSettings.wsaUWPBuildType = WSAUWPBuildType.D3D;
         EditorUserBuildSettings.wsaArchitecture = "x64";
@@ -2633,7 +2653,7 @@ public static class AutoSceneBuilder
         else
         {
             Debug.LogError($"[AutoSceneBuilder] Xbox One (UWP) build FAILED: {summary.result} (Errors: {summary.totalErrors})");
-            EditorApplication.Exit(1);
+            throw new System.Exception($"Xbox One (UWP) build failed: {summary.result} (Errors: {summary.totalErrors})");
         }
     }
 }

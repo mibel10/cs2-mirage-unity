@@ -18,6 +18,9 @@ namespace CS2Prototype.UI
         private static readonly ProfilerMarker collectMarker = new("Mirage.Loading.CollectShaders");
         private static readonly ProfilerMarker warmMarker = new("Mirage.Loading.ShaderBatch");
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetCompleted() => completed.Clear();
+
         internal static IEnumerator Run(MapDefinition map, string mapId, Func<bool> keepGoing, Action<string> phase)
         {
             if (!keepGoing()) yield break;

@@ -78,6 +78,13 @@ namespace CS2Prototype.Combat
             var volume = prepared != null ? prepared : CreateNode();
             prepared = null;
             var node = volume.gameObject;
+            // Without any visual material this cloud would be invisible yet
+            // still block sight/shots; never register such a phantom smoke.
+            if (volume.material == null)
+            {
+                Destroy(node);
+                return;
+            }
             node.transform.SetPositionAndRotation(position + Vector3.up * .65f, Quaternion.identity);
             volume.start = Time.time;
             volume.SampleBoundaries(node.transform.position);

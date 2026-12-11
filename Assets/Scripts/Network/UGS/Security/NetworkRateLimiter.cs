@@ -143,7 +143,8 @@ namespace CS2Prototype.Network.UGS.Security
 
         /// <summary>
         /// Attempts to consume one token for the given peer and action.
-        /// If no rule is configured for the action and no default rule exists, the request is allowed.
+        /// Fail-closed: if no rule is configured for the action and no default rule exists, the request is denied.
+        /// Call <see cref="SetDefaultRule"/> to allow unconfigured actions under a bounded rule.
         /// </summary>
         public NetworkRateLimitDecision TryConsume(string peerId, string action)
         {
@@ -152,7 +153,7 @@ namespace CS2Prototype.Network.UGS.Security
 
         /// <summary>
         /// Attempts to consume <paramref name="cost"/> tokens for the given peer and action.
-        /// If no rule is configured for the action and no default rule exists, the request is allowed.
+        /// Fail-closed: if no rule is configured for the action and no default rule exists, the request is denied.
         /// </summary>
         public NetworkRateLimitDecision TryConsume(string peerId, string action, int cost)
         {
@@ -168,7 +169,7 @@ namespace CS2Prototype.Network.UGS.Security
                 {
                     if (!_hasDefaultRule)
                     {
-                        return new NetworkRateLimitDecision(true, peerId, action, 0, 0d);
+                        return new NetworkRateLimitDecision(false, peerId, action, 0, 0d);
                     }
 
                     rule = _defaultRule;
@@ -257,8 +258,9 @@ namespace CS2Prototype.Network.UGS.Security
         }
 
         /// <summary>
-        /// Removes buckets that have been idle for at least <paramref name="idleSeconds"/>,
-        /// have refilled to full capacity, and have no recorded violations.
+        /// Removes buckets that have been idle for at least <paramref name="idleSeconds"/>
+        /// and have refilled to full capacity (including buckets with recorded violations,
+        /// whose telemetry the caller explicitly chooses to drop by pruning).
         /// </summary>
         public int PruneStaleBuckets(double idleSeconds)
         {
@@ -277,7 +279,6 @@ namespace CS2Prototype.Network.UGS.Security
                     BucketState state = pair.Value;
                     double elapsedTicks = (double)nowTicks - state.LastTicks;
                     if (elapsedTicks < idleTicks) continue;
-                    if (state.Violations != 0) continue;
 
                     if (TryGetRuleForKey(pair.Key, out NetworkRateLimitRule rule))
                     {

@@ -201,7 +201,7 @@ namespace CS2Prototype.Multiplayer
                 !RoomGame.CustomRoomWorldLine(actor.State.position + Vector3.up * .9f, pos + Vector3.up * .9f, RootForRoomPeer(peer)))
             {
                 if (peer == LocalPeerId) _playerMovement.TeleportTo(actor.State.position, Quaternion.Euler(0, actor.State.yaw, 0));
-                else SendReliableToEndpoint(_hostPeers[peer].endPoint, FormattableString.Invariant(
+                else if (_hostPeers.TryGetValue(peer, out var peerInfo)) SendReliableToEndpoint(peerInfo.endPoint, FormattableString.Invariant(
                     $"RECONCILE|{actor.State.position.x:F3}|{actor.State.position.y:F3}|{actor.State.position.z:F3}"));
                 return;
             }
@@ -318,10 +318,14 @@ namespace CS2Prototype.Multiplayer
                 actor.Awards.Clear(); actor.Weapons.Clear();
             }
         }
-        internal void SwapRoomTeams()
+        internal void SwapRoomTeams(bool resetMoney = true)
         {
             foreach (var actor in _roomActors.Values)
-            { actor.State.team = actor.State.team == "CT" ? "T" : "CT"; actor.State.money = _roomRules.startingMoney; }
+            {
+                actor.State.team = actor.State.team == "CT" ? "T" : "CT";
+                // Regulation halftime resets wallets; overtime swaps keep money.
+                if (resetMoney) actor.State.money = _roomRules.startingMoney;
+            }
         }
         internal void SpawnRoomRound(int round, bool resetEquipment)
         {

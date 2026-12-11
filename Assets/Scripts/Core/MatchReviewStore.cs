@@ -54,8 +54,9 @@ namespace CS2Prototype.Core
             if (backupExists)
             {
                 var recovered = new List<MatchReviewRecord>(MaxRecords);
-                if (TryRead(_path + ".bak", recovered, out string backupWarning) &&
-                    (!primaryReadable || backupWarning == null))
+                // Records já validados item a item: backup parcial também entra no merge
+                // (dedup por sessionId), mesmo quando o principal tem warnings próprios.
+                if (TryRead(_path + ".bak", recovered, out string backupWarning))
                 {
                     if (primaryReadable)
                     {
@@ -67,8 +68,14 @@ namespace CS2Prototype.Core
                     }
                     else _records.AddRange(recovered);
                     LastError = "Histórico recuperado do backup.";
+                    if (warning != null) LastError += " " + warning;
+                    if (backupWarning != null) LastError += " " + backupWarning;
                     return;
                 }
+                // Propaga o erro real do backup quando ele também está ilegível
+                // (ex.: principal ausente não pode esconder a causa no .bak).
+                if (backupWarning != null)
+                    warning = warning == null ? backupWarning : warning + " " + backupWarning;
             }
             LastError = warning;
         }
@@ -99,24 +106,73 @@ namespace CS2Prototype.Core
         public bool Save()
         {
             if (_path == null) return true;
+            string temporary = _path + ".tmp";
             try
             {
                 string json = JsonUtility.ToJson(new Journal { records = _records });
                 if (System.Text.Encoding.UTF8.GetByteCount(json) > MaxFileBytes) throw new InvalidDataException("Histórico excede o limite.");
                 string directory = Path.GetDirectoryName(_path);
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-                string temporary = _path + ".tmp";
-                File.WriteAllText(temporary, json);
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(json);
+                using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    file.Write(bytes, 0, bytes.Length);
+                    file.Flush(true);
+                }
                 if (File.Exists(_path))
                 {
-                    bool healthy = TryRead(_path, new List<MatchReviewRecord>(MaxRecords), out string warning) && warning == null;
-                    File.Replace(temporary, _path, healthy ? _path + ".bak" : null);
+                    // Versão desconhecida/oversize é a única cópia de um schema futuro:
+                    // quarentena antes de sobrescrever; sem quarentena, bloqueia a escrita.
+                    if (IncompatiblePrimary(_path, out string rejectedPath) && !Quarantine(_path, rejectedPath))
+                    {
+                        LastError = "Histórico incompatível preservado; gravação bloqueada.";
+                        return false;
+                    }
+                    // Principal legível (mesmo parcial) vira .bak; ilegível/corrompido
+                    // preserva o .bak existente via Replace(..., null).
+                    bool readable = TryRead(_path, new List<MatchReviewRecord>(MaxRecords), out _);
+                    File.Replace(temporary, _path, readable ? _path + ".bak" : null);
                 }
                 else File.Move(temporary, _path);
                 LastError = null;
                 return true;
             }
             catch (Exception ex) { LastError = ex.Message; return false; }
+            finally
+            {
+                try { if (File.Exists(temporary)) File.Delete(temporary); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        private static bool IncompatiblePrimary(string path, out string rejectedPath)
+        {
+            rejectedPath = null;
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists) return false;
+                if (info.Length > MaxFileBytes) { rejectedPath = path + ".rejected-oversize"; return true; }
+                // Versão 0 é o sentinela de campo ausente (ex.: "{}"): corrupção comum,
+                // tratada pelo ramo que preserva o .bak, não como schema futuro.
+                var journal = new Journal { version = 0, records = null };
+                JsonUtility.FromJsonOverwrite(File.ReadAllText(path), journal);
+                if (journal.version != 0 && journal.version != MatchReviewRecord.SchemaVersion)
+                {
+                    rejectedPath = path + ".rejected-" + journal.version;
+                    return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private static bool Quarantine(string path, string rejectedPath)
+        {
+            try { File.Copy(path, rejectedPath, true); return true; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is NotSupportedException)
+            { return false; }
         }
 
         public static bool Valid(MatchReviewRecord r)
@@ -139,7 +195,9 @@ namespace CS2Prototype.Core
                 r.ctScore < 0 || r.ctScore > 512 || r.tScore < 0 || r.tScore > 512 || r.kills < 0 || r.kills > 100000 ||
                 r.deaths < 0 || r.deaths > 100000 || (r.startedUtc?.Length ?? 0) > 48 || (r.endedUtc?.Length ?? 0) > 48) return false;
             if (r.origin == MatchReviewOrigin.OwnerConfirmedOnline && r.end == MatchReviewEnd.Completed && !MatchReviewText.IsId(r.hostSessionId)) return false;
-            if (r.ownDeaths.Count > 0 && (!r.deathsKnown || r.ownDeaths.Count > r.deaths)) return false;
+            // Coleta tardia: mortes observadas após o join são pontos reais, mas o
+            // total segue desconhecido (deathsKnown=false) — IsPartial já sinaliza.
+            if (r.ownDeaths.Count > 0 && ((!r.deathsKnown && !r.startedLate) || r.ownDeaths.Count > r.deaths)) return false;
             foreach (var e in r.events)
                 if (e == null || !Enum.IsDefined(typeof(MatchReviewEventKind), e.kind) || !CrosshairProfile.IsFinite(e.seconds) ||
                     e.seconds < 0 || e.seconds > 604800 || !MatchReviewText.ValidTotal(e.health) || (e.detail?.Length ?? 0) > 80 || e.round < 0 || e.round > 10000) return false;

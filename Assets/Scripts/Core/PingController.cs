@@ -35,7 +35,9 @@ namespace CS2Prototype.Core
         {
             double now = Time.realtimeSinceStartupAsDouble;
             local.RemoveAll(p => p.Remaining(now) <= 0 || game == null || p.Map != game.ActiveMap?.mapId || p.Round != game.RoundNumber);
-            if (Input.GetMouseButtonDown(2) || Input.GetKeyDown(pingKey) || Input.GetKeyDown(KeyCode.JoystickButton9))
+            // JoystickButton9 (R3) fica só com o drop (CrossPlatformInput.GetDropDown):
+            // ping e drop no mesmo botão derrubavam a arma ao pingar no controle.
+            if (Input.GetMouseButtonDown(2) || Input.GetKeyDown(pingKey))
                 TryPing(Input.GetKey(KeyCode.LeftAlt) ? PingIntent.Support : Input.GetKey(KeyCode.LeftShift) ? PingIntent.Route : PingIntent.Context);
         }
         public bool TryPing(PingIntent intent = PingIntent.Context)

@@ -98,7 +98,9 @@ namespace CS2Prototype.Network.UGS.Sessions
                     IsPrivate = request.IsPrivate
                 };
 
-                if (!string.IsNullOrEmpty(request.Password))
+                // Whitespace-only counts as "no password" here (same rule as the join
+                // modal), otherwise the room could never be entered through it.
+                if (!string.IsNullOrWhiteSpace(request.Password))
                 {
                     options.Password = request.Password;
                     options.IsPrivate = true;

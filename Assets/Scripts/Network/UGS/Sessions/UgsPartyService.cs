@@ -243,6 +243,10 @@ namespace CS2Prototype.Network.UGS.Sessions
                 {
                     error = "Cannot create party: local player ID is required.";
                 }
+                else if (HasPartyUnlocked())
+                {
+                    error = "Cannot create party: a party is already active. Leave it before creating a new one.";
+                }
                 else
                 {
                     _localPlayerId = resolvedPlayerId;
@@ -264,7 +268,7 @@ namespace CS2Prototype.Network.UGS.Sessions
                     });
 
                     snapshot = BuildStateUnlocked();
-                    Debug.Log($"[UgsPartyService] Created party {_partyId} code={_partyCode} leader={_localPlayerId}.");
+                    Debug.Log($"[UgsPartyService] Created party {_partyId} leader={_localPlayerId}.");
                 }
             }
 
@@ -529,7 +533,14 @@ namespace CS2Prototype.Network.UGS.Sessions
                 else
                 {
                     RefreshInviteStatusUnlocked(invite, DateTime.UtcNow);
-                    if (invite.Status != UgsPartyInviteStatus.Pending)
+                    string resolvedPlayerId = ResolveLocalPlayerId(localPlayerId);
+                    if (!string.IsNullOrEmpty(invite.TargetPlayerId) &&
+                        !string.IsNullOrEmpty(resolvedPlayerId) &&
+                        !string.Equals(invite.TargetPlayerId, resolvedPlayerId, StringComparison.Ordinal))
+                    {
+                        error = "Cannot accept invite: invite targets a different player.";
+                    }
+                    else if (invite.Status != UgsPartyInviteStatus.Pending)
                         error = $"Cannot accept invite: invite status is {invite.Status}.";
                 }
             }
@@ -544,11 +555,24 @@ namespace CS2Prototype.Network.UGS.Sessions
             if (!joined)
                 return false;
 
+            bool inviteStateChanged = false;
             lock (_lock)
             {
                 UgsPartyInviteInfo current = FindInviteUnlocked(inviteId);
                 if (current != null && current.Status == UgsPartyInviteStatus.Pending)
                     current.Status = UgsPartyInviteStatus.Accepted;
+                else if (current != null && current.Status != UgsPartyInviteStatus.Accepted)
+                {
+                    // Invite changed state while joining (expired/cancelled/declined).
+                    inviteStateChanged = true;
+                }
+            }
+
+            if (inviteStateChanged)
+            {
+                await LeavePartyAsync(localPlayerId).ConfigureAwait(false);
+                RaiseError("Cannot accept invite: invite status changed during join.");
+                return false;
             }
 
             UgsPartyInviteInfo updated = GetInvite(inviteId);
@@ -1168,13 +1192,13 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         private static string GeneratePartyCode()
         {
-            // Short, human-shareable code; avoids ambiguous chars.
+            // Short, human-shareable code; avoids ambiguous chars. The code is an
+            // entry credential, so it comes from a cryptographic RNG.
             const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
             var chars = new char[6];
-            var rng = new System.Random(unchecked(Environment.TickCount * 31 + Guid.NewGuid().GetHashCode()));
 
             for (int i = 0; i < chars.Length; i++)
-                chars[i] = alphabet[rng.Next(alphabet.Length)];
+                chars[i] = alphabet[System.Security.Cryptography.RandomNumberGenerator.GetInt32(alphabet.Length)];
 
             return new string(chars);
         }

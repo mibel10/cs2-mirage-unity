@@ -31,7 +31,7 @@ namespace CS2Prototype.Core
         public int ConsecutiveLosses => _consecutiveLosses;
 
         public void RecordLoss() => _consecutiveLosses = Mathf.Min(_consecutiveLosses + 1, BonusTable.Length);
-        public void RecordWin() => _consecutiveLosses = Mathf.Max(0, _consecutiveLosses - 1);
+        public void RecordWin() => _consecutiveLosses = 0;
 
         public int GetBonus()
         {

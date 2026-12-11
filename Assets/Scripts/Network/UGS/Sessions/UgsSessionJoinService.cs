@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -267,6 +268,9 @@ namespace CS2Prototype.Network.UGS.Sessions
         public const string MultiplayerDefine = "UNITY_SERVICES_MULTIPLAYER";
         public const int DefaultPasswordAttemptLimit = 3;
 
+        private readonly Dictionary<string, int> _passwordFailuresByTarget =
+            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// Raised when a join attempt requires a password from the user.
         /// </summary>
@@ -394,11 +398,14 @@ namespace CS2Prototype.Network.UGS.Sessions
             }
 
             modalData.MarkSubmitting();
-            modalData.AttemptCount++;
 
             UgsSessionJoinResult result = modalData.JoinMethod == UgsSessionJoinMethod.SessionCode
                 ? await JoinBySessionCodeAsync(modalData.SessionCode, modalData.Password, callbacks).ConfigureAwait(false)
                 : await JoinBySessionIdAsync(modalData.SessionId, modalData.Password, callbacks).ConfigureAwait(false);
+
+            // Only a wrong-password outcome consumes an attempt (not network/other failures).
+            if (!result.Success && result.ErrorCode == UgsSessionJoinErrorCode.InvalidPassword)
+                modalData.AttemptCount++;
 
             if (result.Success)
             {
@@ -441,6 +448,27 @@ namespace CS2Prototype.Network.UGS.Sessions
                     callbacks: callbacks);
             }
 
+            // Service-level password attempt limit: direct Join* calls share the same
+            // counter as modal submits, so recreating a modal cannot reset the limit.
+            string passwordAttemptKey = $"{joinMethod}:{normalizedIdentifier}";
+            if (PasswordAttemptLimit > 0 && !string.IsNullOrEmpty(password) &&
+                _passwordFailuresByTarget.TryGetValue(passwordAttemptKey, out int recordedFailures) &&
+                recordedFailures >= PasswordAttemptLimit)
+            {
+                var limitModal = CreatePasswordModalData(joinMethod, normalizedIdentifier,
+                    sessionName: null, errorMessage: "Password attempt limit reached.", attemptCount: recordedFailures);
+                return Fail(
+                    joinMethod,
+                    UgsSessionJoinErrorCode.InvalidPassword,
+                    "Password attempt limit reached.",
+                    sessionId: joinMethod == UgsSessionJoinMethod.SessionId ? normalizedIdentifier : null,
+                    sessionCode: joinMethod == UgsSessionJoinMethod.SessionCode ? normalizedIdentifier : null,
+                    requiresPassword: true,
+                    passwordModal: limitModal,
+                    callbacks: callbacks);
+            }
+
+            UgsSessionJoinResult successResult = null;
 #if UNITY_SERVICES_MULTIPLAYER
             try
             {
@@ -471,17 +499,12 @@ namespace CS2Prototype.Network.UGS.Sessions
                         callbacks: callbacks);
                 }
 
-                UgsSessionJoinResult success = UgsSessionJoinResult.Succeeded(
+                successResult = UgsSessionJoinResult.Succeeded(
                     joinMethod,
                     session.Id,
                     session.Code,
                     session.Name,
                     session);
-
-                Debug.Log($"[UgsSessionJoinService] Joined session. method={joinMethod}, id='{success.SessionId}', code='{success.SessionCode}', name='{success.SessionName}'.");
-                callbacks?.JoinSucceeded?.Invoke(success);
-                JoinSucceeded?.Invoke(success);
-                return success;
             }
             catch (SessionException ex)
             {
@@ -489,7 +512,7 @@ namespace CS2Prototype.Network.UGS.Sessions
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[UgsSessionJoinService] Unexpected join failure. method={joinMethod}, target='{normalizedIdentifier}'.\n{ex}");
+                Debug.LogError($"[UgsSessionJoinService] Unexpected join failure. method={joinMethod}.\n{ex}");
                 return Fail(
                     joinMethod,
                     UgsSessionJoinErrorCode.Unknown,
@@ -498,6 +521,14 @@ namespace CS2Prototype.Network.UGS.Sessions
                     sessionCode: joinMethod == UgsSessionJoinMethod.SessionCode ? normalizedIdentifier : null,
                     callbacks: callbacks);
             }
+
+            // Success events fire outside the join try/catch: a throwing handler must
+            // never turn a completed server-side join into a failure.
+            _passwordFailuresByTarget.Remove(passwordAttemptKey);
+            Debug.Log($"[UgsSessionJoinService] Joined session. method={joinMethod}, name='{successResult.SessionName}'.");
+            InvokeJoinSafely(callbacks?.JoinSucceeded, successResult, "JoinSucceeded callback");
+            InvokeJoinSafely(JoinSucceeded, successResult, "JoinSucceeded event");
+            return successResult;
 #else
             await Task.CompletedTask.ConfigureAwait(false);
             return Fail(
@@ -536,6 +567,13 @@ namespace CS2Prototype.Network.UGS.Sessions
             string sessionId = joinMethod == UgsSessionJoinMethod.SessionId ? normalizedIdentifier : string.Empty;
             string sessionCode = joinMethod == UgsSessionJoinMethod.SessionCode ? normalizedIdentifier : string.Empty;
 
+            string passwordAttemptKey = $"{joinMethod}:{normalizedIdentifier}";
+            if (errorCode == UgsSessionJoinErrorCode.InvalidPassword && PasswordAttemptLimit > 0)
+            {
+                _passwordFailuresByTarget.TryGetValue(passwordAttemptKey, out int failures);
+                _passwordFailuresByTarget[passwordAttemptKey] = failures + 1;
+            }
+
             UgsSessionPasswordModalData modal = null;
             if (requiresPassword)
             {
@@ -543,12 +581,13 @@ namespace CS2Prototype.Network.UGS.Sessions
                     ? "The password you entered is incorrect."
                     : "This session requires a password.";
 
+                _passwordFailuresByTarget.TryGetValue(passwordAttemptKey, out int recordedFailures);
                 modal = CreatePasswordModalData(
                     joinMethod,
                     normalizedIdentifier,
                     sessionName: null,
                     errorMessage: string.IsNullOrWhiteSpace(password) ? string.Empty : promptError,
-                    attemptCount: string.IsNullOrWhiteSpace(password) ? 0 : 1);
+                    attemptCount: recordedFailures);
 
                 modal.Message = promptError;
                 RaisePasswordRequired(modal, callbacks);
@@ -557,11 +596,11 @@ namespace CS2Prototype.Network.UGS.Sessions
             string errorMessage = BuildErrorMessage(errorCode, ex);
             if (requiresPassword)
             {
-                Debug.LogWarning($"[UgsSessionJoinService] Password required for session join. method={joinMethod}, target='{normalizedIdentifier}', error={ex.Error}: {ex.Message}");
+                Debug.LogWarning($"[UgsSessionJoinService] Password required for session join. method={joinMethod}, mapped={errorCode}, error={ex.Error}: {ex.Message}");
             }
             else
             {
-                Debug.LogError($"[UgsSessionJoinService] Session join failed. method={joinMethod}, target='{normalizedIdentifier}', error={ex.Error}: {ex.Message}");
+                Debug.LogError($"[UgsSessionJoinService] Session join failed. method={joinMethod}, mapped={errorCode}, error={ex.Error}: {ex.Message}");
             }
 
             return Fail(
@@ -736,6 +775,16 @@ namespace CS2Prototype.Network.UGS.Sessions
         }
 #endif
 
+        private static void InvokeJoinSafely(Action<UgsSessionJoinResult> handler, UgsSessionJoinResult result, string handlerName)
+        {
+            if (handler == null) return;
+            foreach (Delegate invocation in handler.GetInvocationList())
+            {
+                try { ((Action<UgsSessionJoinResult>)invocation)(result); }
+                catch (Exception ex) { Debug.LogWarning($"[UgsSessionJoinService] {handlerName} handler failed: {ex.Message}"); }
+            }
+        }
+
         private void RaisePasswordRequired(UgsSessionPasswordModalData modal, UgsSessionJoinCallbacks callbacks)
         {
             if (modal == null)
@@ -743,8 +792,10 @@ namespace CS2Prototype.Network.UGS.Sessions
                 return;
             }
 
-            callbacks?.PasswordRequired?.Invoke(modal);
-            PasswordRequired?.Invoke(modal);
+            try { callbacks?.PasswordRequired?.Invoke(modal); }
+            catch (Exception ex) { Debug.LogWarning($"[UgsSessionJoinService] PasswordRequired callback failed: {ex.Message}"); }
+            try { PasswordRequired?.Invoke(modal); }
+            catch (Exception ex) { Debug.LogWarning($"[UgsSessionJoinService] PasswordRequired event handler failed: {ex.Message}"); }
         }
 
         private UgsSessionJoinResult Fail(
@@ -766,8 +817,8 @@ namespace CS2Prototype.Network.UGS.Sessions
                 requiresPassword,
                 passwordModal);
 
-            callbacks?.JoinFailed?.Invoke(result);
-            JoinFailed?.Invoke(result);
+            InvokeJoinSafely(callbacks?.JoinFailed, result, "JoinFailed callback");
+            InvokeJoinSafely(JoinFailed, result, "JoinFailed event");
             return result;
         }
 

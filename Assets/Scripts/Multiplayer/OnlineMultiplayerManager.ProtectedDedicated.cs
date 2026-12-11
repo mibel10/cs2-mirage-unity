@@ -13,6 +13,7 @@ namespace CS2Prototype.Multiplayer
             _sessionPool = MirageMatchPool.Protected;
             if (!StartProtectedSession(false)) return;
             LocalPlayerName = string.IsNullOrWhiteSpace(playerName) ? "Jogador" : Sanitize(playerName.Trim());
+            if (LocalPlayerName.Length > 48) LocalPlayerName = LocalPlayerName.Substring(0, 48);
             LocalTeam = team == "T" ? "T" : "CT";
             CurrentMapId = RoomRules.ValidMapId(mapId) ? mapId : "mirage";
             RoomCode = "EAC";

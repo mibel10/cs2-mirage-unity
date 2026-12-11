@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
 
-#if UNITY_SERVICES_VIVOX
+#if VIVOX && UNITY_SERVICES_VIVOX
 using Unity.Services.Vivox;
 #endif
 
@@ -61,7 +61,7 @@ namespace CS2Prototype.Network.UGS.Vivox
         /// <summary>Raised when mic test state changes.</summary>
         public event Action<bool> MicTestStateChanged;
 
-#if UNITY_SERVICES_VIVOX
+#if VIVOX && UNITY_SERVICES_VIVOX
         private readonly List<VivoxInputDeviceInfo> _availableDevices = new List<VivoxInputDeviceInfo>();
         private bool _eventsSubscribed;
         private bool _micTestActive;
@@ -80,7 +80,9 @@ namespace CS2Prototype.Network.UGS.Vivox
                 catch (Exception ex)
                 {
                     Debug.LogWarning($"[VivoxInputDeviceService] Failed to read IsMuted: {ex.Message}");
-                    return false;
+                    // Fail closed: unknown mute state is reported as muted so the UI
+                    // never shows "unmuted" (and the mic is never assumed live).
+                    return true;
                 }
             }
         }
@@ -98,7 +100,7 @@ namespace CS2Prototype.Network.UGS.Vivox
         public VivoxInputDeviceInfo ActiveInputDevice => GetActiveInputDeviceInfo();
 
         /// <summary>Snapshot of currently available input devices.</summary>
-        public IReadOnlyList<VivoxInputDeviceInfo> AvailableInputDevices => _availableDevices.AsReadOnly();
+        public IReadOnlyList<VivoxInputDeviceInfo> AvailableInputDevices => _availableDevices.ToArray();
 
         /// <summary>
         /// Subscribes to Vivox input-device events and caches the current device state.
@@ -117,7 +119,26 @@ namespace CS2Prototype.Network.UGS.Vivox
         {
             UnsubscribeFromEvents();
             _availableDevices.Clear();
-            _micTestActive = false;
+            if (_micTestActive)
+            {
+                _micTestActive = false;
+                MicTestStateChanged?.Invoke(false);
+                _ = StopMicTestBestEffortAsync();
+            }
+        }
+
+        private async Task StopMicTestBestEffortAsync()
+        {
+            try
+            {
+                IVivoxService vivox = VivoxService.Instance;
+                if (vivox != null)
+                    await vivox.LeaveChannelAsync(MicTestChannelName);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[VivoxInputDeviceService] Failed to leave mic test echo channel on shutdown: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -132,7 +153,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                 IVivoxService vivox = VivoxService.Instance;
                 if (vivox?.AvailableInputDevices == null)
                 {
-                    return _availableDevices.AsReadOnly();
+                    return _availableDevices.ToArray();
                 }
 
                 foreach (VivoxInputDevice device in vivox.AvailableInputDevices)
@@ -148,7 +169,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                 Debug.LogWarning($"[VivoxInputDeviceService] Failed to refresh input devices: {ex.Message}");
             }
 
-            return _availableDevices.AsReadOnly();
+            return _availableDevices.ToArray();
         }
 
         /// <summary>
@@ -262,14 +283,13 @@ namespace CS2Prototype.Network.UGS.Vivox
                     return false;
                 }
 
-                _inputMode = mode;
-                _pttChannelName = string.IsNullOrWhiteSpace(channelName) ? _pttChannelName : channelName;
+                string targetChannel = string.IsNullOrWhiteSpace(channelName) ? _pttChannelName : channelName;
 
                 if (mode == VivoxInputMode.OpenMic)
                 {
-                    if (!string.IsNullOrWhiteSpace(_pttChannelName))
+                    if (!string.IsNullOrWhiteSpace(targetChannel))
                     {
-                        await vivox.SetChannelTransmissionModeAsync(TransmissionMode.Single, _pttChannelName);
+                        await vivox.SetChannelTransmissionModeAsync(TransmissionMode.Single, targetChannel);
                     }
                     else
                     {
@@ -281,13 +301,17 @@ namespace CS2Prototype.Network.UGS.Vivox
                     await vivox.SetChannelTransmissionModeAsync(TransmissionMode.None);
                 }
 
+                // Commit local state only after the SDK accepted the change, so
+                // InputMode never claims a transmission the SDK did not apply.
+                _inputMode = mode;
+                _pttChannelName = targetChannel;
                 InputModeChanged?.Invoke(_inputMode);
                 Debug.Log($"[VivoxInputDeviceService] Input mode set: {_inputMode}");
                 return true;
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[VivoxInputDeviceService] Failed to set input mode {_inputMode}: {ex}");
+                Debug.LogError($"[VivoxInputDeviceService] Failed to set input mode {mode}: {ex}");
                 return false;
             }
         }
@@ -311,13 +335,13 @@ namespace CS2Prototype.Network.UGS.Vivox
                     return false;
                 }
 
-                _pttChannelName = string.IsNullOrWhiteSpace(channelName) ? _pttChannelName : channelName;
+                string targetChannel = string.IsNullOrWhiteSpace(channelName) ? _pttChannelName : channelName;
 
                 if (pressed)
                 {
-                    if (!string.IsNullOrWhiteSpace(_pttChannelName))
+                    if (!string.IsNullOrWhiteSpace(targetChannel))
                     {
-                        await vivox.SetChannelTransmissionModeAsync(TransmissionMode.Single, _pttChannelName);
+                        await vivox.SetChannelTransmissionModeAsync(TransmissionMode.Single, targetChannel);
                     }
                     else
                     {
@@ -329,6 +353,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                     await vivox.SetChannelTransmissionModeAsync(TransmissionMode.None);
                 }
 
+                _pttChannelName = targetChannel;
                 return true;
             }
             catch (Exception ex)
@@ -441,12 +466,30 @@ namespace CS2Prototype.Network.UGS.Vivox
         private void OnAvailableInputDevicesChanged()
         {
             RefreshAvailableInputDevices();
-            AvailableInputDevicesChanged?.Invoke(_availableDevices.AsReadOnly());
+            AvailableInputDevicesChanged?.Invoke(_availableDevices.ToArray());
         }
 
         private void OnEffectiveInputDeviceChanged()
         {
             ActiveInputDeviceChanged?.Invoke(GetActiveInputDeviceInfo());
+            // A device switch can reset the SDK transmission/mute state: reapply both
+            // so open-mic/PTT does not silently die on the new device.
+            _ = ReapplyTransmissionAfterDeviceChangeAsync();
+        }
+
+        private async Task ReapplyTransmissionAfterDeviceChangeAsync()
+        {
+            try
+            {
+                await SetInputModeAsync(_inputMode, _pttChannelName);
+                IVivoxService vivox = VivoxService.Instance;
+                if (vivox != null)
+                    MuteStateChanged?.Invoke(vivox.IsInputDeviceMuted);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[VivoxInputDeviceService] Failed to reapply transmission after device change: {ex.Message}");
+            }
         }
 
         private VivoxInputDeviceInfo GetActiveInputDeviceInfo()
@@ -489,14 +532,14 @@ namespace CS2Prototype.Network.UGS.Vivox
         public VivoxInputDeviceInfo ActiveInputDevice => default;
 
         /// <summary>Snapshot of currently available input devices.</summary>
-        public IReadOnlyList<VivoxInputDeviceInfo> AvailableInputDevices => _availableDevices.AsReadOnly();
+        public IReadOnlyList<VivoxInputDeviceInfo> AvailableInputDevices => _availableDevices.ToArray();
 
         /// <summary>
         /// Subscribes to Vivox input-device events and caches the current device state.
         /// </summary>
         public void Initialize()
         {
-            Debug.LogWarning("[VivoxInputDeviceService] UNITY_SERVICES_VIVOX is not defined; input device service is in stub mode.");
+            Debug.LogWarning("[VivoxInputDeviceService] Vivox defines are not set; input device service is in stub mode.");
         }
 
         /// <summary>
@@ -514,7 +557,7 @@ namespace CS2Prototype.Network.UGS.Vivox
         public IReadOnlyList<VivoxInputDeviceInfo> RefreshAvailableInputDevices()
         {
             _availableDevices.Clear();
-            return _availableDevices.AsReadOnly();
+            return _availableDevices.ToArray();
         }
 
         /// <summary>
@@ -528,7 +571,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                 return Task.FromResult(false);
             }
 
-            Debug.LogWarning("[VivoxInputDeviceService] Cannot set active input device: UNITY_SERVICES_VIVOX is not defined.");
+            Debug.LogWarning("[VivoxInputDeviceService] Cannot set active input device: Vivox defines are not set.");
             return Task.FromResult(false);
         }
 
@@ -553,10 +596,8 @@ namespace CS2Prototype.Network.UGS.Vivox
         /// </summary>
         public void SetMuted(bool muted)
         {
-            if (_muted == muted)
-                return;
-
             _muted = muted;
+            // Match the real branch, which always raises the event after applying.
             MuteStateChanged?.Invoke(_muted);
         }
 
@@ -568,7 +609,9 @@ namespace CS2Prototype.Network.UGS.Vivox
             _inputMode = mode;
             InputModeChanged?.Invoke(_inputMode);
             Debug.LogWarning("[VivoxInputDeviceService] Input mode updated in stub mode; Vivox transmission was not changed.");
-            return Task.FromResult(false);
+            // Match the real success path (state + event + true) for local tracking;
+            // the warning above is the honest signal that no SDK transmission changed.
+            return Task.FromResult(true);
         }
 
         /// <summary>
@@ -590,9 +633,12 @@ namespace CS2Prototype.Network.UGS.Vivox
         /// </summary>
         public Task<bool> StartMicTestAsync()
         {
-            _micTestActive = true;
-            MicTestStateChanged?.Invoke(true);
-            Debug.LogWarning("[VivoxInputDeviceService] Mic test started in stub mode; no echo channel was joined.");
+            if (_micTestActive)
+                return Task.FromResult(true);
+
+            // Match the real branch: only mark active after the echo join succeeds.
+            // In stub mode no join happens, so stay inactive and report failure.
+            Debug.LogWarning("[VivoxInputDeviceService] Mic test unavailable in stub mode; no echo channel was joined.");
             return Task.FromResult(false);
         }
 

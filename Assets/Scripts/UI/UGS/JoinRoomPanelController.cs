@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using System.Threading.Tasks;
+using CS2Prototype.Network.UGS.Sessions;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -8,13 +9,16 @@ namespace CS2Prototype.UI.UGS
 {
     /// <summary>
     /// Controls the "Join Room" modal panel: join by code and optional password.
-    /// Calls UgsSessionJoinService.JoinByCodeAsync to perform the join.
+    /// Calls UgsSessionJoinService.JoinBySessionCodeAsync to perform the join.
     /// </summary>
     [DisallowMultipleComponent]
     public class JoinRoomPanelController : MonoBehaviour
     {
-        private const string JoinServiceTypeName = "CS2Prototype.Network.UGS.Sessions.UgsSessionJoinService";
-        private const string JoinServiceMethodName = "JoinByCodeAsync";
+        // Only used for an explicitly injected non-typed service; the typed service is preferred.
+        private const string JoinServiceMethodName = "JoinBySessionCodeAsync";
+        private const int JoinTimeoutMilliseconds = 15000;
+        private const int MaxJoinCodeLength = 32;
+        private const int MaxPasswordLength = 64;
 
         [Header("Panel")]
         [SerializeField] private GameObject panelRoot;
@@ -41,6 +45,9 @@ namespace CS2Prototype.UI.UGS
 
         private object _joinService;
         private bool _isJoining;
+        private int _joinGeneration;
+        private int _consecutiveJoinFailures;
+        private float _nextJoinAttemptTime;
 
         /// <summary>Raised when a join completes successfully.</summary>
         public event Action JoinSucceeded;
@@ -72,18 +79,31 @@ namespace CS2Prototype.UI.UGS
                 panelRoot = gameObject;
             }
 
+            if (joinCodeInput != null && joinCodeInput.characterLimit == 0)
+            {
+                joinCodeInput.characterLimit = MaxJoinCodeLength;
+            }
+
+            if (passwordInput != null && passwordInput.characterLimit == 0)
+            {
+                passwordInput.characterLimit = MaxPasswordLength;
+            }
+
             if (joinButton != null)
             {
+                joinButton.onClick.RemoveListener(OnJoinClicked);
                 joinButton.onClick.AddListener(OnJoinClicked);
             }
 
             if (cancelButton != null)
             {
+                cancelButton.onClick.RemoveListener(Close);
                 cancelButton.onClick.AddListener(Close);
             }
 
             if (closeButton != null)
             {
+                closeButton.onClick.RemoveListener(Close);
                 closeButton.onClick.AddListener(Close);
             }
         }
@@ -114,7 +134,7 @@ namespace CS2Prototype.UI.UGS
                 panelRoot.SetActive(true);
             }
 
-            _isJoining = false;
+            // Do not reset _isJoining here: a join may still be in flight from a previous Open().
             SetStatus(string.Empty);
             UpdateInteractableState();
 
@@ -129,7 +149,10 @@ namespace CS2Prototype.UI.UGS
         {
             if (_isJoining)
             {
-                return;
+                // Allow closing during a join: invalidate the in-flight attempt so its
+                // late completion cannot reopen/update the panel, and release the UI.
+                _joinGeneration++;
+                _isJoining = false;
             }
 
             if (clearPasswordOnClose && passwordInput != null)
@@ -144,7 +167,14 @@ namespace CS2Prototype.UI.UGS
                 panelRoot.SetActive(false);
             }
 
-            Closed?.Invoke();
+            try
+            {
+                Closed?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[JoinRoomPanelController] Closed handler failed: {ex}");
+            }
         }
 
         /// <summary>Sets the join code input value.</summary>
@@ -182,6 +212,13 @@ namespace CS2Prototype.UI.UGS
 
         private async Task JoinAsync()
         {
+            if (Time.unscaledTime < _nextJoinAttemptTime)
+            {
+                int waitSeconds = Mathf.CeilToInt(_nextJoinAttemptTime - Time.unscaledTime);
+                HandleFailure($"Too many failed attempts. Try again in {waitSeconds}s.");
+                return;
+            }
+
             string joinCode = joinCodeInput != null ? joinCodeInput.text : string.Empty;
             string password = passwordInput != null ? passwordInput.text : string.Empty;
 
@@ -194,49 +231,139 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
-            object service = ResolveJoinService();
-            if (service == null)
+            if (joinCode.Length > MaxJoinCodeLength || ContainsWhitespaceOrControl(joinCode))
             {
-                HandleFailure("Join service is unavailable.");
+                HandleFailure("Room code format is invalid.");
                 return;
             }
 
+            if (password.Length > MaxPasswordLength)
+            {
+                HandleFailure("Password is too long.");
+                return;
+            }
+
+            int generation = ++_joinGeneration;
             _isJoining = true;
             SetStatus("Joining room...");
             UpdateInteractableState();
 
             try
             {
-                bool success = await TryJoinByCodeAsync(service, joinCode, password);
+                bool success = await TryJoinBySessionCodeAsync(generation, joinCode, password);
+                if (generation != _joinGeneration || this == null)
+                {
+                    return;
+                }
+
                 if (success)
                 {
+                    _consecutiveJoinFailures = 0;
+                    _nextJoinAttemptTime = 0f;
                     HandleJoinSuccess();
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[JoinRoomPanelController] Join failed with exception: {ex}");
-                HandleFailure("Failed to join room. Please try again.");
+                if (generation == _joinGeneration && this != null)
+                {
+                    Debug.LogError($"[JoinRoomPanelController] Join failed with exception: {ex}");
+                    RegisterJoinFailure();
+                    HandleFailure("Failed to join room. Please try again.");
+                }
             }
             finally
             {
-                _isJoining = false;
-                UpdateInteractableState();
+                if (generation == _joinGeneration)
+                {
+                    _isJoining = false;
+                    UpdateInteractableState();
+                }
             }
         }
 
-        private async Task<bool> TryJoinByCodeAsync(object service, string joinCode, string password)
+        private static bool ContainsWhitespaceOrControl(string value)
         {
+            for (int i = 0; i < value.Length; i++)
+            {
+                if (char.IsWhiteSpace(value[i]) || char.IsControl(value[i]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void RegisterJoinFailure()
+        {
+            _consecutiveJoinFailures++;
+            if (_consecutiveJoinFailures >= 3)
+            {
+                int shift = Mathf.Min(_consecutiveJoinFailures - 2, 4);
+                float delaySeconds = Mathf.Min(2f * (1 << shift), 30f);
+                _nextJoinAttemptTime = Time.unscaledTime + delaySeconds;
+            }
+        }
+
+        private async Task<bool> TryJoinBySessionCodeAsync(int generation, string joinCode, string password)
+        {
+            UgsSessionJoinService typedService = ResolveTypedJoinService();
+            if (typedService != null)
+            {
+                Task<UgsSessionJoinResult> joinTask = typedService.JoinBySessionCodeAsync(joinCode, password);
+                Task completed = await Task.WhenAny(joinTask, Task.Delay(JoinTimeoutMilliseconds));
+                if (generation != _joinGeneration)
+                {
+                    ObserveAbandoned(joinTask);
+                    return false;
+                }
+
+                if (completed != joinTask)
+                {
+                    ObserveAbandoned(joinTask);
+                    RegisterJoinFailure();
+                    HandleFailure("Join timed out. Please try again.");
+                    return false;
+                }
+
+                UgsSessionJoinResult result = await joinTask;
+                if (generation != _joinGeneration)
+                {
+                    return false;
+                }
+
+                if (result != null && result.Success)
+                {
+                    return true;
+                }
+
+                RegisterJoinFailure();
+                HandleFailure(result != null && !string.IsNullOrWhiteSpace(result.Error)
+                    ? result.Error
+                    : "Unable to join room.");
+                return false;
+            }
+
+            // Fallback only for an explicitly injected non-typed service object.
+            object service = ResolveFallbackJoinService();
             if (service == null)
             {
-                HandleFailure("Join service is unavailable.");
+                if (generation == _joinGeneration)
+                {
+                    HandleFailure("Join service is unavailable.");
+                }
                 return false;
             }
 
             MethodInfo method = ResolveJoinMethod(service.GetType());
             if (method == null)
             {
-                HandleFailure("Join service does not support code/password joins.");
+                if (generation == _joinGeneration)
+                {
+                    RegisterJoinFailure();
+                    HandleFailure("Join service does not support code/password joins.");
+                }
                 return false;
             }
 
@@ -249,13 +376,59 @@ namespace CS2Prototype.UI.UGS
             catch (TargetInvocationException tie)
             {
                 Exception inner = tie.InnerException ?? tie;
-                Debug.LogError($"[JoinRoomPanelController] UgsSessionJoinService invocation failed: {inner}");
-                HandleFailure("Failed to join room. Please try again.");
+                Debug.LogError($"[JoinRoomPanelController] Join service invocation failed: {inner}");
+                if (generation == _joinGeneration)
+                {
+                    RegisterJoinFailure();
+                    HandleFailure("Failed to join room. Please try again.");
+                }
                 return false;
             }
 
-            object result = await UnwrapAsyncResult(invokeResult);
-            return EvaluateJoinResult(result);
+            if (!(invokeResult is Task task))
+            {
+                if (generation == _joinGeneration)
+                {
+                    RegisterJoinFailure();
+                    HandleFailure("Join failed: no response from join service.");
+                }
+                return false;
+            }
+
+            Task completedTask = await Task.WhenAny(task, Task.Delay(JoinTimeoutMilliseconds));
+            if (generation != _joinGeneration)
+            {
+                ObserveAbandoned(task);
+                return false;
+            }
+
+            if (completedTask != task)
+            {
+                ObserveAbandoned(task);
+                RegisterJoinFailure();
+                HandleFailure("Join timed out. Please try again.");
+                return false;
+            }
+
+            object resultObject = await UnwrapAsyncResult(task);
+            if (generation != _joinGeneration)
+            {
+                return false;
+            }
+
+            bool evaluated = EvaluateJoinResult(resultObject);
+            if (!evaluated)
+            {
+                RegisterJoinFailure();
+            }
+            return evaluated;
+        }
+
+        private static void ObserveAbandoned(Task task)
+        {
+            // Observe a timed-out/superseded join so a late fault is not unobserved.
+            _ = task.ContinueWith(t => { Exception ignored = t.Exception; },
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
         }
 
         private static MethodInfo ResolveJoinMethod(Type serviceType)
@@ -273,6 +446,12 @@ namespace CS2Prototype.UI.UGS
             {
                 MethodInfo candidate = methods[i];
                 if (!string.Equals(candidate.Name, JoinServiceMethodName, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                // Async-void methods return no Task and cannot be awaited/evaluated.
+                if (candidate.ReturnType == typeof(void) || !typeof(Task).IsAssignableFrom(candidate.ReturnType))
                 {
                     continue;
                 }
@@ -468,7 +647,14 @@ namespace CS2Prototype.UI.UGS
         private void HandleJoinSuccess()
         {
             SetStatus("Joined room.");
-            JoinSucceeded?.Invoke();
+            try
+            {
+                JoinSucceeded?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[JoinRoomPanelController] JoinSucceeded handler failed: {ex}");
+            }
 
             if (!closeOnSuccess)
             {
@@ -488,7 +674,14 @@ namespace CS2Prototype.UI.UGS
                 panelRoot.SetActive(false);
             }
 
-            Closed?.Invoke();
+            try
+            {
+                Closed?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[JoinRoomPanelController] Closed handler failed: {ex}");
+            }
         }
 
         private void HandleFailure(string message)
@@ -496,82 +689,47 @@ namespace CS2Prototype.UI.UGS
             string safeMessage = string.IsNullOrWhiteSpace(message) ? "Unable to join room." : message;
             SetStatus(safeMessage);
             Debug.LogWarning($"[JoinRoomPanelController] {safeMessage}");
-            JoinFailed?.Invoke(safeMessage);
+            try
+            {
+                JoinFailed?.Invoke(safeMessage);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[JoinRoomPanelController] JoinFailed handler failed: {ex}");
+            }
         }
 
-        private object ResolveJoinService()
+        private UgsSessionJoinService ResolveTypedJoinService()
+        {
+            if (_joinService is UgsSessionJoinService typed)
+            {
+                return typed;
+            }
+
+            if (joinServiceBehaviour is UgsSessionJoinService typedBehaviour)
+            {
+                return typedBehaviour;
+            }
+
+            if (_joinService == null && joinServiceBehaviour == null)
+            {
+                // Default path (prefab leaves the reference unset): the service is a
+                // plain class, so create and cache a typed instance directly.
+                _joinService = new UgsSessionJoinService();
+                return (UgsSessionJoinService)_joinService;
+            }
+
+            return null;
+        }
+
+        private object ResolveFallbackJoinService()
         {
             if (_joinService != null)
             {
                 return _joinService;
             }
 
-            if (joinServiceBehaviour != null)
-            {
-                _joinService = joinServiceBehaviour;
-                return _joinService;
-            }
-
-            Type serviceType = FindType(JoinServiceTypeName);
-            if (serviceType == null)
-            {
-                return null;
-            }
-
-            if (typeof(Component).IsAssignableFrom(serviceType))
-            {
-                Component found = GetComponent(serviceType);
-                if (found == null)
-                {
-                    found = FindFirstObjectByType(serviceType) as Component;
-                }
-
-                if (found != null)
-                {
-                    _joinService = found;
-                    return _joinService;
-                }
-            }
-
-            try
-            {
-                _joinService = Activator.CreateInstance(serviceType);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[JoinRoomPanelController] Failed to create {serviceType.Name}: {ex.Message}");
-            }
-
-            return _joinService;
-        }
-
-        private static Type FindType(string qualifiedName)
-        {
-            Type type = Type.GetType(qualifiedName);
-            if (type != null)
-            {
-                return type;
-            }
-
-            Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
-            for (int i = 0; i < assemblies.Length; i++)
-            {
-                Assembly assembly = assemblies[i];
-                try
-                {
-                    type = assembly.GetType(qualifiedName);
-                    if (type != null)
-                    {
-                        return type;
-                    }
-                }
-                catch
-                {
-                    // Ignore assembly inspection failures and continue searching.
-                }
-            }
-
-            return null;
+            return joinServiceBehaviour;
         }
 
         private void UpdateInteractableState()
@@ -583,14 +741,15 @@ namespace CS2Prototype.UI.UGS
                 joinButton.interactable = canInteract;
             }
 
+            // Cancel/Close stay enabled during a join so the user can abandon it.
             if (cancelButton != null)
             {
-                cancelButton.interactable = canInteract;
+                cancelButton.interactable = true;
             }
 
             if (closeButton != null)
             {
-                closeButton.interactable = canInteract;
+                closeButton.interactable = true;
             }
 
             if (joinCodeInput != null)

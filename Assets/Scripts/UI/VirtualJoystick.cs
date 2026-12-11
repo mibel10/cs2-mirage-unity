@@ -11,7 +11,7 @@ namespace CS2Prototype.UI
     /// - Analog Walk vs Run threshold (light push = silent walk, full push = run)
     /// - Multi-touch pointer isolation & HUD customizer support (Dynamic / Fixed mode)
     /// </summary>
-    public class VirtualJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
+    public class VirtualJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IPointerCancelHandler
     {
         public RectTransform background;
         public RectTransform handle;
@@ -64,6 +64,16 @@ namespace CS2Prototype.UI
         private void OnDisable()
         {
             ResetJoystick();
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused) ResetJoystick();
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused) ResetJoystick();
         }
 
         public float opacityMultiplier = 1f;
@@ -162,6 +172,12 @@ namespace CS2Prototype.UI
         public void OnPointerUp(PointerEventData eventData)
         {
             if (MobileHudCustomizer.IsEditMode) return;
+            if (eventData.pointerId != _activePointerId) return;
+            ResetJoystick();
+        }
+
+        public void OnPointerCancel(PointerEventData eventData)
+        {
             if (eventData.pointerId != _activePointerId) return;
             ResetJoystick();
         }

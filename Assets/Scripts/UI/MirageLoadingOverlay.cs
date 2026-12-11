@@ -13,7 +13,8 @@ namespace CS2Prototype.UI
         public static bool Begin(MainMenuController menu, string map, Action start, Func<bool> stillValid = null)
         {
             if (menu == _reentering || !menu.isActiveAndEnabled) return false;
-            if (_pending != null) return true; // A rapid second click cannot start another match.
+            if (_pending != null && _pending != menu) return false; // Outra invocação pendente: não descartar em silêncio.
+            if (_pending == menu) return true; // A rapid second click cannot start another match.
             _pending = menu;
             menu.StartCoroutine(Run(menu, map, start, stillValid));
             return true;
@@ -21,7 +22,11 @@ namespace CS2Prototype.UI
 
         private static IEnumerator Run(MainMenuController menu, string map, Action start, Func<bool> stillValid)
         {
-            var canvasGo = new GameObject("MirageLoadingOverlay", typeof(RectTransform),
+            GameObject canvasGo = null;
+            Texture2D poster = null;
+            try
+            {
+            canvasGo = new GameObject("MirageLoadingOverlay", typeof(RectTransform),
                 typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster), typeof(Image));
             canvasGo.transform.SetParent(menu.transform, false);
             var canvas = canvasGo.GetComponent<Canvas>();
@@ -45,7 +50,7 @@ namespace CS2Prototype.UI
                 foreach (var def in game.maps)
                     if (def != null && def.mapId == id) { map = def.displayName; selected = def; break; }
 
-            Texture2D poster=MirageMapPoster.Make(id);
+            poster=MirageMapPoster.Make(id);
             var art = new GameObject("Ilustração", typeof(RectTransform),typeof(RawImage)).GetComponent<RawImage>();
             art.transform.SetParent(canvasGo.transform,false);
             art.rectTransform.anchorMin=Vector2.zero;
@@ -81,8 +86,6 @@ namespace CS2Prototype.UI
                 new Vector2(.5f,0f),new Vector2(0,40),new Vector2(620,28),TextAnchor.MiddleCenter);
             foot.text="MIRAGE UNITY  /  ILUSTRAÇÃO DO MAPA";
             phase.text = "PREPARANDO O MAPA";
-            try
-            {
                 // Draw the screen before doing any work. The text reflects real stages, not a timer.
                 yield return null;
                 bool IsCurrent() => menu != null && menu.isActiveAndEnabled && (stillValid == null || stillValid());

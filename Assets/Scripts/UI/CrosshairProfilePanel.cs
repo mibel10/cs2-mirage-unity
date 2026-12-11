@@ -1,6 +1,7 @@
 using System;
 using CS2Prototype.Core;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace CS2Prototype.UI
 {
@@ -8,6 +9,8 @@ namespace CS2Prototype.UI
     public sealed class CrosshairProfilePanel : MonoBehaviour
     {
         private GameObject _panel;
+        private GameObject _previousFocus;
+        private UnityEngine.UI.Button _closeButton;
         private UnityEngine.UI.InputField _code;
         private UnityEngine.UI.Text _status;
         private Action _refresh;
@@ -72,17 +75,30 @@ namespace CS2Prototype.UI
                 _refresh?.Invoke();
                 _status.text = "Mira importada. A prévia e o HUD usam este mesmo perfil.";
             }, new Vector2(.5f, .23f)).text = "IMPORTAR";
-            MirageHudSettings.Button(root, "Close", font, new Vector2(320, 0), new Vector2(192, 42), () => _panel.SetActive(false),
-                new Vector2(.5f, .23f)).text = "VOLTAR AO EDITOR";
+            var closeLabel = MirageHudSettings.Button(root, "Close", font, new Vector2(320, 0), new Vector2(192, 42), Close,
+                new Vector2(.5f, .23f));
+            closeLabel.text = "VOLTAR AO EDITOR";
+            _closeButton = closeLabel.GetComponentInParent<UnityEngine.UI.Button>();
             _panel.SetActive(false);
         }
 
         private void Open()
         {
+            _previousFocus = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             _code.text = GameSettingsManager.ExportCrosshair();
             _status.text = "Exporte a mira atual ou cole um perfil para importar.";
             _panel.transform.SetAsLastSibling();
             _panel.SetActive(true);
+            if (_closeButton != null) _closeButton.Select();
+        }
+
+        private void Close()
+        {
+            if (_panel == null) return;
+            _panel.SetActive(false);
+            if (EventSystem.current != null && _previousFocus != null && _previousFocus.activeInHierarchy)
+                EventSystem.current.SetSelectedGameObject(_previousFocus);
+            _previousFocus = null;
         }
 
         private void OnDisable() { if (_panel != null) _panel.SetActive(false); }

@@ -82,6 +82,7 @@ namespace CS2Prototype.AI
 
         private bool PlanInternal(Vector3 from, Vector3 target, List<Vector3> route, Func<Vector3,float> pressure, bool limit, int lane)
         {
+            if (route == null) return false;
             route.Clear();
             LastPlanDeferred = false; LastGeometryChecks = 0; bounded = limit;
             if (!BotTeamRules.Finite(from) || !BotTeamRules.Finite(target)) return false;
@@ -164,6 +165,7 @@ namespace CS2Prototype.AI
         public static bool FindPath(Vector3[] nodes,int start,int end,Func<int,int,bool> connects,
             Func<int,float> penalty,List<int> result)
         {
+            if (result == null) return false;
             result.Clear();
             if(nodes==null || nodes.Length > MaxNodes || start<0 || end<0 || start>=nodes.Length || end>=nodes.Length || connects == null)return false;
             int count=nodes.Length;
@@ -206,6 +208,19 @@ namespace CS2Prototype.AI
             return false;
         }
 
+        // Closest upward-facing world hit is the support; a low obstacle top must not pass as the floor.
+        private static bool HasExpectedSupport(Vector3 p,int found)
+        {
+            float nearest=float.PositiveInfinity,supportY=0f; bool has=false;
+            for(int h=0;h<found;h++)
+            {
+                RaycastHit hit=Hits[h];
+                if(!IsWorld(hit.collider)||hit.normal.y<=.55f||hit.distance>=nearest)continue;
+                nearest=hit.distance; supportY=hit.point.y; has=true;
+            }
+            return has&&Mathf.Abs(supportY-p.y)<=.35f;
+        }
+
         public static bool Walkable(Vector3 from,Vector3 to)
         {
             if (!BotTeamRules.Finite(from) || !BotTeamRules.Finite(to)) return false;
@@ -219,10 +234,7 @@ namespace CS2Prototype.AI
                 Vector3 p=Vector3.Lerp(from,to,i/(float)samples);
                 int found=Physics.RaycastNonAlloc(p+Vector3.up*.65f,Vector3.down,Hits,1.6f,~0,QueryTriggerInteraction.Ignore);
                 if(found==Hits.Length)return false;
-                bool support=false;
-                for(int h=0;h<found;h++)
-                    if(IsWorld(Hits[h].collider)&&Hits[h].normal.y>.55f){support=true;break;}
-                if(!support)return false;
+                if(!HasExpectedSupport(p,found))return false;
             }
             return true;
         }
@@ -242,10 +254,7 @@ namespace CS2Prototype.AI
                 Vector3 p=Vector3.Lerp(from,to,i/(float)samples);
                 int found=Physics.RaycastNonAlloc(p+Vector3.up*.65f,Vector3.down,Hits,1.6f,~0,QueryTriggerInteraction.Ignore);
                 if(found==Hits.Length)return false;
-                bool support=false;
-                for(int h=0;h<found;h++)
-                    if(IsWorld(Hits[h].collider)&&Hits[h].normal.y>.55f){support=true;break;}
-                if(!support)return false;
+                if(!HasExpectedSupport(p,found))return false;
             }
             return true;
         }

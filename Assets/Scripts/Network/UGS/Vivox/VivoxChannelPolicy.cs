@@ -1,9 +1,16 @@
+using System.Security.Cryptography;
+using System.Text;
 using CS2Prototype.Core;
 
 namespace CS2Prototype.Network.UGS.Vivox
 {
     /// <summary>
     /// Defines Vivox channel naming conventions and policy helpers for team and shared communication.
+    /// The parameterless names below are legacy global names without a room/match scope:
+    /// different matches in the same Vivox environment would share them. Prefer the
+    /// room-scoped overloads, which hash the room like the Coordinator's voice channel.
+    /// Invalid/unknown factions or sides return <see cref="string.Empty"/> (no channel),
+    /// never the shared channel by default.
     /// </summary>
     public static class VivoxChannelPolicy
     {
@@ -51,8 +58,63 @@ namespace CS2Prototype.Network.UGS.Vivox
                 case Faction.Insurgency:
                     return TeamInsurgencyChannelName;
                 default:
-                    return TeamChannelPrefix + faction.ToString().ToLowerInvariant();
+                    return string.Empty;
             }
+        }
+
+        /// <summary>
+        /// Room-scoped team channel name following the Coordinator/VivoxTextChatService
+        /// convention: <c>mirage_open_&lt;hash24&gt;_(t|ct)</c>. Returns empty for a blank
+        /// room or unknown faction.
+        /// </summary>
+        public static string GetTeamChannelName(Faction faction, string roomId)
+        {
+            string suffix;
+            switch (faction)
+            {
+                case Faction.Vanguard:
+                    suffix = "ct";
+                    break;
+                case Faction.Insurgency:
+                    suffix = "t";
+                    break;
+                default:
+                    return string.Empty;
+            }
+
+            return BuildRoomChannelName(roomId, suffix);
+        }
+
+        /// <summary>
+        /// Room-scoped team channel name for a side. Returns empty for an unknown side
+        /// or blank room (never the shared channel).
+        /// </summary>
+        public static string GetTeamChannelName(TeamSide side, string roomId)
+        {
+            string suffix;
+            switch (side)
+            {
+                case TeamSide.CounterTerrorists:
+                    suffix = "ct";
+                    break;
+                case TeamSide.Terrorists:
+                    suffix = "t";
+                    break;
+                default:
+                    return string.Empty;
+            }
+
+            return BuildRoomChannelName(roomId, suffix);
+        }
+
+        private static string BuildRoomChannelName(string roomId, string suffix)
+        {
+            if (string.IsNullOrWhiteSpace(roomId) || string.IsNullOrWhiteSpace(suffix))
+                return string.Empty;
+
+            using var sha = SHA256.Create();
+            string hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(roomId.Trim().ToUpperInvariant()))).Replace("-", "");
+            return $"mirage_open_{hash.Substring(0, 24)}_{suffix.Trim().ToLowerInvariant()}";
         }
 
         /// <summary>
@@ -69,7 +131,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                 case TeamSide.Terrorists:
                     return TeamInsurgencyChannelName;
                 default:
-                    return SharedChannelName;
+                    return string.Empty;
             }
         }
 
@@ -96,7 +158,6 @@ namespace CS2Prototype.Network.UGS.Vivox
             {
                 case MatchPhase.Halftime:
                 case MatchPhase.MatchEnd:
-                case MatchPhase.RoundEnd:
                     return true;
                 default:
                     return false;
@@ -110,6 +171,15 @@ namespace CS2Prototype.Network.UGS.Vivox
         public static string GetSharedChannelName()
         {
             return SharedChannelName;
+        }
+
+        /// <summary>
+        /// Room-scoped shared channel name (<c>mirage_open_&lt;hash24&gt;_all</c>), matching
+        /// the /all naming used by the text service. Returns empty for a blank room.
+        /// </summary>
+        public static string GetSharedChannelName(string roomId)
+        {
+            return BuildRoomChannelName(roomId, "all");
         }
     }
 }

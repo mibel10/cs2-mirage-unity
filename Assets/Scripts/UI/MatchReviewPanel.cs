@@ -1,6 +1,7 @@
 using System.Text;
 using CS2Prototype.Core;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace CS2Prototype.UI
 {
@@ -13,6 +14,8 @@ namespace CS2Prototype.UI
         private MatchReviewCollector _collector;
         private MatchReviewStore _store;
         private GameObject _panel;
+        private GameObject _previousFocus;
+        private UnityEngine.UI.Button _closeButton;
         private UnityEngine.UI.Text _header, _summary, _events, _pageLabel, _deathLabel, _status;
         private MatchReviewDeathMap _map;
         private MatchReviewRecord _shown;
@@ -72,9 +75,14 @@ namespace CS2Prototype.UI
             _store.Load();
             if (_pendingSnapshot != null) { _store.Add(_pendingSnapshot, false); _pendingSnapshot = null; }
             _index = _eventPage = _deathIndex = 0; _pending = false;
-            if (!_panel.activeSelf) { _oldLock = Cursor.lockState; _oldCursor = Cursor.visible; }
+            if (!_panel.activeSelf)
+            {
+                _oldLock = Cursor.lockState; _oldCursor = Cursor.visible;
+                _previousFocus = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+            }
             transform.SetAsLastSibling(); _panel.SetActive(true);
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+            if (_closeButton != null) _closeButton.Select();
             ShowRecord();
         }
 
@@ -86,7 +94,7 @@ namespace CS2Prototype.UI
             if (_panel.activeSelf)
             {
                 Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
-                if (Input.GetKeyDown(KeyCode.Escape)) Close();
+                if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.JoystickButton1)) Close();
             }
         }
 
@@ -94,6 +102,9 @@ namespace CS2Prototype.UI
         {
             if (_panel == null || !_panel.activeSelf) return;
             _panel.SetActive(false);
+            if (EventSystem.current != null && _previousFocus != null && _previousFocus.activeInHierarchy)
+                EventSystem.current.SetSelectedGameObject(_previousFocus);
+            _previousFocus = null;
             if (_menu == null || !_menu.IsInMenuOrPaused) { Cursor.lockState = _oldLock; Cursor.visible = _oldCursor; }
         }
 
@@ -126,13 +137,14 @@ namespace CS2Prototype.UI
             mapRect.anchorMin = new Vector2(.62f, .32f); mapRect.anchorMax = new Vector2(.97f, .79f);
             mapRect.offsetMin = mapRect.offsetMax = Vector2.zero;
             _map = mapRoot.GetComponent<MatchReviewDeathMap>(); _map.raycastTarget = false;
-            void Button(string name, string text, float x, float y, float width, UnityEngine.Events.UnityAction action)
+            UnityEngine.UI.Text Button(string name, string text, float x, float y, float width, UnityEngine.Events.UnityAction action)
             {
                 var label = MirageHudSettings.Button(root, name, font, Vector2.zero, new Vector2(width, 36), action, new Vector2(x, y));
                 label.text = text;
+                return label;
             }
-            Button("Close", "FECHAR", .94f, .94f, 120, Close);
-            Button("Older", "‹ SESSÃO", .08f, .1f, 134, () => { _index = Mathf.Min(_store.Count - 1, _index + 1); ResetPages(); });
+            _closeButton = Button("Close", "FECHAR", .94f, .94f, 120, Close).GetComponentInParent<UnityEngine.UI.Button>();
+            Button("Older", "‹ SESSÃO", .08f, .1f, 134, () => { if (_store.Count > 0) _index = Mathf.Min(_store.Count - 1, _index + 1); ResetPages(); });
             Button("Newer", "SESSÃO ›", .18f, .1f, 134, () => { _index = Mathf.Max(0, _index - 1); ResetPages(); });
             Button("Previous events", "‹ EVENTOS", .40f, .1f, 132, () => { _eventPage = Mathf.Max(0, _eventPage - 1); RefreshEvents(); });
             Button("Next events", "EVENTOS ›", .51f, .1f, 132, () =>
@@ -142,7 +154,7 @@ namespace CS2Prototype.UI
             Button("Upper floor", "ALTO", .89f, .1f, 120, () => { _map.SetFloor(1); RefreshDeath(); });
             Button("Previous death", "‹ MORTE", .70f, .265f, 120, () => { _deathIndex = Mathf.Max(0, _deathIndex - 1); SelectDeath(); });
             Button("Next death", "MORTE ›", .87f, .265f, 120, () =>
-            { if (_shown != null) _deathIndex = Mathf.Min(_shown.ownDeaths.Count - 1, _deathIndex + 1); SelectDeath(); });
+            { if (_shown != null && _shown.ownDeaths.Count > 0) _deathIndex = Mathf.Min(_shown.ownDeaths.Count - 1, _deathIndex + 1); SelectDeath(); });
             _panel.SetActive(false);
         }
 

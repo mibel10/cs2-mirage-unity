@@ -109,14 +109,14 @@ namespace CS2Prototype.UI.UGS
 
             if (_statesByPlayerId.TryGetValue(normalizedPlayerId, out PlayerVoiceState existingState))
             {
-                return existingState;
+                return existingState.Clone();
             }
 
             PlayerVoiceState state = new PlayerVoiceState(normalizedPlayerId, DefaultMuted, DefaultVolume);
             _statesByPlayerId.Add(normalizedPlayerId, state);
             PlayerRegistered?.Invoke(normalizedPlayerId);
             RaiseVoiceChanged(state);
-            return state;
+            return state.Clone();
         }
 
         /// <summary>
@@ -298,6 +298,35 @@ namespace CS2Prototype.UI.UGS
         }
 
         /// <summary>
+        /// Re-raises <see cref="PlayerVoiceChanged"/> for one tracked player, if any.
+        /// Callers that (re)enter a voice channel should invoke this for each member
+        /// present so mute/volume changes made before the channel was active are applied.
+        /// </summary>
+        public void ReplayPlayerVoiceState(string playerId)
+        {
+            if (TryGetStateInternal(playerId, out PlayerVoiceState state))
+            {
+                RaiseVoiceChanged(state);
+            }
+        }
+
+        /// <summary>
+        /// Re-raises <see cref="PlayerVoiceChanged"/> for every tracked player.
+        /// The voice coordinator should call this after entering/switching a channel
+        /// (and for members already present) to replay mute/volume state that was
+        /// set while no channel was active and therefore discarded by consumers.
+        /// </summary>
+        public void ReplayAllPlayerVoiceStates()
+        {
+            // Snapshot first: handlers may register new players while replaying.
+            List<PlayerVoiceState> states = GetAllPlayerStates();
+            for (int i = 0; i < states.Count; i++)
+            {
+                RaiseVoiceChanged(states[i]);
+            }
+        }
+
+        /// <summary>
         /// Removes all tracked player voice states.
         /// </summary>
         public void ClearAllPlayers()
@@ -338,6 +367,7 @@ namespace CS2Prototype.UI.UGS
             state = new PlayerVoiceState(normalizedPlayerId, DefaultMuted, DefaultVolume);
             _statesByPlayerId.Add(normalizedPlayerId, state);
             PlayerRegistered?.Invoke(normalizedPlayerId);
+            RaiseVoiceChanged(state);
             return state;
         }
 

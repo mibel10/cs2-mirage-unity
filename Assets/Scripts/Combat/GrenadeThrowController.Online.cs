@@ -15,7 +15,40 @@ namespace CS2Prototype.Combat
         {
             public int LastRequest;
             public float NextThrowAt;
-            public int SpentMask;
+            public int Round = int.MinValue;
+            // Set while the peer is observed dead; the next accepted throw
+            // (after the respawn that reseeds the local inventory) refills.
+            public bool SeenDead;
+            // Host-side remaining counts per type, mirroring
+            // UtilityInventory.MaxPerType (private there): Smoke 1, Flash 2,
+            // HE 1, Molotov 1. Seeded/refilled by the host only, never
+            // trusted from the requesting client.
+            public int Smoke = 1, Flash = 2, HE = 1, Molotov = 1;
+
+            public int Remaining(UtilityType kind) => kind switch
+            {
+                UtilityType.Smoke => Smoke,
+                UtilityType.Flash => Flash,
+                UtilityType.HE => HE,
+                UtilityType.Molotov => Molotov,
+                _ => 0
+            };
+
+            public void Spend(UtilityType kind)
+            {
+                switch (kind)
+                {
+                    case UtilityType.Smoke: Smoke--; break;
+                    case UtilityType.Flash: Flash--; break;
+                    case UtilityType.HE: HE--; break;
+                    case UtilityType.Molotov: Molotov--; break;
+                }
+            }
+
+            public void Refill()
+            {
+                Smoke = 1; Flash = 2; HE = 1; Molotov = 1;
+            }
         }
 
         private static GrenadeThrowController onlineController;
@@ -23,6 +56,12 @@ namespace CS2Prototype.Combat
         private readonly Dictionary<int, GrenadeBehavior> proxies = new Dictionary<int, GrenadeBehavior>();
         private readonly HashSet<int> observedLaunches = new HashSet<int>();
         private readonly HashSet<int> observedDetonations = new HashSet<int>();
+        // FIFO order for the observed sets so the 256 cap evicts the oldest
+        // entry (ring) instead of disabling online utilities for good.
+        private readonly Queue<int> observedLaunchOrder = new Queue<int>();
+        private readonly Queue<int> observedDetonationOrder = new Queue<int>();
+        private int observedRound = int.MinValue;
+        private const int ObservedCap = 256;
         private readonly RaycastHit[] occlusionHits = new RaycastHit[24];
         private int nextRequest, nextHostThrow, inventoryRound = int.MinValue;
 
@@ -41,6 +80,51 @@ namespace CS2Prototype.Combat
             controller.proxies.Clear();
             controller.observedLaunches.Clear();
             controller.observedDetonations.Clear();
+            controller.observedLaunchOrder.Clear();
+            controller.observedDetonationOrder.Clear();
+            controller.observedRound = int.MinValue;
+        }
+
+        private void RollObservedRound(int round)
+        {
+            if (round == observedRound) return;
+            observedRound = round;
+            observedLaunches.Clear();
+            observedLaunchOrder.Clear();
+            observedDetonations.Clear();
+            observedDetonationOrder.Clear();
+        }
+
+        private static bool AddObserved(HashSet<int> set, Queue<int> order, int id)
+        {
+            if (set.Contains(id)) return false;
+            if (set.Count >= ObservedCap && order.Count > 0) set.Remove(order.Dequeue());
+            set.Add(id);
+            order.Enqueue(id);
+            return true;
+        }
+
+        // Host-side liveness watch: a death observed between throws (not
+        // just an attempt while dead) marks the allowance so the refill
+        // happens on the first accepted throw after the respawn.
+        private void TrackAllowanceRespawns(OnlineMultiplayerManager net)
+        {
+            if (allowances.Count == 0 || net == null || !net.IsHost) return;
+            foreach (var entry in allowances)
+            {
+                bool alive;
+                if (entry.Key == net.LocalPeerId)
+                    alive = health != null && !health.IsDead;
+                else
+                    alive = net.RemotePlayers.TryGetValue(entry.Key, out var actor) && actor != null &&
+                        actor.isAlive && actor.health > 0f && float.IsFinite(actor.health);
+                if (!alive) entry.Value.SeenDead = true;
+            }
+        }
+
+        private void MarkAllowanceDead(int peer)
+        {
+            if (allowances.TryGetValue(peer, out var allowance)) allowance.SeenDead = true;
         }
 
         private static bool TryType(int raw, out UtilityType kind)
@@ -66,8 +150,9 @@ namespace CS2Prototype.Combat
 
         private void MaintainOnlineUtilityInventory()
         {
-            if (game == null || !game.IsOnlineMatch || !HasTransport(OnlineMultiplayerManager.Instance) ||
-                inventoryRound == game.RoundNumber) return;
+            if (game == null || !game.IsOnlineMatch || !HasTransport(OnlineMultiplayerManager.Instance)) return;
+            TrackAllowanceRespawns(OnlineMultiplayerManager.Instance);
+            if (inventoryRound == game.RoundNumber) return;
             inventoryRound = game.RoundNumber;
             // RespawnLocalOnlinePlayer already seeds smoke/flash/HE. Match the
             // fourth utility allocated by the authenticated host's allowance.
@@ -112,7 +197,8 @@ namespace CS2Prototype.Combat
             GameObject source;
             if (peer == net.LocalPeerId)
             {
-                if (health == null || health.IsDead || inventory.GetCount(kind) <= 0) return false;
+                if (health == null || health.IsDead) { MarkAllowanceDead(peer); return false; }
+                if (inventory.GetCount(kind) <= 0) return false;
                 source = gameObject;
                 position = throwOrigin != null ? throwOrigin.position : transform.position + Vector3.up * 1.55f;
             }
@@ -120,7 +206,10 @@ namespace CS2Prototype.Combat
             {
                 if (!net.RemotePlayers.TryGetValue(peer, out var actor) || actor == null || !actor.isAlive ||
                     actor.health <= 0f || float.IsNaN(actor.health) || float.IsInfinity(actor.health))
+                {
+                    MarkAllowanceDead(peer);
                     return false;
+                }
                 source = actor.gameObject;
                 position = actor.transform.position + Vector3.up * 1.55f;
             }
@@ -133,12 +222,22 @@ namespace CS2Prototype.Combat
                 allowance = new UtilityAllowance();
                 allowances.Add(peer, allowance);
             }
-            int bit = 1 << (int)kind;
+            // Refill on a new round or after an observed death/respawn
+            // (the respawn reseeds the local inventory in warmup/DM, so
+            // the host allowance must follow it, not only ClearRound).
+            // LastRequest/NextThrowAt survive the refill: request ids are
+            // monotonic per client, which blocks replays across refills.
+            if (allowance.Round != round || allowance.SeenDead)
+            {
+                allowance.Refill();
+                allowance.Round = round;
+                allowance.SeenDead = false;
+            }
             if (request <= allowance.LastRequest || Time.time + .025f < allowance.NextThrowAt ||
-                (allowance.SpentMask & bit) != 0) return false;
+                allowance.Remaining(kind) <= 0) return false;
             allowance.LastRequest = request;
             allowance.NextThrowAt = Time.time + OnlineThrowInterval;
-            allowance.SpentMask |= bit;
+            allowance.Spend(kind);
 
             int id = ++nextHostThrow;
             Vector3 velocity = LaunchVector(strength, aim, OnlineLaunchForce);
@@ -303,9 +402,10 @@ namespace CS2Prototype.Combat
         {
             var c = onlineController;
             var net = OnlineMultiplayerManager.Instance;
+            if (c != null) c.RollObservedRound(round);
             if (c == null || throwId <= 0 || ownerPeerId <= 0 || !c.CanReceiveHostEvent(round) ||
                 !TryType(type, out var kind) || !IsWorldPosition(origin) || !IsFinite(velocity) ||
-                velocity.sqrMagnitude > 324f || c.observedLaunches.Count >= 256 || !c.observedLaunches.Add(throwId)) return;
+                velocity.sqrMagnitude > 324f || !AddObserved(c.observedLaunches, c.observedLaunchOrder, throwId)) return;
             if (ownerPeerId == net.LocalPeerId) c.NoteAcceptedThrow(kind);
             if (c.observedDetonations.Contains(throwId)) return;
             // Cosmetic replica only: it never creates a cloud, damage or a
@@ -317,8 +417,9 @@ namespace CS2Prototype.Combat
         public static void ReceiveOnlineUtilityEffect(int round, int throwId, int type, Vector3 pos)
         {
             var c = onlineController;
+            if (c != null) c.RollObservedRound(round);
             if (c == null || throwId <= 0 || !c.CanReceiveHostEvent(round) || !IsWorldPosition(pos) ||
-                !TryType(type, out var kind) || c.observedDetonations.Count >= 256 || !c.observedDetonations.Add(throwId)) return;
+                !TryType(type, out var kind) || !AddObserved(c.observedDetonations, c.observedDetonationOrder, throwId)) return;
             if (c.proxies.TryGetValue(throwId, out var projectile))
             {
                 c.proxies.Remove(throwId);

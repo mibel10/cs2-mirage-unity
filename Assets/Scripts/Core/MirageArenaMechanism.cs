@@ -22,7 +22,7 @@ namespace CS2Prototype.Core
         private Vector3 waterBase, wagonBase;
         private float clock, padUntil, nextCheck, targetAt;
         private int previousPad = -1, pendingPad = -1, direction = 1, seenSeconds = -1;
-        private bool alternate, pending, waitingAtStation;
+        private bool alternate, pending, waitingAtStation, wagonPendingSnap;
         private string previousCaption;
         private int generation = -1, sent, received;
         private float sendAfter;
@@ -59,8 +59,15 @@ namespace CS2Prototype.Core
             previousCaption = null;
             visualPrismDiagonal = null;
             seenSeconds = -1;
+            if (Gates != null && shut != null)
+                for (int i = 0; i < Gates.Length && i < shut.Length; i++) Gates[i].localPosition = shut[i];
+            if (Water != null) Water.localPosition = waterBase;
+            wagonPendingSnap = Wagon != null;
             if (Wagon != null && !Occupied(wagonBase, new Vector3(3.75f,1.8f,1.45f), Quaternion.identity))
+            {
                 Wagon.position = wagonBase;
+                wagonPendingSnap = false;
+            }
         }
 
         private void FixedUpdate()
@@ -78,6 +85,14 @@ namespace CS2Prototype.Core
                     if (gotSnapshot) InterpolateGuest(step);
                     return;
                 }
+            }
+            // Base do vagão pode estar ocupada no Restart (chamadores limpam depois):
+            // repete o snap até liberar, antes do ciclo mover o vagão.
+            if (wagonPendingSnap && Wagon != null &&
+                !Occupied(wagonBase, new Vector3(3.75f,1.8f,1.45f), Quaternion.identity))
+            {
+                Wagon.position = wagonBase;
+                wagonPendingSnap = false;
             }
             clock += step;
             switch (Owner.Kind)

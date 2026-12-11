@@ -11,7 +11,7 @@ import sys
 from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
-from stage_windows import validate_settings
+from stage_windows import require_sha256, validate_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,6 +50,14 @@ def prepare(root, sdk, module, data):
     integrations = root / "Assets/Plugins/MirageLocalEOS"
     if local.exists() or local.is_symlink() or integrations.exists() or integrations.is_symlink():
         raise PreparationError("Já existe preparação local. Use um clone novo para não sobrescrever arquivos.")
+    # Optional independent pin: MIRAGE_EOS_SDK_SHA256 obtained from the vendor
+    # outside the downloaded ZIP. When set, the outer ZIP (and transitively
+    # the inner EOS_AntiCheatTools ZIP, dist and DLL inside it) must match
+    # before anything is extracted.
+    try:
+        require_sha256(sdk, "MIRAGE_EOS_SDK_SHA256")
+    except ValueError as ex:
+        raise PreparationError(str(ex)) from None
     with ZipFile(sdk) as z:
         files = read_archive(z)
         cs = {k.removeprefix("SDK/Source/"): v for k, v in files.items()

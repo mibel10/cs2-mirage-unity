@@ -18,8 +18,9 @@ namespace CS2Prototype.UI
             Scale = world.width > 0 && world.height > 0 ? Mathf.Min(view.width / world.width, view.height / world.height) * zoom : 0;
             float halfX = Scale > 0 ? Mathf.Min(world.width * .5f, view.width * .5f / Scale) : world.width * .5f;
             float halfY = Scale > 0 ? Mathf.Min(world.height * .5f, view.height * .5f / Scale) : world.height * .5f;
-            Center = new Vector2(Mathf.Clamp(focus.x, world.xMin + halfX, world.xMax - halfX),
-                Mathf.Clamp(focus.y, world.yMin + halfY, world.yMax - halfY));
+            Vector2 safeFocus = CrosshairProfile.IsFinite(focus.x) && CrosshairProfile.IsFinite(focus.y) ? focus : world.center;
+            Center = new Vector2(Mathf.Clamp(safeFocus.x, world.xMin + halfX, world.xMax - halfX),
+                Mathf.Clamp(safeFocus.y, world.yMin + halfY, world.yMax - halfY));
         }
         public Vector2 Project(Vector3 world) => View.center + (new Vector2(world.x, world.z) - Center) * Scale;
         public bool Visible(Vector2 point, float padding = 0) => point.x >= View.xMin + padding && point.x <= View.xMax - padding &&

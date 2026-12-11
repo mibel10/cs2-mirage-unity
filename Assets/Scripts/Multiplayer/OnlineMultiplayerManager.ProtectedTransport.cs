@@ -13,7 +13,11 @@ namespace CS2Prototype.Multiplayer
     public partial class OnlineMultiplayerManager
     {
         private readonly Dictionary<IPEndPoint, MirageTlsMatchPeer> _tlsPeers = new Dictionary<IPEndPoint, MirageTlsMatchPeer>();
-        private readonly HashSet<TcpClient> _tlsPendingSockets = new HashSet<TcpClient>();
+        // Pending (pre-auth) sockets carry their accept timestamp: the per-read
+        // TLS timeout alone does not bound a slowloris handshake.
+        private readonly Dictionary<TcpClient, long> _tlsPendingSockets = new Dictionary<TcpClient, long>();
+        private const long TlsHandshakeDeadlineMs = 10000;
+        private const int MaxPendingPerIp = 3;
         private TcpListener _tlsListener;
 
         private static string GetProtectedSetting(string argument, string variable)
@@ -90,9 +94,23 @@ namespace CS2Prototype.Multiplayer
             IsHost = true;
             IsConnecting = false;
             SetStatus("Servidor EAC dedicado pronto.");
-            OnHostReady?.Invoke("");
+            try { OnHostReady?.Invoke(""); }
+            catch (Exception)
+            {
+                listener.Stop();
+                if (_tlsListener == listener) _tlsListener = null;
+                certificate.Dispose();
+                if (gen == _sessionGeneration)
+                {
+                    Disconnect();
+                    ConnectionError("Falha ao iniciar o servidor TLS protegido.");
+                }
+                return;
+            }
             if (!_running || gen != _sessionGeneration)
             {
+                listener.Stop();
+                if (_tlsListener == listener) _tlsListener = null;
                 certificate.Dispose();
                 return;
             }
@@ -106,15 +124,33 @@ namespace CS2Prototype.Multiplayer
                         TcpClient client = listener.AcceptTcpClient();
                         lock (_netLock)
                         {
-                            if (!_running || gen != _sessionGeneration || _tlsPeers.Count + _tlsPendingSockets.Count >= MaxPlayers + 2)
+                            int sameIp = 0;
+                            var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+                            if (remoteIp != null)
+                            {
+                                foreach (var pending in _tlsPendingSockets.Keys)
+                                {
+                                    try { if (remoteIp.Equals((pending.Client.RemoteEndPoint as IPEndPoint)?.Address)) sameIp++; }
+                                    catch (Exception) { }
+                                }
+                                foreach (var endpoint in _tlsPeers.Keys)
+                                    if (remoteIp.Equals(endpoint.Address)) sameIp++;
+                            }
+                            if (!_running || gen != _sessionGeneration || _tlsPeers.Count + _tlsPendingSockets.Count >= MaxPlayers + 2 ||
+                                sameIp >= MaxPendingPerIp)
                             {
                                 client.Close();
                                 continue;
                             }
-                            _tlsPendingSockets.Add(client);
+                            _tlsPendingSockets[client] = NowMs();
                         }
                         var peerThread = new Thread(() => RunProtectedSocket(gen, client, null, certificate)) { IsBackground = true };
-                        peerThread.Start();
+                        try { peerThread.Start(); }
+                        catch (Exception)
+                        {
+                            lock (_netLock) _tlsPendingSockets.Remove(client);
+                            client.Close();
+                        }
                     }
                 }
                 catch (Exception)
@@ -123,7 +159,19 @@ namespace CS2Prototype.Multiplayer
                 }
                 // Certificate handshake workers may still retain a reference; GC releases it once they finish.
             }) { IsBackground = true, Name = "Mirage protected listener" };
-            thread.Start();
+            try { thread.Start(); }
+            catch (Exception)
+            {
+                listener.Stop();
+                if (_tlsListener == listener) _tlsListener = null;
+                certificate.Dispose();
+                if (gen == _sessionGeneration)
+                {
+                    Disconnect();
+                    ConnectionError("Falha ao iniciar o servidor TLS protegido.");
+                }
+                return;
+            }
         }
 
         private void StartTlsClient(int gen)
@@ -135,7 +183,7 @@ namespace CS2Prototype.Multiplayer
             }
             SetStatus("Conectando por TLS ao servidor EAC...");
             var client = new TcpClient();
-            lock (_netLock) _tlsPendingSockets.Add(client);
+            lock (_netLock) _tlsPendingSockets[client] = NowMs();
             var thread = new Thread(() =>
             {
                 try
@@ -154,7 +202,34 @@ namespace CS2Prototype.Multiplayer
                 }
                 RunProtectedSocket(gen, client, host, null);
             }) { IsBackground = true, Name = "Mirage protected client" };
-            thread.Start();
+            try { thread.Start(); }
+            catch (Exception)
+            {
+                lock (_netLock) _tlsPendingSockets.Remove(client);
+                client.Close();
+                if (_running && gen == _sessionGeneration) FailConnection(gen, "Não foi possível conectar ao servidor EAC.");
+                return;
+            }
+        }
+
+        // Closes pre-auth sockets whose total handshake time exceeded the deadline,
+        // regardless of how slowly the peer drips bytes (per-read timeouts renew).
+        private void SweepStaleTlsPending(long now)
+        {
+            List<TcpClient> stale = null;
+            lock (_netLock)
+            {
+                foreach (var pending in _tlsPendingSockets)
+                    if (now - pending.Value > TlsHandshakeDeadlineMs)
+                        (stale ??= new List<TcpClient>()).Add(pending.Key);
+                if (stale != null)
+                    foreach (var socket in stale) _tlsPendingSockets.Remove(socket);
+            }
+            if (stale != null)
+                foreach (var socket in stale)
+                {
+                    try { socket.Close(); } catch (Exception) { }
+                }
         }
 
         private void RunProtectedSocket(int gen, TcpClient client, string host, X509Certificate2 serverCertificate)
@@ -182,7 +257,9 @@ namespace CS2Prototype.Multiplayer
                 peer.RunReader(frame =>
                 {
                     if (!_running || gen != _sessionGeneration) return;
-                    if (_incomingPackets.Count >= 2048) throw new IOException("Fila protegida cheia.");
+                    // Shed the frame instead of throwing through RunReader and
+                    // tearing down an otherwise healthy verified connection.
+                    if (_incomingPackets.Count >= 2048) return;
                     // Preserve ordering against subsequent disconnect and other session generations.
                     _incomingPackets.Enqueue(new IncomingPacket { sender = established.Endpoint, payload = frame, generation = gen });
                 });
@@ -243,7 +320,7 @@ namespace CS2Prototype.Multiplayer
             lock (_netLock)
             {
                 peers = _tlsPeers.Values.ToArray();
-                pending = _tlsPendingSockets.ToArray();
+                pending = new List<TcpClient>(_tlsPendingSockets.Keys).ToArray();
                 _tlsPeers.Clear();
                 _tlsPendingSockets.Clear();
             }

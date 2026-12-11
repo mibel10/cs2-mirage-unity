@@ -131,7 +131,8 @@ namespace CS2Prototype.Multiplayer
                     Telemetry.RecordPongReceived(probe);
                 return;
             }
-            ProcessPacket(sender,packet);
+            try { ProcessPacket(sender,packet); }
+            catch (Exception) { Debug.LogWarning("[Online] Pacote da sala aberta descartado apos erro de processamento."); }
         }
 
         private bool AllowOpenRelayPacket(IPEndPoint sender,string[] p,string command)

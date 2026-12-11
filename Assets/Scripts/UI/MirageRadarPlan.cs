@@ -68,7 +68,8 @@ namespace CS2Prototype.UI
         internal void SetView(float zoom, Vector3 focus)
         {
             zoom = CrosshairProfile.IsFinite(zoom) ? Mathf.Clamp(zoom, 1f, 2f) : 1f;
-            Vector2 next = zoom <= 1f ? _world.center : new Vector2(focus.x, focus.z);
+            Vector2 next = zoom <= 1f ? _world.center
+                : (CrosshairProfile.IsFinite(focus.x) && CrosshairProfile.IsFinite(focus.z) ? new Vector2(focus.x, focus.z) : _focus);
             if (Mathf.Approximately(zoom, _zoom) && (next - _focus).sqrMagnitude < .001f) return;
             _zoom = zoom; _focus = next; SetVerticesDirty();
         }

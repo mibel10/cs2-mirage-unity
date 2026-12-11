@@ -8,8 +8,16 @@ namespace CS2Prototype.Weapons
         public const int TicketCount = 10000;
         public const int DropCount = 8;
         private static readonly int[] Weights = { 2800, 2400, 1600, 1200, 800, 600, 400, 200 };
-        public static WeaponSkinId SkinAt(int index) => (WeaponSkinId)(6 + index);
-        public static int WeightAt(int index) => Weights[index];
+        public static WeaponSkinId SkinAt(int index)
+        {
+            if (index < 0 || index >= DropCount) throw new ArgumentOutOfRangeException(nameof(index));
+            return (WeaponSkinId)(6 + index);
+        }
+        public static int WeightAt(int index)
+        {
+            if (index < 0 || index >= DropCount) throw new ArgumentOutOfRangeException(nameof(index));
+            return Weights[index];
+        }
 
         public static WeaponSkinId Roll(int ticket)
         {

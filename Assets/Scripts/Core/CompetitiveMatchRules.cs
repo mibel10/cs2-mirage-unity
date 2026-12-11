@@ -47,9 +47,12 @@ namespace CS2Prototype.Core
     /// </summary>
     public class CompetitiveMatchRules
     {
-        public int HalfRounds { get; set; } = 12;          // MR12: 12 rounds per half, first to 13 wins
+        private int _halfRounds = 12;
+        private int _overtimeHalfRounds = 3;
+
+        public int HalfRounds { get => _halfRounds; set => _halfRounds = Math.Max(1, value); }          // MR12: 12 rounds per half, first to 13 wins
         public bool OvertimeEnabled { get; set; } = true;  // MR3 overtime on 12-12 tie
-        public int OvertimeHalfRounds { get; set; } = 3;
+        public int OvertimeHalfRounds { get => _overtimeHalfRounds; set => _overtimeHalfRounds = Math.Max(1, value); }
 
         public MatchPhase Phase { get; private set; } = MatchPhase.Warmup;
         public int RoundNumber { get; private set; }
@@ -58,7 +61,10 @@ namespace CS2Prototype.Core
         public bool SidesSwapped { get; private set; }
         public bool IsOvertime { get; private set; }
         public int OvertimePeriod { get; private set; }
+        // Regulation halftime only (after HalfRounds): callers may reset money/equipment here.
         public bool HalftimePending { get; private set; }
+        // Overtime MR3 side-swap only: swap sides WITHOUT the halftime money/equipment reset.
+        public bool SideSwapPending { get; private set; }
 
         private int _lastResolvedRound = -1;
         private readonly Dictionary<string, int> _roundMvpPoints = new Dictionary<string, int>();
@@ -79,6 +85,7 @@ namespace CS2Prototype.Core
             IsOvertime = false;
             OvertimePeriod = 0;
             HalftimePending = false;
+            SideSwapPending = false;
             _lastResolvedRound = -1;
             _roundMvpPoints.Clear();
             _roundMvpReason.Clear();
@@ -87,12 +94,13 @@ namespace CS2Prototype.Core
 
         public void StartNextRound()
         {
-            if (Phase == MatchPhase.MatchEnd) return;
+            if (Phase != MatchPhase.Warmup && Phase != MatchPhase.RoundEnd && Phase != MatchPhase.Halftime) return;
 
-            if (HalftimePending)
+            if (HalftimePending || SideSwapPending)
             {
                 SwapSides();
                 HalftimePending = false;
+                SideSwapPending = false;
             }
 
             RoundNumber++;
@@ -144,7 +152,8 @@ namespace CS2Prototype.Core
             roundMvp = default;
             matchSummary = default;
 
-            if (Phase == MatchPhase.MatchEnd || _lastResolvedRound == RoundNumber || RoundNumber <= 0)
+            if ((Phase != MatchPhase.Live && Phase != MatchPhase.BombPlanted) ||
+                _lastResolvedRound == RoundNumber || RoundNumber <= 0)
             {
                 return false;
             }
@@ -188,6 +197,7 @@ namespace CS2Prototype.Core
                         IsOvertime = true;
                         OvertimePeriod = 1;
                         HalftimePending = false;
+                        SideSwapPending = false;
                         Phase = MatchPhase.RoundEnd;
                         return true;
                     }
@@ -223,12 +233,14 @@ namespace CS2Prototype.Core
                 int otRoundsPlayed = totalPlayed - (HalfRounds * 2);
                 if (otRoundsPlayed > 0 && (otRoundsPlayed % OvertimeHalfRounds) == 0)
                 {
-                    HalftimePending = true;
+                    // OT swap is NOT a regulation halftime: never set HalftimePending/Phase.Halftime,
+                    // so callers do not reset money/equipment every 3 OT rounds.
+                    SideSwapPending = true;
                     if ((otRoundsPlayed % (OvertimeHalfRounds * 2)) == 0)
                     {
                         OvertimePeriod++;
                     }
-                    Phase = MatchPhase.Halftime;
+                    Phase = MatchPhase.RoundEnd;
                     return true;
                 }
             }

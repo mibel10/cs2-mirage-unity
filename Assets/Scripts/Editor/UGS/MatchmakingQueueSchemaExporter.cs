@@ -68,7 +68,7 @@ namespace CS2Prototype.Editor.UGS
 
         private static string ExportQueue(Dictionary<string, object> queue, string fileName)
         {
-            string projectRoot = Directory.GetCurrentDirectory();
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             string directory = Path.Combine(projectRoot, OutputDirectory);
             Directory.CreateDirectory(directory);
 

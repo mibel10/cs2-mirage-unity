@@ -26,6 +26,10 @@ namespace CS2Prototype.Network.EacSdk
         private const int MaxPendingPeers = 32;
         private const int MaxBufferedMessages = 8;
         private const uint RegisterTimeoutSeconds = 60;
+        // Own deadlines so a Connect/VerifyIdToken callback that never arrives
+        // cannot wedge the client start or occupy a pending-peer slot forever.
+        private const double ConnectTimeoutSeconds = 120;
+        private const double VerifyIdTokenTimeoutSeconds = 60;
 
         [Serializable]
         private sealed class Configuration
@@ -52,6 +56,9 @@ namespace CS2Prototype.Network.EacSdk
             public IntPtr Handle;
             public bool Registered;
             public bool Verified;
+            // Realtime start of the current pending phase (VerifyIdToken, then
+            // registration/auth after Registered); swept in Update when expired.
+            public double PendingSince;
             public readonly List<byte[]> Buffered = new List<byte[]>();
         }
 
@@ -77,6 +84,9 @@ namespace CS2Prototype.Network.EacSdk
         private bool _launcherSignIn, _accountInFlight, _restoreBackground, _previousRunInBackground;
         private int _accountSequence;
         private double _accountDeadline;
+        // Covers Connect.Login (+ optional CreateUser) of a client start; the
+        // Auth phase keeps its own _accountDeadline. 0 = no start in flight.
+        private double _connectDeadline;
 
         public bool ClientReady => _clientActive && !_clientInvalid && !_faulted;
         public string ClientFailureMessage { get; private set; }
@@ -129,9 +139,17 @@ namespace CS2Prototype.Network.EacSdk
 
         private bool EnsurePlatform(bool server)
         {
-            if (_faulted || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("EOS_USE_ANTICHEATCLIENTNULL")))
+            if (_faulted) return false;
+            // Only the explicit value "1" engages the null-client kill-switch;
+            // any other value (including "0") leaves the provider enabled.
+            if (string.Equals(Environment.GetEnvironmentVariable("EOS_USE_ANTICHEATCLIENTNULL"), "1", StringComparison.Ordinal))
                 return false;
-            if (_platform != null) return server == _serverPlatform;
+            if (_platform != null)
+            {
+                if (server != _serverPlatform)
+                    Debug.LogWarning("EOS/EAC: modo pedido difere da plataforma já criada (server=" + server + ").");
+                return server == _serverPlatform;
+            }
 
             try
             {
@@ -321,6 +339,8 @@ namespace CS2Prototype.Network.EacSdk
 
         private void LoginConnect(int attempt, bool refresh)
         {
+            if (!refresh)
+                _connectDeadline = Time.realtimeSinceStartupAsDouble + ConnectTimeoutSeconds;
             var copy = new Auth.CopyIdTokenOptions { AccountId = _epicAccount };
             var result = _auth.CopyIdToken(ref copy, out Auth.IdToken? token);
             if (result != Result.Success || !token.HasValue)
@@ -366,6 +386,13 @@ namespace CS2Prototype.Network.EacSdk
                 return;
             }
 
+            // Idempotent for the same identity: a second bind without Stop must
+            // neither re-register notify callbacks (duplicated events) nor call
+            // BeginSession again on an already active session.
+            if (_clientActive && string.Equals(_productUser?.ToString(), user.ToString(), StringComparison.Ordinal))
+                return;
+
+            RemoveClientNotifyRegistrations();
             _productUser = user;
             if (_peerMode)
             {
@@ -427,6 +454,26 @@ namespace CS2Prototype.Network.EacSdk
             }
             _clientStarting = false;
             _clientActive = true;
+            _connectDeadline = 0;
+        }
+
+        // Removes this session's client/connect notify registrations (if any) and
+        // zeroes their ids, so BeginClientSession can re-bind without leaking the
+        // previous registrations. Peer notify ids are removed by BindPeerNotifications
+        // / ClearClientPeers (partial class).
+        private void RemoveClientNotifyRegistrations()
+        {
+            if (_client != null)
+            {
+                if (_sendServerId != 0) _client.RemoveNotifyMessageToServer(_sendServerId);
+                if (_integrityId != 0) _client.RemoveNotifyClientIntegrityViolated(_integrityId);
+            }
+            if (_connect != null)
+            {
+                if (_expiryId != 0) _connect.RemoveNotifyAuthExpiration(_expiryId);
+                if (_connectStatusId != 0) _connect.RemoveNotifyLoginStatusChanged(_connectStatusId);
+            }
+            _sendServerId = _integrityId = _expiryId = _connectStatusId = 0;
         }
 
         private void ClientFailed(string operation, Result error)
@@ -436,6 +483,7 @@ namespace CS2Prototype.Network.EacSdk
                 : "O Easy Anti-Cheat não pôde validar a sessão. Reinicie pelo modo protegido.";
             _clientInvalid = true;
             _clientStarting = false;
+            _connectDeadline = 0;
             _stopClientAfterTick = true;
             Debug.LogWarning("EOS/EAC: " + operation + " falhou (" + error + ").");
         }
@@ -447,6 +495,7 @@ namespace CS2Prototype.Network.EacSdk
             _clientInvalid = true;
             _stopClientAfterTick = false;
             _refreshInFlight = false;
+            _connectDeadline = 0;
             bool active = _clientActive;
             _clientActive = false;
             if (_client != null)
@@ -475,7 +524,10 @@ namespace CS2Prototype.Network.EacSdk
             var options = new Client.ReceiveMessageFromServerOptions { Data = new ArraySegment<byte>(data) };
             var result = _client.ReceiveMessageFromServer(ref options);
             if (result != Result.Success)
-                ClientFailed("recepção da sessão EAC", result);
+                // Per-message failure (e.g. stale/late datagram): drop it instead of
+                // killing the whole EAC session. Fatal session loss still surfaces
+                // via the integrity/auth-expiration/status notifications above.
+                Debug.LogWarning("EOS/EAC: mensagem do servidor EAC descartada (" + result + ").");
         }
 
         public bool StartServer()
@@ -544,7 +596,7 @@ namespace CS2Prototype.Network.EacSdk
 
             var user = ProductUserId.FromString(productUserId);
             if (user == null || !user.IsValid()) return false;
-            var peer = new Peer { ConnectionId = connectionId, ProductUserId = productUserId, Handle = new IntPtr(++_nextHandle) };
+            var peer = new Peer { ConnectionId = connectionId, ProductUserId = productUserId, Handle = new IntPtr(++_nextHandle), PendingSince = Time.realtimeSinceStartupAsDouble };
             _byConnection.Add(connectionId, peer);
             _byHandle.Add(peer.Handle, peer);
             var options = new Connect.VerifyIdTokenOptions
@@ -579,6 +631,8 @@ namespace CS2Prototype.Network.EacSdk
                     return;
                 }
                 peer.Registered = true;
+                // New pending phase (remote auth); Update sweeps it if it never completes.
+                peer.PendingSince = Time.realtimeSinceStartupAsDouble;
                 var waiting = peer.Buffered.ToArray();
                 peer.Buffered.Clear();
                 foreach (var payload in waiting) ReceiveFromPeer(peer.ConnectionId, payload);
@@ -591,7 +645,13 @@ namespace CS2Prototype.Network.EacSdk
             if (!ServerReady || !ValidMessage(data, MaxClientMessageLength) || !_byConnection.TryGetValue(connectionId, out var peer)) return;
             if (!peer.Registered)
             {
-                if (peer.Buffered.Count >= MaxBufferedMessages) Revoke(peer);
+                if (peer.Buffered.Count >= MaxBufferedMessages)
+                {
+                    // Only an expired pending verification is rejected outright; a
+                    // merely slow one drops the excess message and keeps its slot.
+                    if (Time.realtimeSinceStartupAsDouble - peer.PendingSince >= VerifyIdTokenTimeoutSeconds)
+                        Revoke(peer);
+                }
                 else peer.Buffered.Add((byte[])data.Clone());
                 return;
             }
@@ -627,7 +687,13 @@ namespace CS2Prototype.Network.EacSdk
             bool active = _serverActive;
             _serverActive = false;
             var peers = new List<Peer>(_byConnection.Values);
+            // Snapshot verified peers first: UnregisterPeer is silent, so without
+            // this subscribers would keep a stale verified=true after stop.
+            var verified = new List<string>();
+            foreach (var peer in peers)
+                if (peer.Verified) verified.Add(peer.ConnectionId);
             foreach (var peer in peers) UnregisterPeer(peer.ConnectionId);
+            foreach (string connectionId in verified) PeerProtectionChanged?.Invoke(connectionId, false);
             if (_server != null)
             {
                 if (active)
@@ -653,15 +719,18 @@ namespace CS2Prototype.Network.EacSdk
                     ClientFailureMessage = "O serviço do Easy Anti-Cheat parou de responder. Reinicie o jogo.";
                 Debug.LogWarning("EOS/EAC: callback interrompido: " + error.GetType().Name);
                 if (_accountInFlight) FinishAccountLoginFailure(Result.UnexpectedError);
-                var affected = new List<Peer>(_byConnection.Values);
+                // StopServer/StopClient notify false for verified peers themselves.
                 StopServer();
                 StopClient();
-                foreach (var peer in affected) PeerProtectionChanged?.Invoke(peer.ConnectionId, false);
             }
             if (_accountInFlight && Time.realtimeSinceStartupAsDouble >= _accountDeadline)
                 FinishAccountLoginFailure(Result.TimedOut);
+            if (_clientStarting && !_refreshInFlight && _connectDeadline > 0 &&
+                Time.realtimeSinceStartupAsDouble >= _connectDeadline)
+                ClientFailed("tempo limite da sessão EOS", Result.TimedOut);
             if (_refreshInFlight && Time.realtimeSinceStartupAsDouble >= _refreshDeadline)
                 ClientFailed("tempo limite da renovação EOS", Result.TimedOut);
+            SweepExpiredPeers();
             if (_stopClientAfterTick) StopClient();
         }
 

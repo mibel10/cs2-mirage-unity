@@ -232,13 +232,29 @@ namespace CS2Prototype.Core
             finally { FinishPurchase(completed); }
         }
 
+        // Legacy online has no authoritative guest wallet: refusing the local
+        // paid purchase for a non-host guest until the network layer gains an
+        // authoritative BUY_REQ. Host-local, free-buy (warmup) and offline stay local.
+        private bool LegacyOnlinePurchaseBlocked(OnlineMultiplayerManager net)
+        {
+            if (!IsOnlineMatch || net?.HasRoomRuntime == true) return false;
+            if (IsFreeBuyMode) return false;
+            if (net != null && net.IsHost) return false;
+            return true;
+        }
+
         private bool PurchaseWeapon(WeaponId id)
         {
             if (!CanBuyEquipment || _weaponController == null) return false;
             var net = OnlineMultiplayerManager.Instance;
             if (IsOnlineMatch && net?.HasRoomRuntime == true) return net.RequestRoomPurchase(id);
+            if (LegacyOnlinePurchaseBlocked(net)) return false;
             WeaponDefinition def = WeaponDatabase.GetDefinition(id);
             if (def == null || def.isMelee || def.price <= 0) return false;
+            // Re-buying the weapon already in the slot would charge full price
+            // again for a replacement with no refund receipt. Free-buy modes
+            // (training/warmup) keep the refill-by-rebuy convenience.
+            if (!IsFreeBuyMode && _weaponController.HasWeapon(id)) return false;
             bool empty = !_weaponController.HasWeaponInSlot(def.slot);
             if (!SpendMoney(def.price)) return false;
             _weaponController.GiveWeapon(id, true);
@@ -269,6 +285,7 @@ namespace CS2Prototype.Core
             if (!CanBuyEquipment) return false;
             var net = OnlineMultiplayerManager.Instance;
             if (IsOnlineMatch && net?.HasRoomRuntime == true) return net.RequestRoomArmor(body, helmet);
+            if (LegacyOnlinePurchaseBlocked(net)) return false;
             var current = PlayerArmor ?? new ArmorSystem();
             bool buyBody = body && current.NeedsBodyArmor;
             bool buyHelmet = helmet && current.NeedsHelmet;

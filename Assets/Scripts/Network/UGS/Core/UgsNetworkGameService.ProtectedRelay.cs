@@ -53,7 +53,9 @@ namespace CS2Prototype.Network.UGS.Core
                 AbortRelaySetup(_relayEac?.ClientFailureMessage ?? "Abra a build Windows pelo launcher EAC.");
                 return false;
             }
+            _relayEac.PeerMessage -= SendEacPayload;
             _relayEac.PeerMessage += SendEacPayload;
+            _relayEac.PeerVerified -= OnEacPeerVerified;
             _relayEac.PeerVerified += OnEacPeerVerified;
             SetStatus("Faça login na janela oficial da Epic para continuar.");
             double end = Time.realtimeSinceStartupAsDouble + 90;
@@ -77,7 +79,7 @@ namespace CS2Prototype.Network.UGS.Core
             interrupted = interrupted && _relayEac?.ClientReady == true && _relayEac.ClientFailureMessage == null;
 #endif
             if (_protectedRelay || IsOpenMatchBridge) Disconnect();
-            if (interrupted) ProtectedTransportInterrupted?.Invoke();
+            if (interrupted) SafeInvoke(() => ProtectedTransportInterrupted?.Invoke(), "ProtectedTransportInterrupted");
             else FailConnection(error);
         }
 
@@ -117,6 +119,11 @@ namespace CS2Prototype.Network.UGS.Core
                 return true;
             }
             string[] parts = message.Split('|');
+            if (parts.Length < 2)
+            {
+                _eacFailure = "Sequência EAC inválida.";
+                return true;
+            }
             switch (parts[1])
             {
                 case "HELLO" when parts.Length == 4 && !_eacHello:
@@ -201,17 +208,18 @@ namespace CS2Prototype.Network.UGS.Core
             _clientIdToPeerId[remote] = peerId;
             _peerIdToClientId[peerId] = remote;
             SetStatus("Sala Relay validada pelo Easy Anti-Cheat.");
-            OnClientJoined?.Invoke();
+            // Isolate each invoke so a throwing subscriber cannot lose the pending capability/hello flush.
+            SafeInvoke(() => OnClientJoined?.Invoke(), "OnClientJoined");
             if (_pendingProtectedCapability)
             {
                 _pendingProtectedCapability=false;
-                ProtectedGamePacket?.Invoke("SYNC_CAPS|1");
+                SafeInvoke(() => ProtectedGamePacket?.Invoke("SYNC_CAPS|1"), "ProtectedGamePacket");
             }
             if (_pendingProtectedHello != null)
             {
                 string hello = _pendingProtectedHello;
                 _pendingProtectedHello = null;
-                ProtectedGamePacket?.Invoke(hello);
+                SafeInvoke(() => ProtectedGamePacket?.Invoke(hello), "ProtectedGamePacket");
             }
 #endif
         }

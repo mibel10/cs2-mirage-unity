@@ -1,4 +1,3 @@
-using System;
 using System.Reflection;
 using CS2Prototype.Multiplayer;
 
@@ -37,15 +36,22 @@ namespace CS2Prototype.Network.UGS.Core
             if (ugsService == null) return false;
 
             // Allow implementations to expose an availability signal without hard-coupling
-            // the interface to a specific UGS SDK type.
+            // the interface to a specific UGS SDK type. Without the signal, fail closed.
             PropertyInfo availableProp = ugsService.GetType().GetProperty("IsAvailable", BindingFlags.Public | BindingFlags.Instance);
             if (availableProp != null && availableProp.PropertyType == typeof(bool))
             {
-                object value = availableProp.GetValue(ugsService);
-                return value is bool b && b;
+                try
+                {
+                    object value = availableProp.GetValue(ugsService);
+                    return value is bool b && b;
+                }
+                catch
+                {
+                    return false;
+                }
             }
 
-            return true;
+            return false;
         }
 
         private static bool IsUgsNetworkingEnabled()
@@ -56,38 +62,6 @@ namespace CS2Prototype.Network.UGS.Core
 
             if (UgsBootstrap.Instance != null && UgsBootstrap.Instance.Config != null && UgsBootstrap.Instance.Config.UseUGSNetworking)
                 return true;
-
-            // Compile-safe lookup: UgsConfig may also expose a static UseUGSNetworking flag.
-            Type configType = Type.GetType("CS2Prototype.Network.UGS.Core.UgsConfig, Assembly-CSharp")
-                ?? Type.GetType("CS2Prototype.Network.UGS.Core.UgsConfig");
-
-            if (configType == null)
-            {
-                // Fallback: scan loaded assemblies for the expected config type name.
-                foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
-                {
-                    configType = asm.GetType("CS2Prototype.Network.UGS.Core.UgsConfig");
-                    if (configType != null) break;
-                }
-            }
-
-            if (configType == null) return false;
-
-            const BindingFlags flags = BindingFlags.Public | BindingFlags.Static | BindingFlags.IgnoreCase;
-
-            PropertyInfo prop = configType.GetProperty("UseUGSNetworking", flags);
-            if (prop != null && prop.PropertyType == typeof(bool))
-            {
-                object value = prop.GetValue(null);
-                return value is bool b && b;
-            }
-
-            FieldInfo field = configType.GetField("UseUGSNetworking", flags);
-            if (field != null && field.FieldType == typeof(bool))
-            {
-                object value = field.GetValue(null);
-                return value is bool b && b;
-            }
 
             return false;
         }

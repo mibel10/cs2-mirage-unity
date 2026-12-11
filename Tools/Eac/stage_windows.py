@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Assemble a new Windows distribution without installing or running EOS software."""
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -62,6 +63,27 @@ def require_plain_tree(root):
             names.add(windows_name)
             if directory:
                 pending.append(path)
+
+
+def require_sha256(path, env_name):
+    """Check path against an independently obtained SHA-256 pin, when configured.
+
+    The expected digest comes from the environment (obtained from the vendor
+    through a channel separate from the files being checked); when the
+    variable is unset the check is skipped, preserving existing workflows.
+    Errors name only the file, never its full path or the expected value.
+    """
+    expected = os.environ.get(env_name, "").strip().lower()
+    if not expected:
+        return
+    if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+        raise ValueError(f"{env_name} inválido: esperado SHA-256 hexadecimal de 64 caracteres.")
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != expected:
+        raise ValueError(f"SHA-256 não confere para {path.name}; pacote oficial adulterado ou pin incorreto.")
 
 
 def require_file(root, rel):
@@ -200,6 +222,11 @@ def stage(game, launcher, output, official_dist=None, test_module_config=None):
             raise ValueError("A saída não pode ficar dentro do pacote da Epic.")
         require_file(official_dist, "start_protected_game.exe")
         require_file(official_dist, "EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe")
+        # Optional independent pins (MIRAGE_EAC_*_SHA256, from the vendor):
+        # checked before anything from the dist is copied into the package.
+        require_sha256(official_dist / "start_protected_game.exe", "MIRAGE_EAC_BOOTSTRAPPER_SHA256")
+        require_sha256(official_dist / "EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe",
+                       "MIRAGE_EAC_SETUP_SHA256")
         settings = require_file(official_dist, "EasyAntiCheat/Settings.json")
         bootstrap = validate_settings(settings)
         if player is None:

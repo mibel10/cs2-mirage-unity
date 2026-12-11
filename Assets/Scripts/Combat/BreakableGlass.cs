@@ -12,11 +12,19 @@ namespace CS2Prototype.Combat
 
         public static event Action<Vector3, float> OnGlassShattered;
 
+        private bool shattered;
+        public bool IsShattered => shattered;
+
         public bool Shatter(float damage)
         {
+            // Destroy() is deferred to end of frame: repeated hits in the
+            // same frame must not shatter (or notify) more than once, and
+            // non-positive/non-finite damage never heals or corrupts health.
+            if (shattered || float.IsNaN(damage) || float.IsInfinity(damage) || damage <= 0f) return false;
             health -= damage;
             if (health <= 0f)
             {
+                shattered = true;
                 if (shatteredPrefab != null) Instantiate(shatteredPrefab, transform.position, transform.rotation);
                 Destroy(gameObject);
                 return true;

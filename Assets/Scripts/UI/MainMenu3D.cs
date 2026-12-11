@@ -11,7 +11,7 @@ namespace CS2Prototype.UI
         public void SetAgent(GameObject agentPrefab)
         {
             if (agentTransform == null) return;
-            foreach (Transform c in agentTransform) Destroy(c.gameObject);
+            foreach (Transform c in agentTransform) { c.gameObject.SetActive(false); Destroy(c.gameObject); }
             if (agentPrefab != null) Instantiate(agentPrefab, agentTransform);
         }
     }

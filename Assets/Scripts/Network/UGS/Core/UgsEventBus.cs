@@ -16,6 +16,9 @@ namespace CS2Prototype.Network.UGS.Core
         /// <summary>
         /// Subscribes a handler for events of type <typeparamref name="T"/>.
         /// Returns an IDisposable token that removes the subscription when disposed.
+        /// The handler delegate is held strongly until the token is disposed: dispose it
+        /// before the handler's owner is destroyed, or the owner stays reachable and keeps receiving events.
+        /// Subscribing the same handler twice is a no-op (it is invoked once per Publish).
         /// </summary>
         public IDisposable Subscribe<T>(Action<T> handler)
         {
@@ -30,7 +33,8 @@ namespace CS2Prototype.Network.UGS.Core
                     _subscriptions[type] = handlers;
                 }
 
-                handlers.Add(handler);
+                if (!handlers.Contains(handler))
+                    handlers.Add(handler);
             }
 
             return new Subscription(this, type, handler);
@@ -48,7 +52,7 @@ namespace CS2Prototype.Network.UGS.Core
             {
                 if (_subscriptions.TryGetValue(type, out List<Delegate> handlers))
                 {
-                    handlers.Remove(handler);
+                    while (handlers.Remove(handler)) { }
                     if (handlers.Count == 0)
                     {
                         _subscriptions.Remove(type);
@@ -105,7 +109,7 @@ namespace CS2Prototype.Network.UGS.Core
             {
                 if (_subscriptions.TryGetValue(type, out List<Delegate> handlers))
                 {
-                    handlers.Remove(handler);
+                    while (handlers.Remove(handler)) { }
                     if (handlers.Count == 0)
                     {
                         _subscriptions.Remove(type);

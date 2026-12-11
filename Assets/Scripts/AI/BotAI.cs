@@ -55,6 +55,8 @@ namespace CS2Prototype.AI
         private string _botName;
         private Vector3 _lastCheckPos;
         private float _stuckTimer;
+        private Vector3 _advanceCheckPos, _advanceSidestepDir;
+        private float _advanceStuckTimer, _advanceSidestepUntil, _advanceSidestepSide = 1f;
         private float _nextTargetLookup;
         private RaycastHit[] _raycastHits = new RaycastHit[24];
         private bool _seesPlayer, _hasLastKnown, _searching, _holdingDefuse;
@@ -119,6 +121,10 @@ namespace CS2Prototype.AI
             _navigation = BotNavigationGraph.For(waypoints);
             _plannedRoute.Clear(); _routeStep = 0;
             _nextRouteEvaluation = _nextDirectRouteCheck = 0f; _directRouteClear = false;
+            LeaveDefuse();
+            _isDead = false; _stuckTimer = _verticalVelocity = 0f;
+            _lastCheckPos = _advanceCheckPos = transform.position;
+            _advanceStuckTimer = _advanceSidestepUntil = 0f; _advanceSidestepDir = Vector3.zero;
             _defusePlanSite = _defusePost = null; _objective = null; _hasPlanted = false;
             TeamPlan = default; _initialized = true;
             _roundsInMagazine = 30; _reloadUntil = _nextBurst = 0; _plantProgress = 0;
@@ -394,6 +400,7 @@ namespace CS2Prototype.AI
                 {
                     targetSiteName = targetBombsite == _game.bombSiteB ? "B" : "A";
                     isBombCarrier = true;
+                    if (OnBombPlantedByBot == null) OnBombPlantedByBot = CreateGamePlantCallback();
                 }
                 return true;
             }
@@ -411,8 +418,9 @@ namespace CS2Prototype.AI
                 {
                     _plantProgress = BombInteractionRules.Advance(_plantProgress, true, Time.deltaTime, BombInteractionRules.PlantSeconds);
                     ApplyGravityAndMove(Vector3.zero);
-                    if (_plantProgress >= 1 && OnBombPlantedByBot != null)
+                    if (_plantProgress >= 1)
                     {
+                        // Mark planted even without a callback so a RecoverBomb carrier never soft-locks on the site.
                         _hasPlanted = true; isBombCarrier = false;
                         OnBombPlantedByBot?.Invoke(transform.position,
                             _game != null && _game.CurrentGameMode == GameMode.Wingman ? "A" : targetSiteName);
@@ -450,6 +458,22 @@ namespace CS2Prototype.AI
 
             LeaveDefuse();
             return TryExecuteTeamPlan();
+        }
+
+        // Mirrors the carrier assignment in GameManager (HandleBombPlanted is private there);
+        // the completion branch above still marks planted if this cannot be created.
+        private Action<Vector3, string> CreateGamePlantCallback()
+        {
+            if (_game == null) return null;
+            try
+            {
+                var method = typeof(GameManager).GetMethod("HandleBombPlanted",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+                    null, new[] { typeof(Vector3), typeof(string) }, null);
+                return method != null ? (Action<Vector3, string>)Delegate.CreateDelegate(
+                    typeof(Action<Vector3, string>), _game, method) : null;
+            }
+            catch (Exception) { return null; }
         }
 
         internal void SetTeamObjective(PlantedBomb objective)
@@ -546,6 +570,31 @@ namespace CS2Prototype.AI
         private void AdvanceViaWaypoints(Vector3 target, float speed)
         {
             if (!BotTeamRules.Finite(target)) { ApplyGravityAndMove(Vector3.zero); return; }
+            // Stuck recovery outside Patrol (deferred/blocked plans return without moving):
+            // invalidate the route, force a replan and sidestep alternately.
+            _advanceStuckTimer += Time.deltaTime;
+            if (_advanceStuckTimer >= 1.6f)
+            {
+                _advanceStuckTimer = 0f;
+                Vector3 toTarget = target - transform.position; toTarget.y = 0f;
+                if (toTarget.sqrMagnitude > 2.25f &&
+                    (transform.position - _advanceCheckPos).sqrMagnitude < .1225f)
+                {
+                    _plannedRoute.Clear(); _routeStep = 0;
+                    _nextRouteEvaluation = _nextDirectRouteCheck = 0f; _directRouteClear = false;
+                    _routingWaypoint = null;
+                    _advanceSidestepSide = -_advanceSidestepSide;
+                    _advanceSidestepDir = Vector3.Cross(Vector3.up, toTarget.normalized) * _advanceSidestepSide;
+                    _advanceSidestepUntil = Time.time + .6f;
+                }
+                _advanceCheckPos = transform.position;
+            }
+            if (Time.time < _advanceSidestepUntil && _advanceSidestepDir.sqrMagnitude > .001f)
+            {
+                RotateTowards(_advanceSidestepDir, 7f);
+                ApplyGravityAndMove(_advanceSidestepDir * speed);
+                return;
+            }
             Vector3 destination = target;
             if (Time.time >= _nextDirectRouteCheck)
             {

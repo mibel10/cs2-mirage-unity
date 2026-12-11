@@ -93,6 +93,10 @@ def build(project, unity, cargo, dist, config, module, output, *, runner=run_che
                     "-logFile", log], cwd=project, env=env, phase="Compilando Mirage na Unity")
         except ValueError as ex:
             raise ValueError(f"{ex} Log da Unity: {log}") from None
+        # Unity batchmode can exit 0 without building; require CIBuild's own success marker.
+        unity_log = log.read_text(encoding="utf-8", errors="replace")
+        if "Build succeeded!" not in unity_log or "Build Failed!" in unity_log:
+            raise ValueError(f"A Unity não confirmou o sucesso da build. Veja o log: {log}")
         require_file(game, "CS2Tactical.exe")
         config_destination = game / PUBLIC_PLAYER_CONFIG
         if config_destination.exists() or config_destination.is_symlink():

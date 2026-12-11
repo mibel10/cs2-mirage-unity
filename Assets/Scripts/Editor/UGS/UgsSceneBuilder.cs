@@ -121,9 +121,13 @@ namespace CS2Prototype.Editor.UGS
                 PlayerSettings.runInBackground = true;
             }
 
-            // Ensure deterministic ordering/name (best effort).
-            root.name = RuntimeRootName;
-            root.transform.SetAsFirstSibling();
+            // Ensure deterministic ordering/name only for our own root; never
+            // rename/reorder a foreign object adopted via the Bootstrap fallback.
+            if (createdRoot || root.name == RuntimeRootName)
+            {
+                root.name = RuntimeRootName;
+                root.transform.SetAsFirstSibling();
+            }
 
             EditorSceneManager.MarkSceneDirty(activeScene);
             EditorUtility.SetDirty(root);
@@ -176,9 +180,12 @@ namespace CS2Prototype.Editor.UGS
             int scannedComponents = 0;
             var warnings = new List<string>();
 
+            var seenBridges = new HashSet<GameManagerMatchmakingBridge>();
             GameManagerMatchmakingBridge[] bridges = FindAllInScene<GameManagerMatchmakingBridge>();
             for (int i = 0; i < bridges.Length; i++)
             {
+                if (!seenBridges.Add(bridges[i]))
+                    continue;
                 scannedComponents++;
                 wiredReferences += WireGameManagerReferences(bridges[i], warnings);
             }
@@ -191,19 +198,24 @@ namespace CS2Prototype.Editor.UGS
             }
 
             // Also wire GameManager reference on any bridge discovered through runtime root children.
-            GameObject runtimeRoot = GameObject.Find(RuntimeRootName);
+            GameObject runtimeRoot = FindRuntimeRoot();
             if (runtimeRoot != null)
             {
                 var rootBridges = runtimeRoot.GetComponentsInChildren<GameManagerMatchmakingBridge>(true);
                 for (int i = 0; i < rootBridges.Length; i++)
                 {
+                    if (!seenBridges.Add(rootBridges[i]))
+                        continue;
                     scannedComponents++;
                     wiredReferences += WireGameManagerReferences(rootBridges[i], warnings);
                 }
 
+                var seenLegacyBridges = new HashSet<UgsLegacyNetworkBridge>();
                 var legacyBridges = runtimeRoot.GetComponentsInChildren<UgsLegacyNetworkBridge>(true);
                 for (int i = 0; i < legacyBridges.Length; i++)
                 {
+                    if (!seenLegacyBridges.Add(legacyBridges[i]))
+                        continue;
                     scannedComponents++;
                     wiredReferences += WireLegacyNetworkBridgeReferences(legacyBridges[i], warnings);
                 }
@@ -271,18 +283,11 @@ namespace CS2Prototype.Editor.UGS
             EnsureFolder(RuntimePrefabFolder);
 
             GameObject existingPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(RuntimePrefabPath);
-            GameObject prefabAsset;
-            bool created;
-            if (existingPrefab == null)
-            {
-                prefabAsset = PrefabUtility.SaveAsPrefabAssetAndConnect(runtimeRoot, RuntimePrefabPath, InteractionMode.UserAction);
-                created = true;
-            }
-            else
-            {
-                prefabAsset = PrefabUtility.SaveAsPrefabAssetAndConnect(runtimeRoot, RuntimePrefabPath, InteractionMode.UserAction);
-                created = false;
-            }
+            bool created = existingPrefab == null;
+            InteractionMode interactionMode = Application.isBatchMode
+                ? InteractionMode.AutomatedAction
+                : InteractionMode.UserAction;
+            GameObject prefabAsset = PrefabUtility.SaveAsPrefabAssetAndConnect(runtimeRoot, RuntimePrefabPath, interactionMode);
 
             if (prefabAsset == null)
             {
@@ -308,12 +313,39 @@ namespace CS2Prototype.Editor.UGS
         private static Scene EnsurePrototypeSceneLoaded()
         {
             Scene activeScene = SceneManager.GetActiveScene();
-            if ((!activeScene.IsValid() || !activeScene.isLoaded || string.IsNullOrEmpty(activeScene.path))
-                && File.Exists(DefaultScenePath))
+            if (activeScene.IsValid() && activeScene.isLoaded && activeScene.path == DefaultScenePath)
             {
-                activeScene = EditorSceneManager.OpenScene(DefaultScenePath, OpenSceneMode.Single);
+                return activeScene;
             }
-            return activeScene;
+
+            if (Application.isPlaying)
+                throw new InvalidOperationException("[UgsSceneBuilder] Must run in Edit Mode; cannot switch scenes while playing.");
+
+            string defaultSceneFullPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", DefaultScenePath));
+            if (!File.Exists(defaultSceneFullPath))
+            {
+                // Never silently wire/save a different scene: signal "no valid scene"
+                // so callers show their existing dialog/error and save nothing.
+                Debug.LogError($"[UgsSceneBuilder] Default scene not found at '{DefaultScenePath}'; refusing to use scene '{activeScene.path}'.");
+                return default;
+            }
+
+            if (Application.isBatchMode)
+            {
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    Scene openScene = SceneManager.GetSceneAt(i);
+                    if (openScene.isLoaded && openScene.isDirty)
+                        throw new InvalidOperationException(
+                            $"[UgsSceneBuilder] Scene '{openScene.path}' has unsaved changes in batch mode; refusing to discard it.");
+                }
+            }
+            else if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            {
+                return default;
+            }
+
+            return EditorSceneManager.OpenScene(DefaultScenePath, OpenSceneMode.Single);
         }
 
         private static GameObject FindOrCreateRuntimeRoot(out bool created)
@@ -333,26 +365,54 @@ namespace CS2Prototype.Editor.UGS
 
         private static GameObject FindRuntimeRoot()
         {
-            // Prefer exact-name object at scene root/anywhere.
-            GameObject byName = GameObject.Find(RuntimeRootName);
-            if (byName != null)
+            // Prefer an exact-name object anywhere in the active scene, including
+            // inactive roots (GameObject.Find only sees active objects).
+            Scene activeScene = SceneManager.GetActiveScene();
+            if (activeScene.IsValid() && activeScene.isLoaded)
             {
-                return byName;
+                foreach (GameObject sceneRoot in activeScene.GetRootGameObjects())
+                {
+                    if (sceneRoot.name == RuntimeRootName)
+                        return sceneRoot;
+
+                    foreach (Transform child in sceneRoot.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (child.name == RuntimeRootName)
+                            return child.gameObject;
+                    }
+                }
             }
 
-            // Fallback: any object that already hosts a core UGS bootstrap component.
-            UgsBootstrap bootstrap = FindFirstInScene<UgsBootstrap>();
+            // Fallback: any object that already hosts a core UGS bootstrap component
+            // (adopted as-is; callers must not rename/reorder it).
+            UgsBootstrap bootstrap = FindFirstInSceneIncludingInactive<UgsBootstrap>();
             if (bootstrap != null)
             {
                 return bootstrap.gameObject;
             }
 
-            UgsRuntimeInstaller installer = FindFirstInScene<UgsRuntimeInstaller>();
+            UgsRuntimeInstaller installer = FindFirstInSceneIncludingInactive<UgsRuntimeInstaller>();
             if (installer != null)
             {
                 return installer.gameObject;
             }
 
+            return null;
+        }
+
+        private static T FindFirstInSceneIncludingInactive<T>() where T : Component
+        {
+            Scene activeScene = SceneManager.GetActiveScene();
+#if UNITY_2023_1_OR_NEWER
+            T[] found = UnityEngine.Object.FindObjectsByType<T>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+#else
+            T[] found = UnityEngine.Object.FindObjectsOfType<T>(true);
+#endif
+            for (int i = 0; i < found.Length; i++)
+            {
+                if (found[i] != null && found[i].gameObject.scene == activeScene)
+                    return found[i];
+            }
             return null;
         }
 
@@ -676,6 +736,7 @@ namespace CS2Prototype.Editor.UGS
             SerializedProperty prop = so.FindProperty(propertyName);
             if (prop == null || prop.propertyType != SerializedPropertyType.ObjectReference)
             {
+                Debug.LogWarning($"[UgsSceneBuilder] Serialized property '{propertyName}' on {target.GetType().Name} was not found or is not an ObjectReference; reference not wired.");
                 return 0;
             }
 

@@ -30,8 +30,10 @@ namespace CS2Prototype.Core
                     r.playersPerTeam = 5; r.roundsToWin = 13; r.activeBombsites = 2; break;
                 case GameMode.Wingman:
                     r.playersPerTeam = 2; r.roundsToWin = 9; r.activeBombsites = 1; r.roundTimeSeconds = 90; break;
+                case GameMode.Casual:
+                    r.playersPerTeam = 5; r.roundsToWin = 9; r.activeBombsites = 2; break;
                 case GameMode.Deathmatch:
-                    r.playersPerTeam = 0; r.roundsToWin = 0; r.hasBomb = false; r.roundTimeSeconds = 600; break;
+                    r.playersPerTeam = 0; r.roundsToWin = 0; r.hasBomb = false; r.overtime = false; r.activeBombsites = 0; r.roundTimeSeconds = 600; break;
             }
             return r;
         }
@@ -41,13 +43,25 @@ namespace CS2Prototype.Core
     {
         private readonly System.Collections.Generic.List<string> _maps = new System.Collections.Generic.List<string>();
         private int _index = 0;
-        public void AddMap(string map) => _maps.Add(map);
+        public void AddMap(string map)
+        {
+            if (string.IsNullOrWhiteSpace(map) || _maps.Contains(map)) return;
+            _maps.Add(map);
+        }
         public string VetoNext(string team)
         {
             if (_index >= _maps.Count) return null;
             string m = _maps[_index++];
             return m;
         }
-        public System.Collections.Generic.List<string> Remaining => _maps;
+        public System.Collections.Generic.List<string> Remaining
+        {
+            get
+            {
+                var rest = new System.Collections.Generic.List<string>();
+                for (int i = _index; i < _maps.Count; i++) rest.Add(_maps[i]);
+                return rest;
+            }
+        }
     }
 }

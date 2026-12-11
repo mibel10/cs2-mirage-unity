@@ -98,8 +98,9 @@ namespace CS2Prototype.Core
 
         private void StartCustomRoomRound(bool first)
         {
-            bool swap = _customCompetition.HalftimePending;
-            if (swap) _customNetwork.SwapRoomTeams();
+            bool regulationHalftime = _customCompetition.HalftimePending;
+            bool swap = regulationHalftime || _customCompetition.SideSwapPending;
+            if (swap) _customNetwork.SwapRoomTeams(resetMoney: regulationHalftime);
             _customCompetition.StartNextRound();
             StopAllCoroutines(); StopLocalObjective(); ClearRoundEntities();
             _hostObjectiveHolds.Clear(); _serverCompletedDefuser = _hostDefuserPeer = 0;
@@ -116,7 +117,7 @@ namespace CS2Prototype.Core
             _onlineIsWarmup = false; _onlineIsFreeze = _customMatch.phase == RoomMatchPhase.Freeze;
             _onlineRoundEnded = false; _roundActive = true;
             if (ActiveMap != null && ActiveMap.TryGetComponent<MirageArenaMechanism>(out var arena)) arena.Restart();
-            _customNetwork.SpawnRoomRound(RoundNumber, first || swap);
+            _customNetwork.SpawnRoomRound(RoundNumber, first || regulationHalftime);
             _onlineBombCarrierPeerId = _customNetwork.PickRoomCarrier(RoundNumber);
             _customMatch.carrier = _onlineBombCarrierPeerId;
             _customAppliedRound = RoundNumber;
@@ -158,10 +159,12 @@ namespace CS2Prototype.Core
                     _roundTimer = _customMatch.roundRemaining;
                     TickHostOnlineC4(_customNetwork);
                     TickHostObjectiveHolds();
+                    // A hold may have just planted/resolved this tick; do not reuse the stale flag.
+                    planted = _plantedBomb != null && !_plantedBomb.IsFinished;
                     _customNetwork.CountRoomAlive(out int ct, out int t);
-                    if (ct == 0) ResolveCustomRoomRound(false, RoundWinReason.Elimination);
-                    else if (t == 0 && !planted) ResolveCustomRoomRound(true, RoundWinReason.Elimination);
-                    else if (!planted && _roundTimer <= 0) ResolveCustomRoomRound(true, RoundWinReason.TimeExpired);
+                    if (_customMatch.phase == RoomMatchPhase.Live && ct == 0) ResolveCustomRoomRound(false, RoundWinReason.Elimination);
+                    else if (_customMatch.phase == RoomMatchPhase.Live && t == 0 && !planted) ResolveCustomRoomRound(true, RoundWinReason.Elimination);
+                    else if (_customMatch.phase == RoomMatchPhase.Live && !planted && _roundTimer <= 0) ResolveCustomRoomRound(true, RoundWinReason.TimeExpired);
                 }
             }
             else

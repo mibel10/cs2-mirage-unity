@@ -31,8 +31,10 @@ namespace CS2Prototype.Combat
 
         public void ApplyDamage(float amount, bool isHeadshot, out float healthDamage, out float armorDamage)
         {
-            healthDamage = amount;
+            healthDamage = 0f;
             armorDamage = 0f;
+            if (float.IsNaN(amount) || float.IsInfinity(amount) || amount <= 0f) return;
+            healthDamage = amount;
             if (isHeadshot && HasHelmet && HelmetArmor > 0f)
             {
                 float absorb = Mathf.Min(HelmetArmor, amount * 0.5f);

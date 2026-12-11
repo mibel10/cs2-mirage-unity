@@ -53,6 +53,7 @@ namespace CS2Prototype.Core
         public static readonly string[] QualityNames = { "POTATO", "BAIXO", "MÉDIO", "ALTO", "ULTRA" };
 
         private static bool _loaded;
+        private static float _nextCrosshairSaveAt;
 
         public static Color CurrentCrosshairColor => Colors[Mathf.Clamp(CrosshairColorIndex, 0, Colors.Length - 1)];
 
@@ -153,21 +154,21 @@ namespace CS2Prototype.Core
         {
             CrosshairSize = ValidateRange(size, 4f, 22f, 10f);
             PlayerPrefs.SetFloat("CS2_Set_CHSize", CrosshairSize);
-            OnSettingsChanged?.Invoke();
+            NotifyCrosshairChanged();
         }
 
         public static void SetCrosshairThickness(float thick)
         {
             CrosshairThickness = ValidateRange(thick, 1f, 6f, 2f);
             PlayerPrefs.SetFloat("CS2_Set_CHThick", CrosshairThickness);
-            OnSettingsChanged?.Invoke();
+            NotifyCrosshairChanged();
         }
 
         public static void SetCrosshairGap(float gap)
         {
             CrosshairGap = ValidateRange(gap, 0f, 18f, 6f);
             PlayerPrefs.SetFloat("CS2_Set_CHGap", CrosshairGap);
-            OnSettingsChanged?.Invoke();
+            NotifyCrosshairChanged();
         }
 
         public static void ToggleCrosshairDynamic()
@@ -298,6 +299,19 @@ namespace CS2Prototype.Core
         private static void SaveAndNotify()
         {
             PlayerPrefs.Save();
+            OnSettingsChanged?.Invoke();
+        }
+
+        // Sliders disparam por tick no arraste: notifica sempre (preview), mas persiste
+        // com throttle de ~250ms para o ajuste não se perder em crash/kill após o menu.
+        private static void NotifyCrosshairChanged()
+        {
+            float now = Time.unscaledTime;
+            if (now >= _nextCrosshairSaveAt)
+            {
+                PlayerPrefs.Save();
+                _nextCrosshairSaveAt = now + .25f;
+            }
             OnSettingsChanged?.Invoke();
         }
 

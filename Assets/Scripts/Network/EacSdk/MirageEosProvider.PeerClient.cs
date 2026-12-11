@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using Epic.OnlineServices;
 using Epic.OnlineServices.AntiCheatCommon;
+using UnityEngine;
 using Client = Epic.OnlineServices.AntiCheatClient;
 using Connect = Epic.OnlineServices.Connect;
 
@@ -19,6 +20,9 @@ namespace CS2Prototype.Network.EacSdk
 
         private bool BindPeerNotifications()
         {
+            // Idempotent: drop any previous registrations first so a re-bind
+            // without Stop cannot leak ids or duplicate every callback.
+            RemovePeerNotifyRegistrations();
             var send = new Client.AddNotifyMessageToPeerOptions();
             _peerSendId = _client.AddNotifyMessageToPeer(ref send, null, (ref OnMessageToClientCallbackInfo message) =>
             {
@@ -65,7 +69,7 @@ namespace CS2Prototype.Network.EacSdk
             var user = ProductUserId.FromString(productUserId);
             if (user == null || !user.IsValid()) return false;
             var handle = new IntPtr(++_nextHandle);
-            var pending = new Peer { ConnectionId = connectionId, ProductUserId = productUserId, Handle = handle };
+            var pending = new Peer { ConnectionId = connectionId, ProductUserId = productUserId, Handle = handle, PendingSince = Time.realtimeSinceStartupAsDouble };
             _clientHandles.Add(connectionId, handle);
             _clientPeers.Add(handle, pending);
             var options = new Connect.VerifyIdTokenOptions
@@ -99,6 +103,8 @@ namespace CS2Prototype.Network.EacSdk
                     return;
                 }
                 pending.Registered = true;
+                // New pending phase (peer remote auth); Update sweeps it if stuck.
+                pending.PendingSince = Time.realtimeSinceStartupAsDouble;
                 foreach (var payload in pending.Buffered)
                 {
                     if (!_clientPeers.ContainsKey(handle) || !SubmitPeerPayload(handle, payload)) return;
@@ -118,7 +124,10 @@ namespace CS2Prototype.Network.EacSdk
             if (peer.Registered) return SubmitPeerPayload(handle, data);
             if (peer.Buffered.Count >= MaxBufferedMessages)
             {
-                RejectRelayPeer(connectionId);
+                // Reject only an expired pending verification; a merely slow one
+                // drops the excess message instead of losing the whole peer.
+                if (Time.realtimeSinceStartupAsDouble - peer.PendingSince >= VerifyIdTokenTimeoutSeconds)
+                    RejectRelayPeer(connectionId);
                 return false;
             }
             peer.Buffered.Add((byte[])data.Clone());
@@ -135,25 +144,33 @@ namespace CS2Prototype.Network.EacSdk
 
         private void RejectRelayPeer(string connectionId)
         {
+            // Removal is the single notification point (see RemoveRelayPeer):
+            // verified peers get PeerVerified(false) exactly once, never-verified
+            // or unknown peers get no spurious false.
             RemoveRelayPeer(connectionId);
-            PeerVerified?.Invoke(connectionId, false);
         }
 
         internal void RemoveRelayPeer(string connectionId)
         {
-            if (!_clientHandles.TryGetValue(connectionId, out var handle)) return;
+            if (string.IsNullOrEmpty(connectionId) || !_clientHandles.TryGetValue(connectionId, out var handle)) return;
             _clientHandles.Remove(connectionId);
             if (!_clientPeers.TryGetValue(handle, out var peer)) return;
             _clientPeers.Remove(handle);
+            bool wasVerified = peer.Verified;
             if (peer.Registered)
             {
                 var options = new Client.UnregisterPeerOptions { PeerHandle = handle };
                 _client.UnregisterPeer(ref options);
             }
+            if (wasVerified) PeerVerified?.Invoke(connectionId, false);
         }
 
         private void ClearClientPeers(bool active)
         {
+            var verified = new List<string>();
+            foreach (var peer in _clientPeers.Values)
+                if (peer.Verified) verified.Add(peer.ConnectionId);
+
             if (active)
                 foreach (var entry in new List<KeyValuePair<IntPtr, Peer>>(_clientPeers))
                     if (entry.Value.Registered)
@@ -163,10 +180,50 @@ namespace CS2Prototype.Network.EacSdk
                     }
             _clientPeers.Clear();
             _clientHandles.Clear();
+            RemovePeerNotifyRegistrations();
+            foreach (string connectionId in verified) PeerVerified?.Invoke(connectionId, false);
+        }
+
+        private void RemovePeerNotifyRegistrations()
+        {
+            if (_client == null)
+            {
+                _peerSendId = _peerAuthId = _peerActionId = 0;
+                return;
+            }
             if (_peerSendId != 0) _client.RemoveNotifyMessageToPeer(_peerSendId);
             if (_peerAuthId != 0) _client.RemoveNotifyPeerAuthStatusChanged(_peerAuthId);
             if (_peerActionId != 0) _client.RemoveNotifyPeerActionRequired(_peerActionId);
             _peerSendId = _peerAuthId = _peerActionId = 0;
+        }
+
+        // Expires pending peers (server VerifyIdToken/remote-auth and client
+        // relay VerifyIdToken/peer-auth) whose callback never completed, freeing
+        // their slots/keys. Never-verified peers expire silently; a peer that was
+        // verified cannot be pending, so no verified notification is owed here.
+        private void SweepExpiredPeers()
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+
+            if (_byConnection.Count > 0)
+            {
+                var expired = new List<string>();
+                foreach (var peer in _byConnection.Values)
+                    if (!peer.Verified && peer.PendingSince > 0 &&
+                        now - peer.PendingSince >= VerifyIdTokenTimeoutSeconds)
+                        expired.Add(peer.ConnectionId);
+                foreach (string connectionId in expired) UnregisterPeer(connectionId);
+            }
+
+            if (_clientPeers.Count > 0)
+            {
+                var expired = new List<string>();
+                foreach (var peer in _clientPeers.Values)
+                    if (!peer.Verified && peer.PendingSince > 0 &&
+                        now - peer.PendingSince >= VerifyIdTokenTimeoutSeconds)
+                        expired.Add(peer.ConnectionId);
+                foreach (string connectionId in expired) RemoveRelayPeer(connectionId);
+            }
         }
     }
 }

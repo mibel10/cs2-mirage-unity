@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Net;
 using CS2Prototype.Combat;
 using CS2Prototype.Core;
+using CS2Prototype.Weapons;
 using UnityEngine;
 
 namespace CS2Prototype.Multiplayer
@@ -14,6 +15,7 @@ namespace CS2Prototype.Multiplayer
             internal PeerInfo Owner;
             internal int LastSequence;
             internal double NextAt;
+            internal int ConsumedShot;
         }
 
         private readonly Dictionary<int, SmokeIntent> _smokeIntentByPeer = new();
@@ -106,6 +108,16 @@ namespace CS2Prototype.Multiplayer
             var match = FindFirstObjectByType<GameManager>();
             if (match == null || !match.IsUtilityRoundLive(round) ||
                 !SmokeAimMatchesYaw(aim, actor.SmokeShotPoseYaw, out aim)) return true;
+            // Proof of fire: a smoke hole is a real world effect, so it must be
+            // paid for with a host-confirmed shot. AcceptRoomShot already
+            // consumed one magazine round host-side (none left, no effect);
+            // bind each accepted request to that shot exactly once.
+            if (!HasRoomRuntime || !_roomActors.TryGetValue(peerId, out var authority) ||
+                !authority.State.Alive || authority.State.round != round ||
+                authority.State.weapon == (int)WeaponId.Knife || authority.LastShot <= 0 ||
+                authority.LastShot == track.ConsumedShot ||
+                now - authority.LastShotAt > 1d || authority.LastShotAt - now > .25d) return true;
+            track.ConsumedShot = authority.LastShot;
             // Peer position comes from the admission gate and accepted movement, not the shot packet.
             Vector3 origin = peer.lastValidPos + Vector3.up * (actor.SmokeShotPoseCrouched ? 1.00f : 1.55f);
             BroadcastSmokeTrace(round, origin, aim, SmokeShotMaxTravel, actor.transform);

@@ -37,6 +37,7 @@ namespace CS2Prototype.Network.UGS.Sessions
     public sealed class UgsSessionBrowserEntryDto
     {
         public string SessionId { get; set; } = string.Empty;
+        public string Code { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
         public string HostId { get; set; } = string.Empty;
         public string QuickPlayInvite { get; set; } = string.Empty;
@@ -130,7 +131,13 @@ namespace CS2Prototype.Network.UGS.Sessions
                         partial = true;
                         break;
                     }
-                    if (result?.Sessions == null) break;
+                    if (result?.Sessions == null)
+                    {
+                        if (page == 0 && mapped.Count == 0)
+                            return UgsSessionBrowserResult.Failed("Session query returned no result.");
+                        partial = true;
+                        break;
+                    }
                     foreach (var session in result.Sessions)
                     {
                         if (mapped.Count >= maxResults) break;
@@ -187,6 +194,7 @@ namespace CS2Prototype.Network.UGS.Sessions
             var dto = new UgsSessionBrowserEntryDto
             {
                 SessionId = session.Id ?? string.Empty,
+                Code = GetMemberValue(session, "Code") as string ?? string.Empty,
                 Name = session.Name ?? string.Empty,
                 HostId = session.HostId ?? string.Empty,
                 MaxPlayers = maxPlayers,

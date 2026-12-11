@@ -38,6 +38,9 @@ namespace CS2Prototype.Network.UGS.Sessions
         private readonly UgsQoSService _qosService = new UgsQoSService();
 
         private CancellationTokenSource _pollCts;
+        private bool _pollLoopRunning;
+        private int _joinGeneration;
+        private readonly Dictionary<string, string> _sessionCodesById = new Dictionary<string, string>(StringComparer.Ordinal);
         private UgsMatchmakerAssignment _pendingAssignment;
         private int _searchEpoch;
         private string _activeQueueId = string.Empty;
@@ -64,6 +67,23 @@ namespace CS2Prototype.Network.UGS.Sessions
         {
             UnsubscribeUiEvents();
             CancelPolling();
+            _ = CancelTicketIfAnyAsync();
+        }
+
+        private async Task CancelTicketIfAnyAsync()
+        {
+            string ticketId = _matchmakerService.CurrentTicketId;
+            if (string.IsNullOrWhiteSpace(ticketId))
+                return;
+
+            try
+            {
+                await _matchmakerService.CancelTicketAsync(ticketId);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[UgsLobbyFlowCoordinator] Ticket cancel on disable failed: {ex.Message}");
+            }
         }
 
         private void OnDestroy()
@@ -71,6 +91,7 @@ namespace CS2Prototype.Network.UGS.Sessions
             if (Instance == this)
                 Instance = null;
             CancelPolling();
+            _authService.UnsubscribeFromAuthEvents();
         }
 
         private void ResolveReferences()
@@ -155,10 +176,13 @@ namespace CS2Prototype.Network.UGS.Sessions
                 return;
             }
 
+            _sessionCodesById.Clear();
             var dtos = new List<UgsSessionBrowserRoomDto>(result.Sessions.Count);
             for (int i = 0; i < result.Sessions.Count; i++)
             {
                 UgsSessionBrowserEntryDto s = result.Sessions[i];
+                if (!string.IsNullOrWhiteSpace(s.SessionId) && !string.IsNullOrWhiteSpace(s.Code))
+                    _sessionCodesById[s.SessionId] = s.Code;
                 dtos.Add(new UgsSessionBrowserRoomDto
                 {
                     SessionId = s.SessionId,
@@ -187,6 +211,13 @@ namespace CS2Prototype.Network.UGS.Sessions
             if (room.IsLocked && joinRoomPanelController != null)
             {
                 joinRoomPanelController.gameObject.SetActive(true);
+                joinRoomPanelController.Open();
+                if (!string.IsNullOrWhiteSpace(room.SessionId) &&
+                    _sessionCodesById.TryGetValue(room.SessionId, out string code) &&
+                    !string.IsNullOrWhiteSpace(code))
+                {
+                    joinRoomPanelController.SetJoinCode(code);
+                }
                 return;
             }
 
@@ -195,7 +226,21 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         private async Task JoinPublicRoomAsync(UgsSessionBrowserRoomDto room)
         {
+            int generation = ++_joinGeneration;
             UgsSessionJoinResult result = await _joinService.JoinBySessionIdAsync(room.SessionId);
+            if (generation != _joinGeneration)
+            {
+                // A newer room selection superseded this join; leave the orphaned session.
+#if UNITY_SERVICES_MULTIPLAYER
+                if (result != null && result.Success && result.Session != null)
+                {
+                    try { await result.Session.LeaveAsync(); }
+                    catch (Exception ex) { Debug.LogWarning($"[UgsLobbyFlowCoordinator] Failed to leave superseded session: {ex.Message}"); }
+                }
+#endif
+                return;
+            }
+
             if (result != null && result.Success)
             {
 #if UNITY_SERVICES_MULTIPLAYER
@@ -227,7 +272,7 @@ namespace CS2Prototype.Network.UGS.Sessions
                 matchmakingPanelController?.SetFailed("No modo EAC, use uma sala protegida por código Relay.");
                 return;
             }
-            if (_pollCts != null || _matchmakerService.HasActiveTicket) return;
+            if (_pollLoopRunning || _pendingAssignment != null || _matchmakerService.HasActiveTicket) return;
             int epoch = ++_searchEpoch;
             _pollCts = new CancellationTokenSource();
             var token = _pollCts.Token;
@@ -261,7 +306,7 @@ namespace CS2Prototype.Network.UGS.Sessions
             UgsMatchmakerTicketResult ticket = await _matchmakerService.CreateTicketAsync(_activeQueueId, _authService.PlayerId, attributes);
             if (epoch != _searchEpoch)
             {
-                if (ticket?.Success == true) await _matchmakerService.CancelTicketAsync();
+                if (ticket?.Success == true) await _matchmakerService.CancelTicketAsync(ticket.TicketId);
                 return;
             }
             if (ticket == null || !ticket.Success)
@@ -281,7 +326,12 @@ namespace CS2Prototype.Network.UGS.Sessions
             CancelPolling();
             _pendingAssignment = null;
             matchFoundPanelController?.Hide();
-            if (_matchmakerService.HasActiveTicket)
+            // Cancel by ticket id even in Found state (HasActiveTicket is false there):
+            // declining a found match must still delete the remote ticket.
+            string ticketId = _matchmakerService.CurrentTicketId;
+            if (!string.IsNullOrWhiteSpace(ticketId))
+                await _matchmakerService.CancelTicketAsync(ticketId);
+            else if (_matchmakerService.HasActiveTicket)
                 await _matchmakerService.CancelTicketAsync();
 
             matchmakingBridge?.CancelMatchmaking("Cancelled by player.");
@@ -289,18 +339,40 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         private async Task PollTicketLoopAsync(string ticketId, CancellationToken ct)
         {
+            _pollLoopRunning = true;
+            int consecutiveFailures = 0;
+            int delayMs = 2000;
             while (!ct.IsCancellationRequested)
             {
-                try { await Task.Delay(2000, ct); }
-                catch (OperationCanceledException) { return; }
+                try { await Task.Delay(delayMs, ct); }
+                catch (OperationCanceledException) { break; }
 
                 UgsMatchmakerTicketStatusResult status = await _matchmakerService.GetTicketStatusAsync(ticketId);
-                if (ct.IsCancellationRequested) return;
+                if (ct.IsCancellationRequested) break;
                 if (status == null || !status.Success)
+                {
+                    consecutiveFailures++;
+                    if (consecutiveFailures >= 5)
+                    {
+                        const string message = "A busca perdeu a conexão com a fila. Tente novamente.";
+                        matchmakingPanelController?.SetFailed(message);
+                        matchmakingBridge?.CancelMatchmaking(message);
+                        CancelPolling();
+                        break;
+                    }
+
+                    delayMs = Math.Min(15000, 2000 * (1 << consecutiveFailures));
                     continue;
+                }
+
+                consecutiveFailures = 0;
+                delayMs = 2000;
 
                 if (status.Status == UgsMatchmakerTicketStatus.Found && status.Assignment != null)
                 {
+                    // Polling stops, but _pollCts stays alive for the accept countdown;
+                    // _pendingAssignment blocks a new search until accept/decline.
+                    _pollLoopRunning = false;
                     _pendingAssignment = status.Assignment;
                     if (matchFoundPanelController != null)
                     {
@@ -316,16 +388,23 @@ namespace CS2Prototype.Network.UGS.Sessions
                     return;
                 }
 
-                if (status.Status == UgsMatchmakerTicketStatus.Failed || status.Status == UgsMatchmakerTicketStatus.Timeout)
+                if (status.Status == UgsMatchmakerTicketStatus.Failed ||
+                    status.Status == UgsMatchmakerTicketStatus.Timeout ||
+                    status.Status == UgsMatchmakerTicketStatus.Lost)
                 {
                     string message = status.Status == UgsMatchmakerTicketStatus.Timeout
-                        ? "A busca expirou sem encontrar uma partida." : "A fila não pôde concluir a busca.";
+                        ? "A busca expirou sem encontrar uma partida."
+                        : status.Status == UgsMatchmakerTicketStatus.Lost
+                            ? "A busca foi perdida. Tente novamente."
+                            : "A fila não pôde concluir a busca.";
                     matchmakingPanelController?.SetFailed(message);
                     matchmakingBridge?.CancelMatchmaking(message);
                     CancelPolling();
-                    return;
+                    break;
                 }
             }
+
+            _pollLoopRunning = false;
         }
 
         private async void HandleMatchAccepted()
@@ -360,6 +439,14 @@ namespace CS2Prototype.Network.UGS.Sessions
                 await CancelMatchmakingAsync();
             }
             catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[UgsLobbyFlowCoordinator] Match accept failed: {ex.Message}");
+                _pendingAssignment = null;
+                matchFoundPanelController?.Hide();
+                await CancelMatchmakingAsync();
+                matchmakingPanelController?.SetFailed("Não foi possível confirmar a entrada. Tente uma nova busca.");
+            }
         }
 
         private void HandleMatchDeclined()

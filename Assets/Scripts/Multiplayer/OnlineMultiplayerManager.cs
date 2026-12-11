@@ -129,6 +129,7 @@ namespace CS2Prototype.Multiplayer
         private float _stateSendTimer;
         private float _pingTimer;
         private long _lastHostPongTicks; // direct dedicated TLS path
+        private double _lastDispatchErrorAt;
 
         private PlayerMovement _playerMovement;
         private HealthSystem _playerHealth;
@@ -377,6 +378,7 @@ namespace CS2Prototype.Multiplayer
             RemotePlayers.Clear();
 
             while (_incomingPackets.TryDequeue(out _)) { }
+            while (_mainThreadActions.TryDequeue(out _)) { }
         }
 
         private void FailConnection(int gen, string message)
@@ -475,7 +477,8 @@ namespace CS2Prototype.Multiplayer
         {
             while (_mainThreadActions.TryDequeue(out Action act))
             {
-                act?.Invoke();
+                try { act?.Invoke(); }
+                catch (Exception ex) { LogDispatchError(ex); }
             }
 
             TickOpenRelayBridge();
@@ -486,10 +489,12 @@ namespace CS2Prototype.Multiplayer
             if (_matchRelay == null) TickProtection();
             if (!_running) return;
 
-            while (_incomingPackets.TryDequeue(out IncomingPacket pkt))
+            int packetBudget = 256;
+            while (packetBudget-- > 0 && _incomingPackets.TryDequeue(out IncomingPacket pkt))
             {
                 if (pkt.generation != _sessionGeneration) continue;
-                ProcessPacket(pkt.sender, pkt.payload);
+                try { ProcessPacket(pkt.sender, pkt.payload); }
+                catch (Exception ex) { LogDispatchError(ex); }
                 if (!_running) return;
             }
 
@@ -712,28 +717,38 @@ namespace CS2Prototype.Multiplayer
             BroadcastReliableFromHost(msg, -1);
         }
 
+        private void LogDispatchError(Exception ex)
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _lastDispatchErrorAt < 1d) return;
+            _lastDispatchErrorAt = now;
+            Debug.LogWarning("[OnlineMultiplayerManager] Pacote/ação descartado após erro: " + ex.Message);
+        }
+
         // ---- Packet Processing (Main Thread) ----
 
         private bool AdmitPeer(IPEndPoint sender, string pName, string pTeam, string welcomeSuffix = "",
             bool openTicket = false, PeerInfo reservedOpenPeer = null)
         {
             int assignedId;
+            bool alreadyAdmitted = false;
             List<PeerInfo> existingPeers = new List<PeerInfo>();
             lock (_netLock)
             {
-                if (_roomRules == null || _hostPeers.Count + _openReservations.Count + (IsDedicatedServer ? 0 : 1) >= _roomRules.Capacity)
-                {
-                    SendReliableToEndpoint(sender, "REJECT|A sala está cheia (máx. 10 jogadores).");
-                    return false;
-                }
-
                 string epKey = sender.ToString();
                 if (_endpointToPeerId.TryGetValue(epKey, out int existingId))
                 {
                     assignedId = existingId;
+                    alreadyAdmitted = true;
                 }
                 else
                 {
+                    if (_roomRules == null || _hostPeers.Count + _openReservations.Count + (IsDedicatedServer ? 0 : 1) >= _roomRules.Capacity)
+                    {
+                        SendReliableToEndpoint(sender, "REJECT|A sala está cheia (máx. 10 jogadores).");
+                        return false;
+                    }
+
                     assignedId = reservedOpenPeer != null ? reservedOpenPeer.peerId : _nextPeerId++;
                     _roomActors.TryGetValue(assignedId, out var reservedActor);
                     var actor = AddRoomActor(assignedId, pName, pTeam, reservedActor);
@@ -756,11 +771,23 @@ namespace CS2Prototype.Multiplayer
 
             }
 
+            if (alreadyAdmitted)
+            {
+                // HELLO repetido de endpoint já admitido: identidade é a do ator existente,
+                // nunca a do pacote; sem broadcast JOIN, PublishActor ou snapshot.
+                if (!_roomActors.TryGetValue(assignedId, out var existingActor)) return false;
+                SendReliableToEndpoint(sender, $"WELCOME|{assignedId}|{Sanitize(LocalPlayerName)}|{LocalTeam}|{Sanitize(CurrentMapId)}");
+                SendReliableToEndpoint(sender, RulesPacket);
+                SendReliableToEndpoint(sender, $"ROOM_SEAT|{existingActor.State.team}|{existingActor.State.slot}");
+                return true;
+            }
+            if (!_roomActors.TryGetValue(assignedId, out var admittedActor)) return false;
+
             // Welcome new peer and send existing roster + active mapId
             if (openTicket) welcomeSuffix = IssueOpenTicket(assignedId, reservedOpenPeer != null);
             SendReliableToEndpoint(sender, $"WELCOME|{assignedId}|{Sanitize(LocalPlayerName)}|{LocalTeam}|{Sanitize(CurrentMapId)}{welcomeSuffix}");
             SendReliableToEndpoint(sender, RulesPacket);
-            SendReliableToEndpoint(sender, $"ROOM_SEAT|{pTeam}|{_roomActors[assignedId].State.slot}");
+            SendReliableToEndpoint(sender, $"ROOM_SEAT|{pTeam}|{admittedActor.State.slot}");
             for (int i = 0; i < existingPeers.Count; i++)
             {
                 PeerInfo ex = existingPeers[i];
@@ -776,7 +803,7 @@ namespace CS2Prototype.Multiplayer
             }
             else HandleJoinLocal(assignedId, pName, pTeam);
             _offerTimes.Remove(sender.ToString());
-            PublishActor(_roomActors[assignedId]);
+            PublishActor(admittedActor);
             SendRoomSnapshot(sender);
             return true;
         }
@@ -804,6 +831,7 @@ namespace CS2Prototype.Multiplayer
                 case "HELLO":
                     if (IsHost && p.Length >= 4)
                     {
+                        if (!_roomRate.TryConsume(sender.ToString(), "hello").Allowed) return;
                         string reqCode = p[1].Trim().ToUpperInvariant();
                         string pName = Sanitize(p[2]);
                         string pTeam = p[3] == "T" ? "T" : "CT";
@@ -869,14 +897,18 @@ namespace CS2Prototype.Multiplayer
                     break;
 
                 case "JOIN":
-                    if (p.Length >= 4 && int.TryParse(p[1], out int jId) && jId != LocalPeerId)
+                    // Só o host anuncia entradas/saídas; JOIN/LEAVE originado por cliente é ignorado.
+                    if (IsHost || _hostEndPoint == null || !sender.Equals(_hostEndPoint)) break;
+                    if (p.Length >= 4 && int.TryParse(p[1], out int jId) && jId >= 1 && jId != LocalPeerId &&
+                        p[2].Length <= 48 && (p[3] == "CT" || p[3] == "T"))
                     {
-                        HandleJoinLocal(jId, p[2], p[3]);
+                        HandleJoinLocal(jId, Sanitize(p[2]), p[3]);
                     }
                     break;
 
                 case "LEAVE":
-                    if (int.TryParse(p[1], out int lId))
+                    if (IsHost || _hostEndPoint == null || !sender.Equals(_hostEndPoint)) break;
+                    if (p.Length >= 2 && int.TryParse(p[1], out int lId) && lId != LocalPeerId)
                     {
                         HandleLeaveLocal(lId);
                     }
@@ -1087,8 +1119,10 @@ namespace CS2Prototype.Multiplayer
                 case "BOMB_DEFUSE_REQ":
                     if (IsHost && p.Length >= 3)
                     {
-                        int defId = ParseI(p[1]);
-                        string defName = p[2];
+                        int defId = GetPeerIdByEndpoint(sender);
+                        if (defId <= 1) break;
+                        string defName = Sanitize(p[2]);
+                        if (defName.Length > 48) defName = defName.Substring(0, 48);
                         OnBombDefuseRequested?.Invoke(defId, defName);
                     }
                     break;

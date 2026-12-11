@@ -39,7 +39,7 @@ namespace CS2Prototype.Network.UGS.Core
             _expectedRelayProductUser = VerifiedRelayProductUser;
             // Keep the host's Unity Relay allocation and its local EOS session alive.
             ResetProtectedRemote(id);
-            ProtectedGuestSuspended?.Invoke();
+            SafeInvoke(() => ProtectedGuestSuspended?.Invoke(), "ProtectedGuestSuspended");
             return true;
 #else
             return false;

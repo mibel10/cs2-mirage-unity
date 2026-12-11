@@ -183,6 +183,20 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 return Task.FromResult(UgsBackfillOperationResult.Fail("MaxPlayerCount must be greater than zero."));
             }
 
+            // No real UGS Matchmaker backfill call is wired in this service, so an open
+            // slot must never be reported as an active remote ticket. Fail explicitly
+            // instead of returning a locally invented "Active" ticket.
+            if (normalized.CurrentPlayerCount < normalized.MaxPlayerCount)
+            {
+                string unavailable = IsMatchmakerAvailable
+                    ? "UGS Matchmaker backfill is not wired in UgsBackfillService; no remote backfill ticket was created."
+                    : "Unity Matchmaker package is not available; no remote backfill ticket was created.";
+                Debug.LogWarning($"[UgsBackfillService] {unavailable} matchId='{normalized.MatchId}'.");
+                try { TicketFailed?.Invoke(normalized.MatchId, unavailable); }
+                catch (Exception ex) { Debug.LogWarning($"[UgsBackfillService] TicketFailed handler failed: {ex.Message}"); }
+                return Task.FromResult(UgsBackfillOperationResult.Fail(unavailable));
+            }
+
             UgsBackfillTicket snapshot;
             string failureMessage = null;
             lock (_lock)
@@ -241,11 +255,13 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 failureMessage = snapshot.LastError;
             }
 
-            TicketChanged?.Invoke(snapshot.Clone());
+            try { TicketChanged?.Invoke(snapshot.Clone()); }
+            catch (Exception ex) { Debug.LogWarning($"[UgsBackfillService] TicketChanged handler failed: {ex.Message}"); }
 
             if (!string.IsNullOrEmpty(failureMessage))
             {
-                TicketFailed?.Invoke(snapshot.MatchId, failureMessage);
+                try { TicketFailed?.Invoke(snapshot.MatchId, failureMessage); }
+                catch (Exception ex) { Debug.LogWarning($"[UgsBackfillService] TicketFailed handler failed: {ex.Message}"); }
             }
 
             LogVerbose($"Backfill ticket {(snapshot.Status == UgsBackfillTicketStatus.Closed ? "closed" : "active")} for match '{snapshot.MatchId}' ({snapshot.CurrentPlayerCount}/{snapshot.MaxPlayerCount}, mode={snapshot.GameMode}, map={snapshot.MapId}).");
@@ -332,7 +348,8 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 snapshot = ticket.Clone();
             }
 
-            TicketChanged?.Invoke(snapshot.Clone());
+            try { TicketChanged?.Invoke(snapshot.Clone()); }
+            catch (Exception ex) { Debug.LogWarning($"[UgsBackfillService] TicketChanged handler failed: {ex.Message}"); }
             LogVerbose($"Backfill ticket closed for match '{normalizedMatchId}'. Reason={reason ?? "unspecified"}.");
             return Task.FromResult(UgsBackfillOperationResult.Ok(snapshot));
         }
@@ -367,7 +384,8 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 removed.LastUpdatedUtc = DateTime.UtcNow;
             }
 
-            TicketChanged?.Invoke(removed.Clone());
+            try { TicketChanged?.Invoke(removed.Clone()); }
+            catch (Exception ex) { Debug.LogWarning($"[UgsBackfillService] TicketChanged handler failed: {ex.Message}"); }
             LogVerbose($"Backfill ticket removed for match '{normalizedMatchId}'.");
             return Task.FromResult(UgsBackfillOperationResult.Ok(removed));
         }

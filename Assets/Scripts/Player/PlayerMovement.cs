@@ -209,12 +209,12 @@ namespace CS2Prototype.Player
 
         public void SetSensitivityMultiplier(float mult)
         {
-            _sensitivityMultiplier = Mathf.Clamp(mult, 0.1f, 2f);
+            _sensitivityMultiplier = float.IsNaN(mult) || float.IsInfinity(mult) ? 1f : Mathf.Clamp(mult, 0.1f, 2f);
         }
 
         public void SetWeaponSpeedMultiplier(float mult)
         {
-            _weaponSpeedMultiplier = Mathf.Clamp(mult, 0.6f, 1.35f);
+            _weaponSpeedMultiplier = float.IsNaN(mult) || float.IsInfinity(mult) ? 1f : Mathf.Clamp(mult, 0.6f, 1.35f);
         }
 
         public void SetMovementFrozen(bool frozen)
@@ -299,6 +299,27 @@ namespace CS2Prototype.Player
             _tagStartMultiplier = 1f;
             _strideDistance = 0f;
             _landingDip = 0f;
+            IsCrouching = IsWalking = false;
+            lastHitCaliberPower = 1f;
+            _currentSurface = SurfaceType.Concrete;
+            _surfaceFrictionMultiplier = 1f;
+            if (_cc != null)
+            {
+                if (Mathf.Abs(_cc.height - standingHeight) > .001f)
+                {
+                    _cc.height = standingHeight;
+                    Vector3 center = _cc.center;
+                    center.y = _capsuleFootOffset + _cc.height * .5f;
+                    _cc.center = center;
+                }
+            }
+            if (cameraTransform != null)
+            {
+                Vector3 camPos = cameraTransform.localPosition;
+                camPos.y = standingCamY;
+                cameraTransform.localPosition = camPos;
+                cameraTransform.localRotation = Quaternion.identity;
+            }
             if (_cc != null) _cc.enabled = true;
         }
 

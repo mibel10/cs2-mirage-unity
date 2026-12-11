@@ -15,6 +15,8 @@ namespace CS2Prototype.Core
         private float _nextObjectivePulse, _nextPlantCommit, _localDefusePrediction, _nextDefusePublish;
         private int _objectiveBeat = -1, _hostDefuserPeer, _serverCompletedDefuser;
         private bool _wasPublishingDefuse;
+        // Offline only: true while the local hold (token 0) owns the bomb timer.
+        private bool _localDefuseOwnsBomb;
 
         private bool CanInteractWithBomb()
         {
@@ -57,6 +59,8 @@ namespace CS2Prototype.Core
                 _localDefuseHeld = holding;
                 _localDefusePrediction = BombInteractionRules.Advance(_localDefusePrediction,holding,Time.deltaTime,BombInteractionRules.DefuseSeconds);
                 UpdateLocalObjective(holding,false,_plantedBomb.siteName,_localDefusePrediction);
+                if (holding && !_plantedBomb.IsDefusing) _localDefuseOwnsBomb = true;
+                else if (!holding) _localDefuseOwnsBomb = false;
                 if (!IsOnlineMatch) _plantedBomb.UpdateDefuse(holding,Time.deltaTime);
                 float progress = IsOnlineMatch ? Mathf.Min(.99f,Mathf.Max(_plantedBomb.DefuseProgress,_localDefusePrediction)) : _plantedBomb.DefuseProgress;
                 float seconds = (1-progress)*BombInteractionRules.DefuseSeconds;
@@ -85,7 +89,7 @@ namespace CS2Prototype.Core
             }
             else
             {
-                HandleBombPlanted(_playerMovement.transform.position,site);
+                HandleBombPlanted(_playerMovement.transform.position,site,true);
                 _playerPlantProgress=0;
                 StopLocalObjective();
                 _hud?.SetDefuseProgress(false,0);

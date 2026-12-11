@@ -26,6 +26,7 @@ namespace CS2Prototype.Network.UGS.Sessions
         private readonly UgsAuthService _auth = new UgsAuthService();
         private MainMenuController _menu;
         private OnlineMultiplayerManager _net;
+        private OnlineMultiplayerManager _subscribedNet;
         private Button _button;
         private Text _label;
         private int _epoch;
@@ -180,8 +181,9 @@ namespace CS2Prototype.Network.UGS.Sessions
                 string map = FindFirstObjectByType<GameManager>()?.ActiveMap?.mapId ?? "mirage";
                 _net.StartHostAsync(_menu.GetOnlinePlayerName(), _menu.GetSelectedOnlineTeam(), map);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                Debug.LogWarning($"[MirageQuickPlay] Search failed: {ex}");
                 if (Current(epoch)) Cancel(true, "Não foi possível concluir a busca de partida rápida.");
             }
 #else
@@ -223,8 +225,9 @@ namespace CS2Prototype.Network.UGS.Sessions
                 _expires = Time.unscaledTime + DiscoveryLifetime;
                 Status("Sala rápida disponível. Aguardando outro jogador…");
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                Debug.LogWarning($"[MirageQuickPlay] Directory advertisement failed: {ex}");
                 if (Current(epoch)) Cancel(false, "A sala abriu por código, mas não entrou na busca pública.");
             }
 #else
@@ -234,6 +237,9 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         private void AttachNetEvents()
         {
+            DetachNetEvents();
+            if (_net == null) return;
+            _subscribedNet = _net;
             _net.OnHostReady += OnHostReady;
             _net.OnClientJoined += OnJoined;
             _net.OnPeerJoined += OnPeerJoined;
@@ -242,11 +248,12 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         private void DetachNetEvents()
         {
-            if (_net == null) return;
-            _net.OnHostReady -= OnHostReady;
-            _net.OnClientJoined -= OnJoined;
-            _net.OnPeerJoined -= OnPeerJoined;
-            _net.OnConnectionFailed -= OnFailure;
+            if (_subscribedNet == null) return;
+            _subscribedNet.OnHostReady -= OnHostReady;
+            _subscribedNet.OnClientJoined -= OnJoined;
+            _subscribedNet.OnPeerJoined -= OnPeerJoined;
+            _subscribedNet.OnConnectionFailed -= OnFailure;
+            _subscribedNet = null;
         }
 
         private void OnPeerJoined(int peerId, string name, string team)
@@ -283,10 +290,17 @@ namespace CS2Prototype.Network.UGS.Sessions
         private static async Task LeaveQuietly(ISession session)
         {
             try { await session.LeaveAsync(); }
-            catch (Exception) { /* The directory entry is bounded by its freshness deadline. */ }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MirageQuickPlay] Failed to leave directory session {session.Id}: {ex.Message}");
+            }
         }
 #endif
 
-        private void OnDestroy() => Cancel(false, null);
+        private void OnDestroy()
+        {
+            Cancel(false, null);
+            _auth.UnsubscribeFromAuthEvents();
+        }
     }
 }

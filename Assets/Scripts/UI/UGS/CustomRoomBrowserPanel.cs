@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using CS2Prototype.Multiplayer;
 using CS2Prototype.Core;
 using UnityEngine;
@@ -29,8 +30,10 @@ namespace CS2Prototype.UI.UGS
         private bool _visiblePublicly = true;
         private RoomPreset _preset = RoomPreset.Competitive;
         private int _visibleGeneration, _pageIndex;
+        private int _queryAttempt;
         private double _queryCooldown;
         private bool _queryRunning, _ownsAttempt;
+        private const int QueryTimeoutMilliseconds = 10000;
 
         internal static CustomRoomBrowserPanel Mount(Transform parent, Font font, Func<string> name,
             Func<string> team, Func<string> mapId, Func<string> mapName, Action<Button> chooseMap)
@@ -64,6 +67,8 @@ namespace CS2Prototype.UI.UGS
                 _data = null;
                 _room = null;
                 _queryCooldown = 0;
+                _queryRunning = false;
+                _queryAttempt++;
                 RefreshRows();
                 LoadPage(0);
                 _back.Select();
@@ -251,12 +256,24 @@ namespace CS2Prototype.UI.UGS
                 Time.realtimeSinceStartupAsDouble < _queryCooldown) return;
             _queryRunning = true;
             int generation = _visibleGeneration;
+            int attempt = ++_queryAttempt;
             _queryCooldown = Time.realtimeSinceStartupAsDouble + 2d;
             _status.text = "Consultando salas públicas…";
+            Task<MirageRoomDirectory.Page> queryTask = null;
             try
             {
-                MirageRoomDirectory.Page next = await MirageRoomDirectory.Query(_pageTokens[index]);
-                if (this == null || generation != _visibleGeneration || !isActiveAndEnabled) return;
+                queryTask = MirageRoomDirectory.Query(_pageTokens[index]);
+                Task completed = await Task.WhenAny(queryTask, Task.Delay(QueryTimeoutMilliseconds));
+                if (completed != queryTask)
+                {
+                    if (queryTask != null)
+                        _ = queryTask.ContinueWith(t => { Exception ignored = t.Exception; },
+                            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                    throw new TimeoutException("Room catalog query timed out.");
+                }
+
+                MirageRoomDirectory.Page next = await queryTask;
+                if (this == null || generation != _visibleGeneration || attempt != _queryAttempt || !isActiveAndEnabled) return;
                 _pageIndex = index;
                 _data = next;
                 if (_pageTokens.Count > index + 1) _pageTokens.RemoveRange(index + 1, _pageTokens.Count - index - 1);
@@ -267,17 +284,21 @@ namespace CS2Prototype.UI.UGS
             }
             catch (Exception)
             {
-                if (this != null && generation == _visibleGeneration && isActiveAndEnabled)
+                if (this != null && generation == _visibleGeneration && attempt == _queryAttempt && isActiveAndEnabled)
                     _status.text = "Catálogo indisponível. Verifique internet e Unity Lobby. Convites por código continuam separados.";
             }
             finally
             {
-                if (this != null)
+                if (this != null && attempt == _queryAttempt)
                 {
                     _queryRunning = false;
                     // If the user reopened during the superseded request, reload with the new view.
+                    // Bypass the cooldown set at the start of the superseded request.
                     if (generation != _visibleGeneration && isActiveAndEnabled && _data == null)
+                    {
+                        _queryCooldown = 0;
                         LoadPage(0);
+                    }
                 }
             }
         }

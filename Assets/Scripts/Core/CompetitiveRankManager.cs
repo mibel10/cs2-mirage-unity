@@ -162,17 +162,18 @@ namespace CS2Prototype.Core
 
         public static int ApplyAbandonPenalty(string matchId, string mapName)
         {
+            if (string.IsNullOrWhiteSpace(matchId)) return 0;
             CompetitiveProfileData p = Profile;
             NormalizeProfile(p);
-            if (!string.IsNullOrEmpty(matchId) && p.recordedMatchIds.Contains(matchId)) return 0;
-            if (!string.IsNullOrEmpty(matchId)) p.recordedMatchIds.Add(matchId);
+            if (p.recordedMatchIds.Contains(matchId)) return 0;
+            p.recordedMatchIds.Add(matchId);
 
             p.abandons++;
             int penalty = -(30 + Math.Min(60, (p.abandons - 1) * 15));
             p.mmr = Math.Max(100, p.mmr + penalty);
             p.history.Insert(0, new MatchHistoryRecord
             {
-                matchId = matchId ?? Guid.NewGuid().ToString("N"),
+                matchId = matchId,
                 timestampUtc = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm"),
                 mapName = mapName,
                 result = "ABANDON",

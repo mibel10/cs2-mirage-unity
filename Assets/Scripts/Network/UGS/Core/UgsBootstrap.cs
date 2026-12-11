@@ -77,6 +77,15 @@ namespace CS2Prototype.Network.UGS.Core
             if (Instance == this)
             {
                 Instance = null;
+                // Static state/events must not outlive the singleton: stale subscribers and a stale
+                // Initialized state would make later InitializeAsync calls no-op without initializing.
+                OnInitialized = null;
+                OnInitializationFailed = null;
+                OnStateChanged = null;
+                _initializationTask = null;
+                State = UgsInitializationState.NotInitialized;
+                LastError = string.Empty;
+                ActiveConfig = UgsConfig.CreateDefault();
             }
         }
 
@@ -121,7 +130,7 @@ namespace CS2Prototype.Network.UGS.Core
                 {
                     SetState(UgsInitializationState.Initialized);
                     LogInfo("Unity Services were already initialized.");
-                    OnInitialized?.Invoke();
+                    InvokeInitializedSafely();
                     return true;
                 }
 
@@ -133,8 +142,14 @@ namespace CS2Prototype.Network.UGS.Core
                     {
                         SetState(UgsInitializationState.Initialized);
                         LogInfo("Unity Services initialization completed.");
-                        OnInitialized?.Invoke();
+                        InvokeInitializedSafely();
                         return true;
+                    }
+                    if (UnityServices.State == ServicesInitializationState.Initializing)
+                    {
+                        // Wait window exhausted while still initializing: do not start a second InitializeAsync.
+                        HandleInitializationFailure("Unity Services initialization did not complete within the wait window.", null);
+                        return false;
                     }
                 }
 
@@ -154,7 +169,7 @@ namespace CS2Prototype.Network.UGS.Core
                 {
                     SetState(UgsInitializationState.Initialized);
                     LogInfo("Unity Services initialized successfully.");
-                    OnInitialized?.Invoke();
+                    InvokeInitializedSafely();
                     return true;
                 }
 
@@ -229,16 +244,19 @@ namespace CS2Prototype.Network.UGS.Core
         private static void SyncStateFromServices()
         {
 #if UNITY_SERVICES_CORE
+            UgsInitializationState previous = State;
             switch (UnityServices.State)
             {
                 case ServicesInitializationState.Initialized:
                     SetState(UgsInitializationState.Initialized);
+                    if (previous != UgsInitializationState.Initialized)
+                        InvokeInitializedSafely();
                     break;
                 case ServicesInitializationState.Initializing:
                     SetState(UgsInitializationState.Initializing);
                     break;
                 default:
-                    if (State == UgsInitializationState.Initialized || State == UgsInitializationState.Initializing)
+                    if (State == UgsInitializationState.Initialized || State == UgsInitializationState.Initializing || State == UgsInitializationState.Failed)
                     {
                         SetState(UgsInitializationState.NotInitialized);
                     }
@@ -261,7 +279,7 @@ namespace CS2Prototype.Network.UGS.Core
                 Debug.LogError($"[UgsBootstrap] {message}");
             }
 
-            OnInitializationFailed?.Invoke(LastError);
+            InvokeInitializationFailedSafely(LastError);
         }
 
         private static void SetState(UgsInitializationState newState)
@@ -272,7 +290,36 @@ namespace CS2Prototype.Network.UGS.Core
             }
 
             State = newState;
-            OnStateChanged?.Invoke(State);
+            if (OnStateChanged == null)
+                return;
+            // Isolate each subscriber: one throwing handler must not block the others or fault initialization.
+            foreach (Action<UgsInitializationState> handler in OnStateChanged.GetInvocationList())
+            {
+                try { handler(State); }
+                catch (Exception ex) { Debug.LogException(ex); }
+            }
+        }
+
+        private static void InvokeInitializedSafely()
+        {
+            if (OnInitialized == null)
+                return;
+            foreach (Action handler in OnInitialized.GetInvocationList())
+            {
+                try { handler(); }
+                catch (Exception ex) { Debug.LogException(ex); }
+            }
+        }
+
+        private static void InvokeInitializationFailedSafely(string error)
+        {
+            if (OnInitializationFailed == null)
+                return;
+            foreach (Action<string> handler in OnInitializationFailed.GetInvocationList())
+            {
+                try { handler(error); }
+                catch (Exception ex) { Debug.LogException(ex); }
+            }
         }
 
         private static void LogInfo(string message)

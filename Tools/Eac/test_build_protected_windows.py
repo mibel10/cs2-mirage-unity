@@ -41,7 +41,7 @@ class BuildScriptTest(unittest.TestCase):
             sdk = exe.parent / "CS2Tactical_Data/Plugins/x86_64/EOSSDK-Win64-Shipping.dll"
             sdk.parent.mkdir(parents=True)
             sdk.write_bytes(b"mock SDK")
-            Path(args[-1]).write_text("mock build log")
+            Path(args[-1]).write_text("mock build log\nBuild succeeded!\n")
         else:
             self.assertIn(TARGET, args)
             launcher = Path(env["CARGO_TARGET_DIR"]) / TARGET / "release/mirage-launcher.exe"
@@ -67,6 +67,18 @@ class BuildScriptTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mesmos"):
             self.run_build()
         self.assertFalse(self.calls)
+        self.assertFalse(self.output.exists())
+
+    def test_unity_log_without_success_marker_stops_before_launcher(self):
+        def runner(args, *, cwd, env, phase):
+            self.calls.append(args)
+            self.assertIn("-executeMethod", args)
+            Path(env["MIRAGE_EAC_BUILD_EXE"]).write_bytes(b"partial player")
+            Path(args[-1]).write_text("Editor exited without building")
+
+        with self.assertRaisesRegex(ValueError, "não confirmou"):
+            self.run_build(runner)
+        self.assertEqual(len(self.calls), 1)
         self.assertFalse(self.output.exists())
 
     def test_failed_editor_does_not_build_launcher_or_leave_package(self):

@@ -45,9 +45,9 @@ namespace CS2Prototype.Multiplayer
             double now = Time.realtimeSinceStartupAsDouble;
             if (_pingSequences.TryGetValue(peer, out int previous) && sequence <= previous ||
                 _pingCadence.TryGetValue(peer, out double next) && now < next || now - actor.LastPose > 1.5) return false;
-            _pingSequences[peer] = sequence; _pingCadence[peer] = now + .85;
             float heading = Mathf.Atan2(aim.x, aim.z) * Mathf.Rad2Deg;
             if (Mathf.Abs(Mathf.DeltaAngle(actor.State.yaw, heading)) > 65) return false;
+            _pingSequences[peer] = sequence; _pingCadence[peer] = now + .85;
             Vector3 origin = actor.State.position + Vector3.up * (actor.State.crouched ? 1 : 1.55f);
             int count = Physics.RaycastNonAlloc(origin, aim.normalized, _authorityHits, 120, ~0, QueryTriggerInteraction.Ignore);
             var hits = _authorityHits;

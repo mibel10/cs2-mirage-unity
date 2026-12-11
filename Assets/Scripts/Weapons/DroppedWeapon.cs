@@ -73,8 +73,8 @@ namespace CS2Prototype.Weapons
 
             DroppedWeapon dw = root.AddComponent<DroppedWeapon>();
             dw.weaponId = id;
-            dw.magAmmo = mag;
-            dw.reserveAmmo = reserve;
+            dw.magAmmo = Mathf.Clamp(mag, 0, def.magazineSize);
+            dw.reserveAmmo = Mathf.Clamp(reserve, 0, def.maxReserveAmmo);
             dw.displayName = def.displayName;
             return dw;
         }

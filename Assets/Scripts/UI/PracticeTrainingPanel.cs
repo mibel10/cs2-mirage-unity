@@ -23,6 +23,7 @@ namespace CS2Prototype.UI
         public void Bind(PracticeTrainingController controller)
         {
             owner = controller;
+            if (canvas != null) return;
             canvas = gameObject.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 75;

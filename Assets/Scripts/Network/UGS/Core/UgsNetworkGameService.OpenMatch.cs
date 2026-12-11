@@ -49,7 +49,7 @@ namespace CS2Prototype.Network.UGS.Core
             if (networkManager.IsServer
                 ? sender != NetworkManager.ServerClientId && networkManager.ConnectedClients.ContainsKey(sender)
                 : networkManager.IsConnectedClient && sender == NetworkManager.ServerClientId)
-                OpenMatchFrame?.Invoke(sender,message);
+                SafeInvoke(() => OpenMatchFrame?.Invoke(sender, message), "OpenMatchFrame");
             return true;
         }
     }

@@ -536,6 +536,10 @@ namespace CS2Prototype.Weapons
                     };
 
                 default:
+                    // Undefined/cast-corrupted id: surface it instead of silently
+                    // handing the caller a Glock; the Glock fallback itself stays
+                    // for call sites that assume a non-null definition.
+                    Debug.LogWarning($"WeaponDatabase: unknown WeaponId {(int)id}, falling back to Glock.");
                     return GetDefinition(WeaponId.Glock);
             }
         }

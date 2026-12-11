@@ -9,7 +9,8 @@ namespace CS2Prototype.Core
 
         public Vector3 PickSpawn(Vector3[] candidates, Vector3 enemyPosition)
         {
-            Vector3 best = candidates.Length > 0 ? candidates[0] : transform.position;
+            if (candidates == null || candidates.Length == 0) return transform.position;
+            Vector3 best = candidates[0];
             float bestDist = -1f;
             foreach (var c in candidates)
             {

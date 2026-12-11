@@ -203,7 +203,6 @@ namespace CS2Prototype.Core
         public static bool GetCrouchHeld()
         {
             return KeybindManager.GetKeyHeld(GameAction.Crouch) ||
-                   Input.GetKey(KeyCode.C) ||
                    Input.GetKey(KeyCode.JoystickButton1) || // Xbox B
                    TouchCrouchToggled;
         }

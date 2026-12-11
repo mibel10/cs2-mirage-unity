@@ -82,10 +82,10 @@ public static class BotTeamTests
         var anchors = new List<Vector3> { new Vector3(0, 0, 0), new Vector3(20, 0, 0) };
         BotTeamContext context = Sites(true); context.UrgentDefuse = true;
         Check(assignment.Update(0, context, members, anchors), "Initial defuser election");
-        int firstDefuser = -1;
+        int firstDefuser = -1; int initialDefuserCount = 0;
         for (int i = 0; i < members.Count; i++)
-            if (assignment.TryGetPlan(members[i].Id, out BotTeamPlan plan) && plan.Role == BotTeamRole.Defuser) firstDefuser = members[i].Id;
-        Check(firstDefuser > 0, "Exactly one initial defuser");
+            if (assignment.TryGetPlan(members[i].Id, out BotTeamPlan plan) && plan.Role == BotTeamRole.Defuser) { firstDefuser = members[i].Id; initialDefuserCount++; }
+        Check(initialDefuserCount == 1, "Exactly one initial defuser");
         members.RemoveAll(member => member.Id == firstDefuser);
         Check(assignment.Update(1, context, members, anchors), "Reassignment after defuser loss");
         int replacementCount = 0;

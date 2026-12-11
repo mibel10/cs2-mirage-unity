@@ -18,6 +18,8 @@ namespace CS2Prototype.UI.UGS
         [SerializeField] private int maxVisibleSpeakers = 8;
 
         private readonly Dictionary<string, GameObject> _speakerEntries = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, string> _knownSpeakers = new Dictionary<string, string>();
+        private readonly Dictionary<string, string> _pendingSpeakers = new Dictionary<string, string>();
         private bool _localSpeaking;
         private bool _localMuted;
 
@@ -27,6 +29,11 @@ namespace CS2Prototype.UI.UGS
         private void Awake()
         {
             SetLocalSpeaking(false);
+        }
+
+        private void OnEnable()
+        {
+            RebuildSpeakerEntries();
         }
 
         public void SetLocalSpeaking(bool speaking)
@@ -63,15 +70,19 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
+            _knownSpeakers[speakerId] = displayName ?? string.Empty;
+
             if (_speakerEntries.TryGetValue(speakerId, out GameObject existing))
             {
                 if (existing != null)
                 {
                     existing.SetActive(true);
                     UpdateSpeakerLabel(existing, displayName);
+                    return;
                 }
 
-                return;
+                // Entry was destroyed externally: drop the stale slot and recreate below.
+                _speakerEntries.Remove(speakerId);
             }
 
             if (speakerListRoot == null || speakerEntryPrefab == null)
@@ -79,11 +90,13 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
-            if (_speakerEntries.Count >= maxVisibleSpeakers)
+            if (_speakerEntries.Count >= Mathf.Max(0, maxVisibleSpeakers))
             {
+                _pendingSpeakers[speakerId] = displayName ?? string.Empty;
                 return;
             }
 
+            _pendingSpeakers.Remove(speakerId);
             GameObject entry = Instantiate(speakerEntryPrefab, speakerListRoot);
             entry.name = "VoiceSpeaker_" + speakerId;
             UpdateSpeakerLabel(entry, displayName);
@@ -98,6 +111,9 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
+            _knownSpeakers.Remove(speakerId);
+            _pendingSpeakers.Remove(speakerId);
+
             if (_speakerEntries.TryGetValue(speakerId, out GameObject entry))
             {
                 _speakerEntries.Remove(speakerId);
@@ -106,6 +122,8 @@ namespace CS2Prototype.UI.UGS
                     Destroy(entry);
                 }
             }
+
+            PromotePendingSpeakers();
         }
 
         public void ClearAllSpeakers()
@@ -119,11 +137,61 @@ namespace CS2Prototype.UI.UGS
             }
 
             _speakerEntries.Clear();
+            _knownSpeakers.Clear();
+            _pendingSpeakers.Clear();
+        }
+
+        private void PromotePendingSpeakers()
+        {
+            if (speakerListRoot == null || speakerEntryPrefab == null)
+            {
+                return;
+            }
+
+            while (_pendingSpeakers.Count > 0 && _speakerEntries.Count < Mathf.Max(0, maxVisibleSpeakers))
+            {
+                string nextId = null;
+                string nextName = null;
+                foreach (KeyValuePair<string, string> kvp in _pendingSpeakers)
+                {
+                    nextId = kvp.Key;
+                    nextName = kvp.Value;
+                    break;
+                }
+
+                if (nextId == null)
+                {
+                    break;
+                }
+
+                SetSpeakerActive(nextId, nextName, true);
+            }
+        }
+
+        private void RebuildSpeakerEntries()
+        {
+            // Snapshot first: SetSpeakerActive mutates the pending/known dictionaries.
+            var snapshot = new List<KeyValuePair<string, string>>(_knownSpeakers);
+            _pendingSpeakers.Clear();
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                SetSpeakerActive(snapshot[i].Key, snapshot[i].Value, true);
+            }
         }
 
         private void OnDisable()
         {
-            ClearAllSpeakers();
+            // Destroy the visible entries but keep known/pending speaker state so
+            // OnEnable can rebuild the list (ClearAllSpeakers remains the explicit reset).
+            foreach (KeyValuePair<string, GameObject> kvp in _speakerEntries)
+            {
+                if (kvp.Value != null)
+                {
+                    Destroy(kvp.Value);
+                }
+            }
+
+            _speakerEntries.Clear();
             SetLocalSpeaking(false);
         }
 

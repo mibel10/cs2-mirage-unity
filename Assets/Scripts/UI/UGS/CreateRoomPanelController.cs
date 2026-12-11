@@ -37,6 +37,16 @@ namespace CS2Prototype.UI.UGS
 
         private void Awake()
         {
+            if (roomNameInput != null && roomNameInput.characterLimit == 0)
+            {
+                roomNameInput.characterLimit = 32;
+            }
+
+            if (passwordInput != null && passwordInput.characterLimit == 0)
+            {
+                passwordInput.characterLimit = 64;
+            }
+
             if (createRoomButton != null)
             {
                 createRoomButton.onClick.RemoveListener(OnCreateRoomClicked);
@@ -77,13 +87,14 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
+            TaskScheduler scheduler = TaskScheduler.FromCurrentSynchronizationContext() ?? TaskScheduler.Default;
             CreateRoomAsync().ContinueWith(task =>
             {
                 if (task.Exception != null)
                 {
                     Debug.LogError($"[CreateRoomPanelController] Create room failed: {task.Exception}");
                 }
-            }, TaskScheduler.FromCurrentSynchronizationContext());
+            }, scheduler);
         }
 
         public async Task CreateRoomAsync()
@@ -112,13 +123,35 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
+            if (roomName.Length > 32)
+            {
+                SetStatus("Room name must be 32 characters or less.", true);
+                return;
+            }
+
+            if (password.Length > 64)
+            {
+                SetStatus("Password must be 64 characters or less.", true);
+                return;
+            }
+
             _isCreating = true;
             SetInteractable(false);
             SetStatus("Creating room...", false);
 
             try
             {
-                bool success = await InvokeSessionCreateServiceAsync(roomName, map, mode, maxPlayersValue, isPublic, password);
+                Task<bool> createTask = InvokeSessionCreateServiceAsync(roomName, map, mode, maxPlayersValue, isPublic, password);
+                Task completed = await Task.WhenAny(createTask, Task.Delay(15000));
+                if (completed != createTask)
+                {
+                    _ = createTask.ContinueWith(t => { Exception ignored = t.Exception; },
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                    SetStatus("Failed to create room: timed out. Please try again.", true);
+                    return;
+                }
+
+                bool success = await createTask;
                 if (success)
                 {
                     SetStatus(isPublic ? "Room created." : "Private room created.", false);

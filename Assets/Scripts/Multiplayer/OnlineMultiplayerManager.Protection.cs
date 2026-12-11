@@ -45,7 +45,11 @@ namespace CS2Prototype.Multiplayer
 
         private bool StartProtectedSession(bool server)
         {
-            if (_sessionPool == MirageMatchPool.Open) return true;
+            if (_sessionPool != MirageMatchPool.Protected)
+            {
+                ConnectionError("Fila protegida indisponível nesta sessão.");
+                return false;
+            }
             _eac = MirageEacRuntime.Provider;
             _eacServer = server;
 
@@ -106,6 +110,7 @@ namespace CS2Prototype.Multiplayer
 
         private void TickProtection()
         {
+            SweepStaleTlsPending(NowMs());
             if (_sessionPool != MirageMatchPool.Protected || _eac == null) return;
             if (_eacServer)
             {
@@ -220,6 +225,8 @@ namespace CS2Prototype.Multiplayer
             {
                 if (!_eacHelloSent || parts.Length != 2 || parts[1] != _eacClientNonce || _eacPeerReady) return true;
                 _eacPeerReady = true;
+                lock (_netLock)
+                    if (_tlsPeers.TryGetValue(sender, out var tlsPeer)) tlsPeer.Verified = true;
                 foreach (var packet in _eacClientBuffer)
                     SendEacData(sender, _eacClientNonce, _eacSendIndex++, packet);
                 _eacClientBuffer.Clear();
@@ -242,7 +249,7 @@ namespace CS2Prototype.Multiplayer
 
         private void BeginProtectedPeer(IPEndPoint sender, string[] parts)
         {
-            if (!IsDedicatedServer || _eac?.ServerReady != true || parts.Length < 7 ||
+            if (!IsDedicatedServer || _eac?.ServerReady != true || parts.Length < 7 || parts[2].Length > 48 ||
                 !string.Equals(parts[1], RoomCode, StringComparison.Ordinal) ||
                 !Guid.TryParseExact(parts[4], "N", out _) || !IsValidEacPuid(parts[5]) || !IsValidEacToken(parts[6])) return;
             lock (_netLock)
@@ -294,6 +301,8 @@ namespace CS2Prototype.Multiplayer
             }
             if (peer.Verified) return;
             peer.Verified = true;
+            lock (_netLock)
+                if (_tlsPeers.TryGetValue(peer.Endpoint, out var tlsPeer)) tlsPeer.Verified = true;
             if (!AdmitPeer(peer.Endpoint, peer.Name, peer.Team, "|EAC|" + peer.Nonce))
                 RejectProtectedPeer(peer);
         }
@@ -316,6 +325,9 @@ namespace CS2Prototype.Multiplayer
             {
                 BroadcastReliableFromHost("LEAVE|" + id, id);
                 HandleLeaveLocal(id);
+                // Remove the authority actor too; leaving it connected would
+                // burn a team slot and resurrect the avatar every round.
+                SetRoomPeerConnected(id, false, remove: true);
             }
         }
 

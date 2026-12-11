@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using UnityEngine;
 using CS2Prototype.Core;
 
@@ -36,7 +37,7 @@ namespace CS2Prototype.Multiplayer
                 if (this == null || generation != _sessionGeneration || !IsConnecting ||
                     MirageMatchPoolSelection.Current != MirageMatchPool.Open)
                 {
-                    _ = MirageRoomDirectory.Leave(seat);
+                    LeaveRoomObserved(seat);
                     return;
                 }
                 _reconnectAttempts = 0;
@@ -59,7 +60,7 @@ namespace CS2Prototype.Multiplayer
                 var seat = await MirageRoomDirectory.Publish(title, _roomRules, relayCode, _matchRelay.MatchAllocationId);
                 if (this == null || generation != _sessionGeneration || MirageMatchPoolSelection.Current != MirageMatchPool.Open)
                 {
-                    _ = MirageRoomDirectory.Leave(seat);
+                    LeaveRoomObserved(seat);
                     return;
                 }
                 _customSeat = seat;
@@ -100,6 +101,17 @@ namespace CS2Prototype.Multiplayer
             }
         }
 
+        private static void LeaveRoomObserved(MirageRoomDirectory.Seat seat)
+        {
+            try
+            {
+                MirageRoomDirectory.Leave(seat)?.ContinueWith(
+                    t => { _ = t.Exception; },
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+            }
+            catch (Exception) { }
+        }
+
         private void CloseCustomRoom()
         {
             var seat = _customSeat;
@@ -107,7 +119,7 @@ namespace CS2Prototype.Multiplayer
             _pendingPublicRoom = null;
             _customHeartbeatBusy = false;
             _customHeartbeatAt = 0d;
-            if (seat != null) _ = MirageRoomDirectory.Leave(seat);
+            if (seat != null) LeaveRoomObserved(seat);
         }
     }
 }

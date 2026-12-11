@@ -84,18 +84,28 @@ namespace CS2Prototype.Combat
 
             float finalDamage = rawDamage;
             float available = EquippedArmor?.DurabilityForHit(isHeadshot) ?? CurrentArmor;
+            float armorLoss = 0f;
             if (available > 0f)
             {
-                // CS2-style Kevlar + Helmet armor penetration (AK/Deagle/Scout/AWP 1-tap helmet; M4A4 ~92 dmg dink)
-                float pen = Mathf.Clamp(armorPenetration, 0.35f, 1.0f);
-                float armorLoss = Mathf.Min(available, rawDamage * (1f - pen) * 0.5f);
-                finalDamage = rawDamage - 2f * armorLoss;
+                // CS2-style Kevlar + Helmet armor penetration (AK/Deagle/Scout/AWP 1-tap helmet; M4A4 ~92 dmg dink).
+                // Shared canonical formula (no silent penetration floor: the
+                // caller-chosen penetration, e.g. fire at 0.1, is honored).
+                finalDamage = DamageCalculator.ApplyArmor(rawDamage, available, armorPenetration, out armorLoss);
                 DrainArmor(armorLoss, isHeadshot);
             }
 
             CurrentHealth = Mathf.Max(0f, CurrentHealth - finalDamage);
             DamageApplied?.Invoke(this, attackerName, healthBefore - CurrentHealth, armorBefore - CurrentArmor);
             OnHealthChanged?.Invoke(CurrentHealth, CurrentArmor);
+            OnDamageTaken?.Invoke(new DamageResult
+            {
+                rawDamage = rawDamage,
+                finalDamage = finalDamage,
+                isHeadshot = isHeadshot,
+                region = isHeadshot ? HitboxRegion.Head : HitboxRegion.UpperChest,
+                armorAbsorbed = armorLoss > 0f,
+                armorDamage = armorLoss
+            });
 
             if (CurrentHealth <= 0f)
             {

@@ -74,6 +74,8 @@ namespace CS2Prototype.Editor.UGS
             EnsureFolder(PrefabFolder);
 
             GameObject root = CreateUiRoot("VoiceSettingsPanel", new Vector2(520f, 360f));
+            try
+            {
             Image rootBg = root.AddComponent<Image>();
             rootBg.color = new Color(0.08f, 0.08f, 0.1f, 0.95f);
 
@@ -108,9 +110,12 @@ namespace CS2Prototype.Editor.UGS
             MainMenuVoiceSettingsController controller = root.AddComponent<MainMenuVoiceSettingsController>();
             WireVoiceSettingsController(controller, root, voiceEnabledToggle, pushToTalkToggle, sttEnabledToggle, voiceVolumeSlider, micSensitivitySlider, voiceStatusText);
 
-            string path = SavePrefab(root, VoiceSettingsPrefabPath);
-            Object.DestroyImmediate(root);
-            return path;
+            return SavePrefab(root, VoiceSettingsPrefabPath);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
         }
 
         private static string BuildChatPanelPrefab()
@@ -118,6 +123,8 @@ namespace CS2Prototype.Editor.UGS
             EnsureFolder(PrefabFolder);
 
             GameObject root = CreateUiRoot("ChatPanel", new Vector2(560f, 320f));
+            try
+            {
             Image rootBg = root.AddComponent<Image>();
             rootBg.color = new Color(0.05f, 0.05f, 0.07f, 0.92f);
 
@@ -130,6 +137,14 @@ namespace CS2Prototype.Editor.UGS
             layout.childForceExpandHeight = false;
 
             CreateText(root.transform, "TitleText", "Chat", 24, FontStyle.Bold, TextAnchor.MiddleLeft, 32f);
+
+            GameObject channelTabsRow = CreateRow(root.transform, "ChannelTabsRow", 34f);
+            Button teamTabButton = CreateButton(channelTabsRow.transform, "TeamTabButton", "TEAM", new Vector2(96f, 34f));
+            Button allTabButton = CreateButton(channelTabsRow.transform, "AllTabButton", "ALL", new Vector2(96f, 34f));
+            Text channelIndicatorText = CreateText(channelTabsRow.transform, "ChannelIndicatorText", "Channel: ALL (/all)", 16, FontStyle.Normal, TextAnchor.MiddleLeft, 24f);
+            LayoutElement channelIndicatorLE = channelIndicatorText.gameObject.GetComponent<LayoutElement>();
+            if (channelIndicatorLE == null) channelIndicatorLE = channelIndicatorText.gameObject.AddComponent<LayoutElement>();
+            channelIndicatorLE.flexibleWidth = 1f;
 
             GameObject scrollGo = CreateUiObject("MessageScrollView", root.transform);
             LayoutElement scrollLayout = scrollGo.AddComponent<LayoutElement>();
@@ -193,6 +208,8 @@ namespace CS2Prototype.Editor.UGS
 
             Button sendButton = CreateButton(inputRow.transform, "SendButton", "Send", new Vector2(96f, 34f));
 
+            Text chatStatusText = CreateText(root.transform, "StatusText", string.Empty, 16, FontStyle.Normal, TextAnchor.MiddleLeft, 24f);
+
             // Name important objects for runtime lookup/wiring by future controllers.
             scrollGo.name = "ChatScrollView";
             content.name = "ChatContent";
@@ -212,11 +229,18 @@ namespace CS2Prototype.Editor.UGS
             SetObjectRef(chatSo, "scrollRect", scrollRect);
             SetObjectRef(chatSo, "chatInput", inputField);
             SetObjectRef(chatSo, "sendButton", sendButton);
+            SetObjectRef(chatSo, "teamTabButton", teamTabButton);
+            SetObjectRef(chatSo, "allTabButton", allTabButton);
+            SetObjectRef(chatSo, "channelIndicatorText", channelIndicatorText);
+            SetObjectRef(chatSo, "statusText", chatStatusText);
             chatSo.ApplyModifiedPropertiesWithoutUndo();
 
-            string path = SavePrefab(root, ChatPrefabPath);
-            Object.DestroyImmediate(root);
-            return path;
+            return SavePrefab(root, ChatPrefabPath);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
         }
 
         private static string BuildVoiceHudPanelPrefab()
@@ -224,6 +248,8 @@ namespace CS2Prototype.Editor.UGS
             EnsureFolder(PrefabFolder);
 
             GameObject root = CreateUiRoot("VoiceHudPanel", new Vector2(260f, 180f));
+            try
+            {
             RectTransform rootRect = root.GetComponent<RectTransform>();
             rootRect.anchorMin = new Vector2(0f, 0.5f);
             rootRect.anchorMax = new Vector2(0f, 0.5f);
@@ -257,17 +283,49 @@ namespace CS2Prototype.Editor.UGS
             speakersLayout.childForceExpandWidth = true;
             speakersLayout.childForceExpandHeight = false;
 
+            // Template entry cloned at runtime by VoiceHudController (icon + label;
+            // UpdateSpeakerLabel looks up the first Text in children).
+            GameObject speakerEntry = CreateUiObject("SpeakerEntryTemplate", speakersRoot.transform);
+            LayoutElement entryLE = speakerEntry.AddComponent<LayoutElement>();
+            entryLE.preferredHeight = 24f;
+            Image entryBg = speakerEntry.AddComponent<Image>();
+            entryBg.color = new Color(0.12f, 0.14f, 0.18f, 0.95f);
+            HorizontalLayoutGroup entryLayout = speakerEntry.AddComponent<HorizontalLayoutGroup>();
+            entryLayout.spacing = 6f;
+            entryLayout.padding = new RectOffset(6, 6, 2, 2);
+            entryLayout.childAlignment = TextAnchor.MiddleLeft;
+            entryLayout.childControlWidth = true;
+            entryLayout.childControlHeight = true;
+            entryLayout.childForceExpandWidth = false;
+            entryLayout.childForceExpandHeight = false;
+            GameObject entryIcon = CreateUiObject("SpeakerIcon", speakerEntry.transform);
+            LayoutElement entryIconLE = entryIcon.AddComponent<LayoutElement>();
+            entryIconLE.preferredWidth = 18f;
+            entryIconLE.preferredHeight = 18f;
+            Image entryIconImage = entryIcon.AddComponent<Image>();
+            entryIconImage.color = new Color(0.3f, 1f, 0.4f, 1f);
+            Text entryLabel = CreateText(speakerEntry.transform, "SpeakerNameText", "Speaker", 14, FontStyle.Bold, TextAnchor.MiddleLeft, 24f);
+            entryLabel.color = Color.white;
+            LayoutElement entryLabelLE = entryLabel.gameObject.GetComponent<LayoutElement>();
+            if (entryLabelLE == null) entryLabelLE = entryLabel.gameObject.AddComponent<LayoutElement>();
+            entryLabelLE.flexibleWidth = 1f;
+            speakerEntry.SetActive(false);
+
             VoiceHudController controller = root.AddComponent<VoiceHudController>();
             SerializedObject so = new SerializedObject(controller);
             so.Update();
             SetObjectRef(so, "localSpeakingIcon", iconGo);
             SetObjectRef(so, "localSpeakingImage", iconImage);
             SetObjectRef(so, "speakerListRoot", speakersRoot.transform);
+            SetObjectRef(so, "speakerEntryPrefab", speakerEntry);
             so.ApplyModifiedPropertiesWithoutUndo();
 
-            string path = SavePrefab(root, VoiceHudPrefabPath);
-            Object.DestroyImmediate(root);
-            return path;
+            return SavePrefab(root, VoiceHudPrefabPath);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
         }
 
         private static string BuildScoreboardVoicePanelPrefab()
@@ -275,6 +333,8 @@ namespace CS2Prototype.Editor.UGS
             EnsureFolder(PrefabFolder);
 
             GameObject root = CreateUiRoot("ScoreboardVoicePanel", new Vector2(640f, 420f));
+            try
+            {
             Image bg = root.AddComponent<Image>();
             bg.color = new Color(0.07f, 0.07f, 0.09f, 0.94f);
 
@@ -309,9 +369,12 @@ namespace CS2Prototype.Editor.UGS
             // Keep a reference object name for discoverability in editor.
             voiceController.name = "ScoreboardVoicePanel";
 
-            string path = SavePrefab(root, ScoreboardVoicePrefabPath);
-            Object.DestroyImmediate(root);
-            return path;
+            return SavePrefab(root, ScoreboardVoicePrefabPath);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
         }
 
         private static GameObject CreateScoreboardVoiceRowTemplate(Transform parent)
@@ -380,6 +443,10 @@ namespace CS2Prototype.Editor.UGS
             if (prop != null)
             {
                 prop.objectReferenceValue = value;
+            }
+            else
+            {
+                Debug.LogWarning($"[UgsVoiceUiBuilder] Serialized property '{propertyName}' was not found on '{so.targetObject?.GetType().Name}'; reference not wired.");
             }
         }
 
@@ -610,11 +677,12 @@ namespace CS2Prototype.Editor.UGS
         {
             EnsureFolder(Path.GetDirectoryName(prefabPath)?.Replace("\\", "/"));
             GameObject prefab = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
-            if (prefab != null)
+            if (prefab == null)
             {
-                EditorUtility.SetDirty(prefab);
+                throw new System.InvalidOperationException("Failed to save prefab: " + prefabPath);
             }
 
+            EditorUtility.SetDirty(prefab);
             Debug.Log("[UgsVoiceUiBuilder] Saved prefab: " + prefabPath);
             return prefabPath;
         }

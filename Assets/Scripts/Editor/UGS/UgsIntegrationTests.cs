@@ -119,6 +119,8 @@ namespace CS2Prototype.Editor.UGS
             else
             {
                 Debug.LogError(report);
+                if (Application.isBatchMode)
+                    throw new Exception($"UGS Integration Validation failed ({result.Failures.Count} failures).");
             }
 
             if (!Application.isBatchMode)
@@ -293,20 +295,37 @@ namespace CS2Prototype.Editor.UGS
         {
             try
             {
-                CheckEnumValue<UgsInitializationState>(result, "NotInitialized", 0);
-                CheckEnumValue<UgsInitializationState>(result, "Initializing", 1);
-                CheckEnumValue<UgsInitializationState>(result, "Initialized", 2);
-                CheckEnumValue<UgsInitializationState>(result, "Failed", 3);
+                // UgsBootstrap/UgsInitializationState are gated by UNITY_SERVICES_CORE;
+                // resolve by reflection so a missing package is a Failure, not CS0246.
+                Type enumType = FindType("CS2Prototype.Network.UGS.Core.UgsInitializationState");
+                if (enumType == null)
+                {
+                    result.Failures.Add("UgsInitializationState type not found (UNITY_SERVICES_CORE may be inactive)");
+                }
+                else
+                {
+                    CheckEnumValueByType(result, enumType, "NotInitialized", 0);
+                    CheckEnumValueByType(result, enumType, "Initializing", 1);
+                    CheckEnumValueByType(result, enumType, "Initialized", 2);
+                    CheckEnumValueByType(result, enumType, "Failed", 3);
+                }
 
-                AssertStaticMemberExists(result, typeof(UgsBootstrap), "Instance", MemberTypes.Property);
-                AssertStaticMemberExists(result, typeof(UgsBootstrap), "State", MemberTypes.Property);
-                AssertStaticMemberExists(result, typeof(UgsBootstrap), "IsInitialized", MemberTypes.Property);
-                AssertStaticMemberExists(result, typeof(UgsBootstrap), "IsInitializing", MemberTypes.Property);
-                AssertStaticMemberExists(result, typeof(UgsBootstrap), "LastError", MemberTypes.Property);
-                AssertStaticMemberExists(result, typeof(UgsBootstrap), "ActiveConfig", MemberTypes.Property);
-                AssertStaticMethodExists(result, typeof(UgsBootstrap), "InitializeAsync");
+                Type bootstrapType = FindType("CS2Prototype.Network.UGS.Core.UgsBootstrap");
+                if (bootstrapType == null)
+                {
+                    result.Failures.Add("UgsBootstrap type not found (UNITY_SERVICES_CORE may be inactive)");
+                    return;
+                }
 
-                Type configFieldType = typeof(UgsBootstrap).GetField("config", BindingFlags.Instance | BindingFlags.NonPublic)?.FieldType;
+                AssertStaticMemberExists(result, bootstrapType, "Instance", MemberTypes.Property);
+                AssertStaticMemberExists(result, bootstrapType, "State", MemberTypes.Property);
+                AssertStaticMemberExists(result, bootstrapType, "IsInitialized", MemberTypes.Property);
+                AssertStaticMemberExists(result, bootstrapType, "IsInitializing", MemberTypes.Property);
+                AssertStaticMemberExists(result, bootstrapType, "LastError", MemberTypes.Property);
+                AssertStaticMemberExists(result, bootstrapType, "ActiveConfig", MemberTypes.Property);
+                AssertStaticMethodExists(result, bootstrapType, "InitializeAsync");
+
+                Type configFieldType = bootstrapType.GetField("config", BindingFlags.Instance | BindingFlags.NonPublic)?.FieldType;
                 if (configFieldType == typeof(UgsConfig))
                 {
                     result.Passes.Add("UgsBootstrap has serialized UgsConfig field");
@@ -414,7 +433,7 @@ namespace CS2Prototype.Editor.UGS
                 }
                 else
                 {
-                    result.Warnings.Add("MatchmakingQueueSchemaExporter.SerializeJson not found; JSON serialization check skipped");
+                    result.Failures.Add("MatchmakingQueueSchemaExporter.SerializeJson not found; JSON serialization check skipped");
                 }
             }
             catch (TargetInvocationException ex)
@@ -532,7 +551,7 @@ namespace CS2Prototype.Editor.UGS
                 }
                 else
                 {
-                    result.Warnings.Add("UgsAuthService default IsSignedIn was not false; environment/package define may be active");
+                    result.Failures.Add("UgsAuthService default IsSignedIn was not false; environment/package define may be active");
                 }
             }
             catch (Exception ex)
@@ -582,28 +601,57 @@ namespace CS2Prototype.Editor.UGS
 
         private static void ValidateRuntimeDefaultsAndSecurity(ValidationResult result)
         {
-            CheckEqual(result, "UgsConfig.DefaultEnvironment is production", UgsConfig.ProductionEnvironment, UgsConfig.DefaultEnvironment);
+            try
+            {
+                CheckEqual(result, "UgsConfig.DefaultEnvironment is production", UgsConfig.ProductionEnvironment, UgsConfig.DefaultEnvironment);
 
-            var stt = new CS2Prototype.Network.UGS.Vivox.VivoxSpeechToTextService();
-            CheckEqual(result, "VivoxSpeechToTextService default IsEnabled is false", false, stt.IsEnabled);
+                // VivoxSpeechToTextService/UgsAuthService are define-gated
+                // (UNITY_SERVICES_VIVOX / UNITY_SERVICES_AUTHENTICATION); resolve by
+                // reflection so a missing package becomes a Failure, not CS0246.
+                Type sttType = FindType("CS2Prototype.Network.UGS.Vivox.VivoxSpeechToTextService");
+                if (sttType == null)
+                {
+                    result.Failures.Add("VivoxSpeechToTextService type not found (UNITY_SERVICES_VIVOX may be inactive)");
+                }
+                else
+                {
+                    // VivoxSpeechToTextService(bool enabled = false): pass the arg
+                    // explicitly; Activator.CreateInstance(type) does not bind
+                    // constructors with only optional parameters.
+                    object stt = Activator.CreateInstance(sttType, false);
+                    object sttEnabled = sttType.GetProperty("IsEnabled")?.GetValue(stt);
+                    CheckEqual(result, "VivoxSpeechToTextService default IsEnabled is false", false, sttEnabled);
+                }
 
-            Type authType = typeof(CS2Prototype.Network.UGS.Auth.UgsAuthService);
-            AssertInstanceMethodExists(result, authType, "SignUpWithUsernamePasswordAsync");
-            AssertInstanceMethodExists(result, authType, "SignInWithUsernamePasswordAsync");
+                Type authType = FindType("CS2Prototype.Network.UGS.Auth.UgsAuthService");
+                if (authType == null)
+                {
+                    result.Failures.Add("UgsAuthService type not found (UNITY_SERVICES_AUTHENTICATION may be inactive)");
+                }
+                else
+                {
+                    AssertInstanceMethodExists(result, authType, "SignUpWithUsernamePasswordAsync");
+                    AssertInstanceMethodExists(result, authType, "SignInWithUsernamePasswordAsync");
+                }
 
-            var validator = new CS2Prototype.Network.UGS.Security.HostAuthorityValidator();
-            var invalidPurchase = CS2Prototype.Network.UGS.Security.PurchaseValidationRequest.CreateDefault(1, "ak47", 2700, 800);
-            var purchaseResult = validator.ValidatePurchase(invalidPurchase);
-            CheckEqual(result, "HostAuthorityValidator rejects insufficient money purchase", false, purchaseResult.IsAccepted);
+                var validator = new CS2Prototype.Network.UGS.Security.HostAuthorityValidator();
+                var invalidPurchase = CS2Prototype.Network.UGS.Security.PurchaseValidationRequest.CreateDefault(1, "ak47", 2700, 800);
+                var purchaseResult = validator.ValidatePurchase(invalidPurchase);
+                CheckEqual(result, "HostAuthorityValidator rejects insufficient money purchase", false, purchaseResult.IsAccepted);
 
-            var rateLimiter = new CS2Prototype.Network.UGS.Security.NetworkRateLimiter();
-            rateLimiter.SetRule("test_action", CS2Prototype.Network.UGS.Security.NetworkRateLimitRule.PerWindow(1, 10.0));
-            bool firstAllowed = rateLimiter.TryConsume("peer1", "test_action").Allowed;
-            bool secondAllowed = rateLimiter.TryConsume("peer1", "test_action").Allowed;
-            if (firstAllowed && !secondAllowed)
-                result.Passes.Add("NetworkRateLimiter enforces burst window limit");
-            else
-                result.Failures.Add($"NetworkRateLimiter burst check failed (first={firstAllowed}, second={secondAllowed})");
+                var rateLimiter = new CS2Prototype.Network.UGS.Security.NetworkRateLimiter();
+                rateLimiter.SetRule("test_action", CS2Prototype.Network.UGS.Security.NetworkRateLimitRule.PerWindow(1, 10.0));
+                bool firstAllowed = rateLimiter.TryConsume("peer1", "test_action").Allowed;
+                bool secondAllowed = rateLimiter.TryConsume("peer1", "test_action").Allowed;
+                if (firstAllowed && !secondAllowed)
+                    result.Passes.Add("NetworkRateLimiter enforces burst window limit");
+                else
+                    result.Failures.Add($"NetworkRateLimiter burst check failed (first={firstAllowed}, second={secondAllowed})");
+            }
+            catch (Exception ex)
+            {
+                result.Failures.Add($"Runtime defaults and security validation threw exception: {ex.Message}");
+            }
         }
 
         private static void CheckMenuItem(ValidationResult result, Type type, string methodName, string expectedMenuPath)
@@ -655,6 +703,33 @@ namespace CS2Prototype.Editor.UGS
             catch (Exception ex)
             {
                 result.Failures.Add($"Enum check failed for {typeof(TEnum).Name}.{name}: {ex.Message}");
+            }
+        }
+
+        private static void CheckEnumValueByType(ValidationResult result, Type enumType, string name, int expectedValue)
+        {
+            try
+            {
+                if (enumType == null || !enumType.IsEnum)
+                {
+                    result.Failures.Add($"{enumType?.Name} missing enum value: {name}");
+                    return;
+                }
+
+                object parsed = Enum.Parse(enumType, name, false);
+                int actual = Convert.ToInt32(parsed);
+                if (actual == expectedValue)
+                {
+                    result.Passes.Add($"{enumType.Name}.{name} == {expectedValue}");
+                }
+                else
+                {
+                    result.Failures.Add($"{enumType.Name}.{name} expected {expectedValue}, got {actual}");
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Failures.Add($"Enum check failed for {enumType?.Name}.{name}: {ex.Message}");
             }
         }
 

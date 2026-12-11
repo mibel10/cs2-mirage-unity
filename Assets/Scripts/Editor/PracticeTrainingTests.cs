@@ -37,6 +37,7 @@ public static class PracticeTrainingTests
     // Optional native-Unity fixture group; deliberately separate from the sample/data runner above.
     public static void RunUnityGateFixtures()
     {
+        if (Application.isPlaying) throw new InvalidOperationException("Execute as fixtures fora de Play Mode.");
         var root = new GameObject("Practice gate fixture"); root.SetActive(false);
         var player = new GameObject("Player"); player.SetActive(false);
         try

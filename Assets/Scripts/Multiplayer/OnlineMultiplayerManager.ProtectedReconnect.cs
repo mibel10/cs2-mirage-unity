@@ -27,6 +27,7 @@ namespace CS2Prototype.Multiplayer
             _protectedResumePeer = peer;
             _protectedResumeDeadline = Time.realtimeSinceStartupAsDouble + ProtectedReconnectGraceSeconds;
             IsJoined = false;
+            SetRoomPeerConnected(peerId, false);
             lock (_netLock)
             {
                 _hostPeers.Remove(peerId);
@@ -91,8 +92,19 @@ namespace CS2Prototype.Multiplayer
             if (_relayGameplayPeerCapable) SendReliableToEndpoint(RelayRemoteEndpoint,"SYNC_CAPS|1");
             // The Unity service only reached IsJoined after validating this exact reserved PUID again.
             PeerInfo reserved = _protectedResumePeer;
+            int previousNextPeerId = _nextPeerId;
             _nextPeerId = reserved.peerId;
-            if (!AdmitPeer(RelayRemoteEndpoint, reserved.name, reserved.team, "|RESUME1")) return true;
+            if (!AdmitPeer(RelayRemoteEndpoint, reserved.name, reserved.team, "|RESUME1"))
+            {
+                if (_nextPeerId == reserved.peerId + 1) _nextPeerId = previousNextPeerId;
+                _protectedResumePeer = null;
+                _protectedResumeDeadline = 0;
+                SetRoomPeerConnected(reserved.peerId, false, remove: true);
+                _matchRelay.CompleteHostRejoinReservation(admitted: false);
+                IsJoined = true;
+                SetStatus("A vaga reservada não pôde ser restaurada. A sala continua aberta por código.");
+                return true;
+            }
             _protectedResumePeer = null;
             _protectedResumeDeadline = 0;
             _matchRelay.CompleteHostRejoinReservation(admitted: true);
@@ -113,6 +125,8 @@ namespace CS2Prototype.Multiplayer
             _protectedResumePeer = null;
             _protectedResumeDeadline = 0;
             _matchRelay?.CompleteHostRejoinReservation(admitted: false);
+            SetRoomPeerConnected(peerId, false, remove: true);
+            if (IsHost) IsJoined = true;
             OnPeerLeft?.Invoke(peerId);
             SetStatus("A reserva de reconexão expirou. A sala continua aberta por código.");
         }

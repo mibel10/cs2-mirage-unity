@@ -118,7 +118,8 @@ namespace CS2Prototype.Core
 
         internal float Damage(float raw, bool head, float penetration)
         {
-            if (State.health <= 0 || !float.IsFinite(raw) || raw <= 0) return 0;
+            if (State.health <= 0 || !float.IsFinite(raw) || raw <= 0 || !float.IsFinite(penetration) ||
+                !float.IsFinite(State.health) || !float.IsFinite(State.bodyArmor) || !float.IsFinite(State.helmetArmor)) return 0;
             float armor = head ? State.helmetArmor : State.bodyArmor;
             float absorbed = Mathf.Min(armor, raw * (1 - Mathf.Clamp(penetration, .35f, 1)) * .5f);
             if (head) State.helmetArmor -= absorbed; else State.bodyArmor -= absorbed;

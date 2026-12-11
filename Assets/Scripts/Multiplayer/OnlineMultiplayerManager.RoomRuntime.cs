@@ -61,6 +61,9 @@ namespace CS2Prototype.Multiplayer
             _roomRate.SetRule("pose", NetworkRateLimitRule.PerWindow(80, 1));
             _roomRate.SetRule("request", NetworkRateLimitRule.PerWindow(12, 1));
             _roomRate.SetRule("shot", NetworkRateLimitRule.PerWindow(35, 1));
+            _roomRate.SetRule("c4hold", NetworkRateLimitRule.PerWindow(20, 1));
+            _roomRate.SetRule("hello", NetworkRateLimitRule.PerWindow(6, 1));
+            _roomRate.SetRule("util", NetworkRateLimitRule.PerWindow(8, 1));
             _roomMatch = new RoomMatchSnapshot { session = _roomSession, map = CurrentMapId,
                 rulesHash = _roomRules.Fingerprint(), rulesRevision = 1, phase = RoomMatchPhase.Lobby };
             if (!IsDedicatedServer) AddRoomActor(LocalPeerId, LocalPlayerName, LocalTeam, null);
@@ -75,6 +78,7 @@ namespace CS2Prototype.Multiplayer
             _rulesRevision = _matchRevision = _localCommand = 0;
             _nextRoomSnapshot = _nextLocalPose = 0;
             _roomActors.Clear(); _roomViews.Clear(); _roomDeparted.Clear(); _offerTimes.Clear();
+            _roomRate.ResetAll();
             ResetRoomAuthority(); ClearContextPings();
             RoomChanged?.Invoke();
         }
@@ -212,7 +216,17 @@ namespace CS2Prototype.Multiplayer
 
         private RoomAuthorityActor AddRoomActor(int peer, string name, string team, RoomAuthorityActor reserved)
         {
-            if (reserved != null) { reserved.State.connected = true; reserved.State.loaded = false; _roomActors[peer] = reserved; return reserved; }
+            if (reserved != null)
+            {
+                reserved.State.connected = true; reserved.State.loaded = false;
+                // Nova época de sessão autenticada (resume protegido/open): o cliente zerou os
+                // contadores locais no Disconnect; re-baselinar os do ator reservado no host.
+                reserved.LastPoseSequence = reserved.LastShot = reserved.LastCommand = 0;
+                reserved.NextShot = reserved.EquipEnds = reserved.ReloadEnds = 0;
+                _pingSequences.Remove(peer); _pingCadence.Remove(peer);
+                _roomRate.ResetPeer(peer.ToString(CultureInfo.InvariantCulture));
+                _roomActors[peer] = reserved; return reserved;
+            }
             int slot = FreeTeamSlot(team);
             if (slot < 0) { team = team == "T" ? "CT" : "T"; slot = FreeTeamSlot(team); }
             if (slot < 0) return null;
@@ -230,6 +244,7 @@ namespace CS2Prototype.Multiplayer
             if (remove)
             {
                 _roomActors.Remove(peer);
+                _roomRate.ResetPeer(peer.ToString(CultureInfo.InvariantCulture));
                 ForgetRoomPeer(peer);
                 BroadcastReliableFromHost("ROOM_DEPARTED|" + _roomSession + "|" + peer.ToString(CultureInfo.InvariantCulture));
                 return;
@@ -266,8 +281,14 @@ namespace CS2Prototype.Multiplayer
         public bool KickRoomPeer(int peer)
         {
             if (!IsHost || peer == LocalPeerId || !_hostPeers.TryGetValue(peer, out var info)) return false;
+            if (_matchRelay != null && _sessionPool == MirageMatchPool.Protected)
+            {
+                // O relay protegido é 1:1 e não tem disconnect por peer neste escopo; encerrar
+                // o transporte derrubaria a sessão do próprio host. Recusar sem derrubar o host.
+                SetStatus("A sala protegida não permite expulsar neste transporte; expulsão recusada.");
+                return false;
+            }
             SendReliableToEndpoint(info.endPoint, "REJECT|Você foi removido desta sala pelo anfitrião.");
-            if (_matchRelay != null && _sessionPool == MirageMatchPool.Protected) { Disconnect(); return true; }
             if (_matchRelay != null && _openEndpoints.TryGetValue(info.endPoint, out ulong id))
             {
                 _openLiveTickets.Remove(peer); // Expulsão é definitiva, não uma reserva de reconexão.
@@ -364,11 +385,14 @@ namespace CS2Prototype.Multiplayer
                 !_roomRate.TryConsume(peer.ToString(CultureInfo.InvariantCulture), "request").Allowed) return true;
             if (command == "ROOM_LOADED" && p.Length == 3 && p[1] == RoomRules.Protocol.ToString(CultureInfo.InvariantCulture) && p[2] == _roomSession)
             {
+                // Idempotente: replay após loaded não republica nem reenvia snapshot.
                 if (!actor.State.loaded)
-                { actor.State.loaded = true; actor.State.ready = !_roomRules.requireReady; }
-                // A fresh entrant into a live round waits dead; a reserved actor keeps its host ledger.
-                if (actor.State.round == 0 && _roomMatch.round > 0) actor.State.health = 0;
-                PublishActor(actor); SendRoomSnapshot(sender);
+                {
+                    actor.State.loaded = true; actor.State.ready = !_roomRules.requireReady;
+                    // A fresh entrant into a live round waits dead; a reserved actor keeps its host ledger.
+                    if (actor.State.round == 0 && _roomMatch.round > 0) actor.State.health = 0;
+                    PublishActor(actor); SendRoomSnapshot(sender);
+                }
             }
             else if (p.Length == 3 && Int(p, 1, _rulesRevision, _rulesRevision, out _))
             {

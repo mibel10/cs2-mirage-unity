@@ -62,22 +62,56 @@ namespace CS2Prototype.Network.UGS.Auth
         public bool IsSignedIn => TryGetAuthService(out IAuthenticationService auth) && auth.IsAuthorized;
 
         private static Task<bool> _signIn;
+        private static readonly object _signInLock = new object();
         public static async Task<bool> EnsureAuthorizedAsync()
         {
             if (!await CS2Prototype.Network.UGS.Core.UgsBootstrap.InitializeAsync()) return false;
-            if (AuthenticationService.Instance.IsAuthorized) return true;
-            if (_signIn == null || _signIn.IsCompleted) _signIn = RenewAsync();
-            return await _signIn;
+            if (!TryGetAuthService(out IAuthenticationService auth)) return false;
+            if (auth.IsAuthorized) return true;
+            Task<bool> signInTask;
+            lock (_signInLock)
+            {
+                if (_signIn == null || _signIn.IsCompleted) _signIn = RenewAsync();
+                signInTask = _signIn;
+            }
+            return await signInTask;
         }
 
         private static async Task<bool> RenewAsync()
         {
             try
             {
-                await AuthenticationService.Instance.SignInAnonymouslyAsync();
-                return AuthenticationService.Instance.IsAuthorized;
+                if (!TryGetAuthService(out IAuthenticationService auth)) return false;
+                await auth.SignInAnonymouslyAsync();
+                return auth.IsAuthorized;
             }
-            catch (Exception) { return false; } // Keep the cached identity/session token for a bounded retry.
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[UgsAuthService] Anonymous sign-in attempt failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        // True when the current session is anonymous (or anonymity cannot be proven).
+        // Reflection keeps this compile-safe across Authentication SDK versions; unknown
+        // is treated as anonymous so callers never take a blind-success shortcut.
+        private static bool IsAnonymousSession(IAuthenticationService auth)
+        {
+            try
+            {
+                var prop = auth.GetType().GetProperty("IsAnonymous");
+                if (prop != null && prop.PropertyType == typeof(bool))
+                {
+                    object value = prop.GetValue(auth);
+                    if (value is bool b) return b;
+                }
+            }
+            catch
+            {
+                // Fall through to the safe default below.
+            }
+
+            return true;
         }
 
         /// <summary>The current player's ID, or empty string when not signed in.</summary>
@@ -141,9 +175,15 @@ namespace CS2Prototype.Network.UGS.Auth
                 }
 
                 SubscribeToAuthEvents();
-                if (!await EnsureAuthorizedAsync()) return false;
+                if (!await EnsureAuthorizedAsync())
+                {
+                    const string message = "Anonymous sign-in failed. Check the connection and try again.";
+                    Debug.LogWarning($"[UgsAuthService] {message}");
+                    SignInFailed?.Invoke(message);
+                    return false;
+                }
 
-                Debug.Log($"[UgsAuthService] Signed in anonymously. PlayerId={PlayerId}");
+                Debug.Log("[UgsAuthService] Signed in anonymously.");
                 SignedIn?.Invoke();
                 return true;
             }
@@ -229,12 +269,6 @@ namespace CS2Prototype.Network.UGS.Auth
                     return false;
                 }
 
-                if (auth.IsSignedIn)
-                {
-                    Debug.Log("[UgsAuthService] Already signed in.");
-                    return true;
-                }
-
                 if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
                 {
                     const string message = "Username and password are required.";
@@ -244,8 +278,23 @@ namespace CS2Prototype.Network.UGS.Auth
                 }
 
                 SubscribeToAuthEvents();
+                if (auth.IsSignedIn)
+                {
+                    if (!IsAnonymousSession(auth))
+                    {
+                        Debug.Log("[UgsAuthService] Already signed in with a non-anonymous account.");
+                        return true;
+                    }
+
+                    // Never blind-success on an anonymous session: link the credentials to it.
+                    await auth.LinkWithUsernamePasswordAsync(username.Trim(), password);
+                    Debug.Log("[UgsAuthService] Linked username/password to the anonymous account.");
+                    SignedIn?.Invoke();
+                    return true;
+                }
+
                 await auth.SignUpWithUsernamePasswordAsync(username.Trim(), password);
-                Debug.Log($"[UgsAuthService] Signed up with username/password. PlayerId={PlayerId}");
+                Debug.Log("[UgsAuthService] Signed up with username/password.");
                 SignedIn?.Invoke();
                 return true;
             }
@@ -284,12 +333,6 @@ namespace CS2Prototype.Network.UGS.Auth
                     return false;
                 }
 
-                if (auth.IsSignedIn)
-                {
-                    Debug.Log("[UgsAuthService] Already signed in.");
-                    return true;
-                }
-
                 if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
                 {
                     const string message = "Username and password are required.";
@@ -299,8 +342,24 @@ namespace CS2Prototype.Network.UGS.Auth
                 }
 
                 SubscribeToAuthEvents();
+                if (auth.IsSignedIn)
+                {
+                    if (!IsAnonymousSession(auth))
+                    {
+                        Debug.Log("[UgsAuthService] Already signed in with a non-anonymous account.");
+                        return true;
+                    }
+
+                    // An anonymous session must never be reported as a username/password
+                    // sign-in success: the supplied credentials were never authenticated.
+                    const string message = "An anonymous session is active. Sign out or link the account before signing in with username/password.";
+                    Debug.LogWarning($"[UgsAuthService] {message}");
+                    SignInFailed?.Invoke(message);
+                    return false;
+                }
+
                 await auth.SignInWithUsernamePasswordAsync(username.Trim(), password);
-                Debug.Log($"[UgsAuthService] Signed in with username/password. PlayerId={PlayerId}");
+                Debug.Log("[UgsAuthService] Signed in with username/password.");
                 SignedIn?.Invoke();
                 return true;
             }
@@ -326,12 +385,30 @@ namespace CS2Prototype.Network.UGS.Auth
 
         private void SubscribeToAuthEvents()
         {
-            if (_eventsSubscribed || AuthenticationService.Instance == null)
+            if (_eventsSubscribed)
                 return;
 
-            AuthenticationService.Instance.SignedOut += OnSignedOut;
-            AuthenticationService.Instance.Expired += OnSessionExpired;
+            if (!TryGetAuthService(out IAuthenticationService auth))
+                return;
+
+            auth.SignedOut += OnSignedOut;
+            auth.Expired += OnSessionExpired;
             _eventsSubscribed = true;
+        }
+
+        /// <summary>Removes this instance's subscription from the Authentication singleton. Callers that own an instance should call this on teardown.</summary>
+        public void UnsubscribeFromAuthEvents()
+        {
+            if (!_eventsSubscribed)
+                return;
+
+            if (TryGetAuthService(out IAuthenticationService auth))
+            {
+                auth.SignedOut -= OnSignedOut;
+                auth.Expired -= OnSessionExpired;
+            }
+
+            _eventsSubscribed = false;
         }
 
         private void OnSignedOut()
@@ -349,6 +426,8 @@ namespace CS2Prototype.Network.UGS.Auth
         public static Task<bool> EnsureAuthorizedAsync() => Task.FromResult(false);
         /// <summary>Whether the player is currently signed in.</summary>
         public bool IsSignedIn => false;
+
+        public void UnsubscribeFromAuthEvents() { }
 
         /// <summary>The current player's ID, or empty string when not signed in.</summary>
         public string PlayerId => string.Empty;

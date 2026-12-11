@@ -247,13 +247,20 @@ namespace CS2Prototype.Combat
 
         public static float CalculateBlindAmount(Vector3 playerPos, Vector3 detonationPos, Vector3 lookDir, float maxRadius = 15f)
         {
+            if (float.IsNaN(maxRadius) || float.IsInfinity(maxRadius) || maxRadius <= 0f) return 0f;
             float dist = Vector3.Distance(playerPos, detonationPos);
-            if (dist > maxRadius) return 0f;
-            Vector3 toFlash = (detonationPos - playerPos).normalized;
-            float angle = Vector3.Angle(lookDir, toFlash);
-            float angleFactor = 1f - Mathf.Clamp01(angle / 180f);
+            if (float.IsNaN(dist) || float.IsInfinity(dist) || dist > maxRadius) return 0f;
+            // A degenerate look direction carries no angular information:
+            // keep the distance factor instead of inventing a full blind.
+            float angleFactor = 1f;
+            if (lookDir.sqrMagnitude > .0001f)
+            {
+                Vector3 toFlash = (detonationPos - playerPos).normalized;
+                float angle = Vector3.Angle(lookDir, toFlash);
+                angleFactor = 1f - Mathf.Clamp01(angle / 180f);
+            }
             float distFactor = 1f - Mathf.Clamp01(dist / maxRadius);
-            return angleFactor * distFactor;
+            return Mathf.Clamp01(angleFactor * distFactor);
         }
 
         public float CalculateTinnitusVolume(float distance)
@@ -263,7 +270,9 @@ namespace CS2Prototype.Combat
 
         public static float CalculateTinnitusVolume(float distance, float maxRadius = 15f)
         {
-            return 1f - Mathf.Clamp01(distance / maxRadius);
+            if (float.IsNaN(maxRadius) || float.IsInfinity(maxRadius) || maxRadius <= 0f ||
+                float.IsNaN(distance) || float.IsInfinity(distance)) return 0f;
+            return 1f - Mathf.Clamp01(Mathf.Max(0f, distance) / maxRadius);
         }
 
         public float GetTinnitusVolume(float distance)
@@ -271,10 +280,8 @@ namespace CS2Prototype.Combat
             return GetTinnitusVolume(distance, maxRadius);
         }
 
-        public static float GetTinnitusVolume(float distance, float maxRadius = 15f)
-        {
-            return 1f - Mathf.Clamp01(distance / maxRadius);
-        }
+        public static float GetTinnitusVolume(float distance, float maxRadius = 15f) =>
+            CalculateTinnitusVolume(distance, maxRadius);
 
         public float ApplyBlind(PlayerMovement player, float amount)
         {
@@ -344,9 +351,12 @@ namespace CS2Prototype.Combat
 
         public float CalculateDamage(float distance, bool blockedByCover)
         {
-            if (blockedByCover) return 0f;
-            if (distance >= blastRadius) return 0f;
-            return maxDamage * (1f - distance / blastRadius);
+            if (blockedByCover || float.IsNaN(distance) || float.IsInfinity(distance) ||
+                float.IsNaN(blastRadius) || float.IsInfinity(blastRadius) || blastRadius <= 0f ||
+                float.IsNaN(maxDamage) || float.IsInfinity(maxDamage) || maxDamage <= 0f) return 0f;
+            float clamped = Mathf.Clamp(distance, 0f, blastRadius);
+            if (clamped >= blastRadius) return 0f;
+            return Mathf.Clamp(maxDamage * (1f - clamped / blastRadius), 0f, maxDamage);
         }
 
         public void ApplyExplosion(Vector3 origin, float radius, LayerMask mask)

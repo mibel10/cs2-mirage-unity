@@ -64,6 +64,8 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         public const int DefaultMaxPingMs = 150;
 
         private readonly List<UgsQosRegionResult> _lastMeasurements = new List<UgsQosRegionResult>();
+        private readonly object _measurementsLock = new object();
+        private bool _isMeasuring;
 
         /// <summary>Raised when a measurement completes successfully.</summary>
         public event Action<UgsQosMeasurementResult> MeasurementsUpdated;
@@ -71,14 +73,20 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         /// <summary>Maximum allowed ping in milliseconds. Use <see cref="NoMaxPing"/> to disable filtering.</summary>
         public int MaxPingMs { get; set; } = DefaultMaxPingMs;
 
-        /// <summary>Latest measured regions, including filter status.</summary>
-        public IReadOnlyList<UgsQosRegionResult> LastMeasurements => _lastMeasurements;
+        /// <summary>Latest measured regions, including filter status (snapshot copy).</summary>
+        public IReadOnlyList<UgsQosRegionResult> LastMeasurements
+        {
+            get { lock (_measurementsLock) { return new List<UgsQosRegionResult>(_lastMeasurements); } }
+        }
 
         /// <summary>Best region selected from the latest measurement, or empty when none matched.</summary>
         public string SelectedRegionId { get; private set; } = string.Empty;
 
         /// <summary>True while a QoS measurement is in progress.</summary>
-        public bool IsMeasuring { get; private set; }
+        public bool IsMeasuring
+        {
+            get { lock (_measurementsLock) { return _isMeasuring; } }
+        }
 
         /// <summary>
         /// Measures QoS for the requested service/regions, applies the configured max ping filter,
@@ -86,15 +94,18 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         /// </summary>
         public async Task<UgsQosMeasurementResult> MeasureAsync(string service = DefaultService, IList<string> regionIds = null)
         {
-            if (IsMeasuring)
+            lock (_measurementsLock)
             {
-                return UgsQosMeasurementResult.Failed("QoS measurement is already in progress.", MaxPingMs);
+                if (_isMeasuring)
+                {
+                    return UgsQosMeasurementResult.Failed("QoS measurement is already in progress.", MaxPingMs);
+                }
+
+                _isMeasuring = true;
             }
 
             string normalizedService = string.IsNullOrWhiteSpace(service) ? DefaultService : service.Trim();
             int maxPingMs = NormalizeMaxPing(MaxPingMs);
-
-            IsMeasuring = true;
             try
             {
 #if UNITY_SERVICES_QOS
@@ -104,25 +115,28 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 }
 
                 IList<string> normalizedRegions = NormalizeRegionIds(regionIds);
-                var qosResults = await QosService.Instance.GetSortedQosResultsAsync(normalizedService, normalizedRegions).ConfigureAwait(false);
+                var qosResults = await QosService.Instance.GetSortedQosResultsAsync(normalizedService, normalizedRegions);
                 if (qosResults == null)
                 {
                     return FailAndClear("QoS measurement returned null results.");
                 }
 
-                _lastMeasurements.Clear();
-                for (int i = 0; i < qosResults.Count; i++)
+                lock (_measurementsLock)
                 {
-                    var qosResult = qosResults[i];
-                    if (qosResult == null)
+                    _lastMeasurements.Clear();
+                    for (int i = 0; i < qosResults.Count; i++)
                     {
-                        continue;
-                    }
+                        var qosResult = qosResults[i];
+                        if (qosResult == null)
+                        {
+                            continue;
+                        }
 
-                    string regionId = qosResult.Region ?? string.Empty;
-                    int latencyMs = qosResult.AverageLatencyMs;
-                    bool withinMaxPing = IsWithinMaxPing(latencyMs, maxPingMs);
-                    _lastMeasurements.Add(new UgsQosRegionResult(regionId, latencyMs, withinMaxPing));
+                        string regionId = qosResult.Region ?? string.Empty;
+                        int latencyMs = qosResult.AverageLatencyMs;
+                        bool withinMaxPing = IsWithinMaxPing(latencyMs, maxPingMs);
+                        _lastMeasurements.Add(new UgsQosRegionResult(regionId, latencyMs, withinMaxPing));
+                    }
                 }
 
                 SelectedRegionId = SelectBestRegionInternal(maxPingMs);
@@ -130,16 +144,16 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 var result = new UgsQosMeasurementResult
                 {
                     Success = true,
-                    Regions = new List<UgsQosRegionResult>(_lastMeasurements),
+                    Regions = LastMeasurements as List<UgsQosRegionResult> ?? new List<UgsQosRegionResult>(LastMeasurements),
                     SelectedRegionId = SelectedRegionId,
                     MaxPingMs = maxPingMs
                 };
 
-                Debug.Log($"[UgsQoSService] QoS measurement complete. service='{normalizedService}', regions={_lastMeasurements.Count}, selected='{SelectedRegionId}', maxPing={FormatMaxPing(maxPingMs)}.");
+                Debug.Log($"[UgsQoSService] QoS measurement complete. service='{normalizedService}', regions={LastMeasurements.Count}, selected='{SelectedRegionId}', maxPing={FormatMaxPing(maxPingMs)}.");
                 MeasurementsUpdated?.Invoke(result);
                 return result;
 #else
-                await Task.CompletedTask.ConfigureAwait(false);
+                await Task.CompletedTask;
                 return FailAndClear("Unity QoS is unavailable. Install com.unity.services.qos and define UNITY_SERVICES_QOS.");
 #endif
             }
@@ -150,7 +164,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
             }
             finally
             {
-                IsMeasuring = false;
+                lock (_measurementsLock) { _isMeasuring = false; }
             }
         }
 
@@ -169,18 +183,21 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         {
             int normalizedMaxPing = NormalizeMaxPing(maxPingMs);
             var filtered = new List<UgsQosRegionResult>();
-            for (int i = 0; i < _lastMeasurements.Count; i++)
+            lock (_measurementsLock)
             {
-                UgsQosRegionResult region = _lastMeasurements[i];
-                if (region == null)
+                for (int i = 0; i < _lastMeasurements.Count; i++)
                 {
-                    continue;
-                }
+                    UgsQosRegionResult region = _lastMeasurements[i];
+                    if (region == null)
+                    {
+                        continue;
+                    }
 
-                bool within = IsWithinMaxPing(region.AverageLatencyMs, normalizedMaxPing);
-                if (within)
-                {
-                    filtered.Add(new UgsQosRegionResult(region.RegionId, region.AverageLatencyMs, true));
+                    bool within = IsWithinMaxPing(region.AverageLatencyMs, normalizedMaxPing);
+                    if (within)
+                    {
+                        filtered.Add(new UgsQosRegionResult(region.RegionId, region.AverageLatencyMs, true));
+                    }
                 }
             }
 
@@ -223,29 +240,32 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         /// </summary>
         public void ClearMeasurements()
         {
-            _lastMeasurements.Clear();
+            lock (_measurementsLock) { _lastMeasurements.Clear(); }
             SelectedRegionId = string.Empty;
         }
 
         private string SelectBestRegionInternal(int maxPingMs)
         {
             UgsQosRegionResult best = null;
-            for (int i = 0; i < _lastMeasurements.Count; i++)
+            lock (_measurementsLock)
             {
-                UgsQosRegionResult region = _lastMeasurements[i];
-                if (region == null || string.IsNullOrWhiteSpace(region.RegionId))
+                for (int i = 0; i < _lastMeasurements.Count; i++)
                 {
-                    continue;
-                }
+                    UgsQosRegionResult region = _lastMeasurements[i];
+                    if (region == null || string.IsNullOrWhiteSpace(region.RegionId))
+                    {
+                        continue;
+                    }
 
-                if (!IsWithinMaxPing(region.AverageLatencyMs, maxPingMs))
-                {
-                    continue;
-                }
+                    if (!IsWithinMaxPing(region.AverageLatencyMs, maxPingMs))
+                    {
+                        continue;
+                    }
 
-                if (best == null || region.AverageLatencyMs < best.AverageLatencyMs)
-                {
-                    best = region;
+                    if (best == null || region.AverageLatencyMs < best.AverageLatencyMs)
+                    {
+                        best = region;
+                    }
                 }
             }
 
@@ -254,12 +274,15 @@ namespace CS2Prototype.Network.UGS.Matchmaking
 
         private void ApplyMaxPingFilter(int maxPingMs)
         {
-            for (int i = 0; i < _lastMeasurements.Count; i++)
+            lock (_measurementsLock)
             {
-                UgsQosRegionResult region = _lastMeasurements[i];
-                if (region != null)
+                for (int i = 0; i < _lastMeasurements.Count; i++)
                 {
-                    region.IsWithinMaxPing = IsWithinMaxPing(region.AverageLatencyMs, maxPingMs);
+                    UgsQosRegionResult region = _lastMeasurements[i];
+                    if (region != null)
+                    {
+                        region.IsWithinMaxPing = IsWithinMaxPing(region.AverageLatencyMs, maxPingMs);
+                    }
                 }
             }
         }
@@ -276,7 +299,9 @@ namespace CS2Prototype.Network.UGS.Matchmaking
 
         private static int NormalizeMaxPing(int maxPingMs)
         {
-            return maxPingMs < 0 ? NoMaxPing : maxPingMs;
+            if (maxPingMs == NoMaxPing) return NoMaxPing;
+            // Any other negative value is a configuration error, not "no limit".
+            return maxPingMs < 0 ? DefaultMaxPingMs : maxPingMs;
         }
 
         private static IList<string> NormalizeRegionIds(IList<string> regionIds)
@@ -313,7 +338,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         private UgsQosMeasurementResult FailAndClear(string error, int? maxPingMs = null)
         {
             int effectiveMaxPing = NormalizeMaxPing(maxPingMs ?? MaxPingMs);
-            _lastMeasurements.Clear();
+            lock (_measurementsLock) { _lastMeasurements.Clear(); }
             SelectedRegionId = string.Empty;
             Debug.LogWarning($"[UgsQoSService] {error}");
             return UgsQosMeasurementResult.Failed(error, effectiveMaxPing);

@@ -12,7 +12,6 @@ namespace CS2Prototype.UI
     {
         private MainMenuController _mainMenu;
         private BuyMenuController _buyMenu;
-        private float _navCooldown;
 
         private void Awake()
         {
@@ -71,37 +70,8 @@ namespace CS2Prototype.UI
                 if (Input.GetKeyDown(KeyCode.JoystickButton5)) CycleMainMenuTab(1);
             }
 
-            // Allow Left Stick to adjust Slider values smoothly
-            if (es.currentSelectedGameObject != null)
-            {
-                Slider slider = es.currentSelectedGameObject.GetComponent<Slider>();
-                if (slider != null)
-                {
-                    float h = Input.GetAxisRaw("Horizontal");
-                    if (Mathf.Abs(h) > 0.25f)
-                    {
-                        float step = (slider.maxValue - slider.minValue) * 0.65f * Time.unscaledDeltaTime;
-                        slider.value = Mathf.Clamp(slider.value + h * step, slider.minValue, slider.maxValue);
-                    }
-                }
-            }
-
-            // Fallback vertical stick stepping for lists
-            if (_navCooldown > 0f) _navCooldown -= Time.unscaledDeltaTime;
-            float v = Input.GetAxisRaw("Vertical");
-            if (_navCooldown <= 0f && Mathf.Abs(v) > 0.55f && es.currentSelectedGameObject != null)
-            {
-                Selectable sel = es.currentSelectedGameObject.GetComponent<Selectable>();
-                if (sel != null)
-                {
-                    Selectable next = v > 0f ? sel.FindSelectableOnUp() : sel.FindSelectableOnDown();
-                    if (next != null && next.gameObject.activeInHierarchy && next.IsInteractable())
-                    {
-                        es.SetSelectedGameObject(next.gameObject);
-                        _navCooldown = 0.20f;
-                    }
-                }
-            }
+            // Move/submit/slider: StandaloneInputModule only (Horizontal/Vertical
+            // axes) — manual stepping here would double-apply the module's input.
         }
 
         private void CycleMainMenuTab(int dir)
@@ -126,22 +96,29 @@ namespace CS2Prototype.UI
         private void SelectFirstActiveSelectable(EventSystem es)
         {
             // Prefer Start Match button if on Play tab, or Resume if paused, or first active button in open panel
-            if (_buyMenu != null && _buyMenu.IsOpen && _buyMenu.buyDeagleBtn != null)
+            if (_buyMenu != null && _buyMenu.IsOpen)
             {
-                es.SetSelectedGameObject(_buyMenu.closeBtn != null ? _buyMenu.closeBtn.gameObject : _buyMenu.buyDeagleBtn.gameObject);
-                return;
+                Button preferred = _buyMenu.closeBtn != null ? _buyMenu.closeBtn : _buyMenu.buyDeagleBtn;
+                if (preferred != null && preferred.gameObject.activeInHierarchy && preferred.IsInteractable())
+                {
+                    es.SetSelectedGameObject(preferred.gameObject);
+                    return;
+                }
             }
-            if (_mainMenu != null && _mainMenu.pauseMenuRoot != null && _mainMenu.pauseMenuRoot.activeSelf && _mainMenu.resumeBtn != null)
+            if (_mainMenu != null && _mainMenu.pauseMenuRoot != null && _mainMenu.pauseMenuRoot.activeSelf && _mainMenu.resumeBtn != null
+                && _mainMenu.resumeBtn.gameObject.activeInHierarchy && _mainMenu.resumeBtn.IsInteractable())
             {
                 es.SetSelectedGameObject(_mainMenu.resumeBtn.gameObject);
                 return;
             }
-            if (_mainMenu != null && _mainMenu.teamSelectRoot != null && _mainMenu.teamSelectRoot.activeInHierarchy && _mainMenu.chooseCtBtn != null)
+            if (_mainMenu != null && _mainMenu.teamSelectRoot != null && _mainMenu.teamSelectRoot.activeInHierarchy && _mainMenu.chooseCtBtn != null
+                && _mainMenu.chooseCtBtn.gameObject.activeInHierarchy && _mainMenu.chooseCtBtn.IsInteractable())
             {
                 es.SetSelectedGameObject(_mainMenu.chooseCtBtn.gameObject);
                 return;
             }
-            if (_mainMenu != null && _mainMenu.playTabPanel != null && _mainMenu.playTabPanel.activeInHierarchy && _mainMenu.startMatchBtn != null)
+            if (_mainMenu != null && _mainMenu.playTabPanel != null && _mainMenu.playTabPanel.activeInHierarchy && _mainMenu.startMatchBtn != null
+                && _mainMenu.startMatchBtn.gameObject.activeInHierarchy && _mainMenu.startMatchBtn.IsInteractable())
             {
                 es.SetSelectedGameObject(_mainMenu.startMatchBtn.gameObject);
                 return;

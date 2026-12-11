@@ -232,7 +232,7 @@ fn safe(path: &Path) -> bool {
             .all(|x| matches!(x, Component::Normal(s) if s.to_str().is_some_and(component_ok)))
 }
 
-fn json<T: for<'de> Deserialize<'de>>(path: &Path, limit: u64) -> Result<T> {
+pub fn json<T: for<'de> Deserialize<'de>>(path: &Path, limit: u64) -> Result<T> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         plain(&meta) && meta.is_file() && meta.len() <= limit,
@@ -247,7 +247,15 @@ pub fn save_json(root: &Path, path: &str, payload: &impl Serialize) -> Result<()
     serde_json::to_writer(&mut temp, payload)?;
     temp.flush()?;
     temp.as_file().sync_all()?;
-    temp.persist(root.join(path))?;
+    let target = root.join(path);
+    temp.persist(&target)?;
+    // Best-effort: make the rename itself durable where the platform supports
+    // syncing a directory handle (ignored where it does not, e.g. Windows).
+    if let Some(parent) = target.parent() {
+        if let Ok(dir) = File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
     Ok(())
 }
 

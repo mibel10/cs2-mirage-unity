@@ -58,7 +58,8 @@ namespace CS2Prototype.Core
             PlantedBomb bomb = root.AddComponent<PlantedBomb>();
             bomb.siteName = site;
             bomb.isAuthoritative = authoritative;
-            if (initialRemaining > 0f) bomb.TimeRemaining = initialRemaining;
+            if (initialRemaining >= 0f && float.IsFinite(initialRemaining))
+                bomb.TimeRemaining = Mathf.Clamp(initialRemaining, 0f, bomb.fuseDuration);
             bomb._bodyMat = bodyMat;
             bomb._ledRenderer = led.GetComponent<Renderer>();
             bomb._ledMat = new Material(shader);

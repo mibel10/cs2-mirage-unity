@@ -189,11 +189,11 @@ namespace CS2Prototype.UI
                 loadoutSummaryText.text = $"EQUIPADO: {activeWep}   |   {armorStatus}";
             }
 
-            SetCardAffordable(buyDeagleBtn, canBuy && money >= WeaponDatabase.GetDefinition(WeaponId.Deagle).price);
-            SetCardAffordable(buyM4a4Btn, canBuy && money >= WeaponDatabase.GetDefinition(WeaponId.M4A4).price);
-            SetCardAffordable(buyAk47Btn, canBuy && money >= WeaponDatabase.GetDefinition(WeaponId.AK47).price);
-            SetCardAffordable(buyScoutBtn, canBuy && money >= WeaponDatabase.GetDefinition(WeaponId.Scout).price);
-            SetCardAffordable(buyAwpBtn, canBuy && money >= WeaponDatabase.GetDefinition(WeaponId.AWP).price);
+            SetWeaponCardState(buyDeagleBtn, WeaponId.Deagle, canBuy, money);
+            SetWeaponCardState(buyM4a4Btn, WeaponId.M4A4, canBuy, money);
+            SetWeaponCardState(buyAk47Btn, WeaponId.AK47, canBuy, money);
+            SetWeaponCardState(buyScoutBtn, WeaponId.Scout, canBuy, money);
+            SetWeaponCardState(buyAwpBtn, WeaponId.AWP, canBuy, money);
 
             hasBody = _gameManager.PlayerArmor?.NeedsBodyArmor == false;
             hasHelmet = _gameManager.PlayerArmor?.NeedsHelmet == false;
@@ -207,7 +207,7 @@ namespace CS2Prototype.UI
             SetCardAffordable(_armorPageBody, canBuy && money >= EconomyManager.BodyArmorPrice && !hasBody);
             if (_extraCards != null)
                 for (int i = 0; i < _extraCards.Length; i++)
-                    SetCardAffordable(_extraCards[i], canBuy && money >= WeaponDatabase.GetDefinition(_extraWeapons[i]).price);
+                    SetWeaponCardState(_extraCards[i], _extraWeapons[i], canBuy, money);
             RefreshWeaponDetail();
         }
 
@@ -443,13 +443,35 @@ namespace CS2Prototype.UI
 
         private void TryRefund()
         {
-            if (_gameManager == null || statusText == null) return;
+            if (_gameManager == null) return;
             if (_gameManager.TryRefundLastPurchase(out int amount))
             {
-                statusText.text = $"Compra devolvida: +${amount}.";
+                if (statusText != null) statusText.text = $"Compra devolvida: +${amount}.";
             }
-            else statusText.text = "Não há uma compra que possa ser devolvida.";
+            else if (statusText != null) statusText.text = "Não há uma compra que possa ser devolvida.";
             RefreshUI();
+        }
+
+        // Read-only ownership via WeaponController's existing public API (there is no
+        // HasWeapon(id) yet): unused purchased weapon in its slot, or the active weapon.
+        // PENDENTE (integração, fora do escopo): WeaponController.HasWeapon(id) + guard em
+        // GameManager.PurchaseWeapon (GameManager.BuyWindow.cs) p/ arma já usada e trocada.
+        private bool AlreadyOwns(WeaponId id)
+        {
+            if (_weaponController == null) return false;
+            if (_weaponController.PurchaseStampIfUnused(id) != 0) return true;
+            var def = WeaponDatabase.GetDefinition(id);
+            return def != null && _weaponController.ActiveWeaponDisplayName == def.displayName;
+        }
+
+        private void SetWeaponCardState(Button btn, WeaponId id, bool canBuy, int money)
+        {
+            if (btn == null) return;
+            var def = WeaponDatabase.GetDefinition(id);
+            bool owned = AlreadyOwns(id);
+            SetCardAffordable(btn, canBuy && !owned && money >= def.price);
+            var price = btn.transform.Find("CardPrice")?.GetComponent<Text>();
+            if (price != null) price.text = owned ? "EQUIPADA" : "$" + def.price;
         }
 
         private void SetCardAffordable(Button btn, bool affordable)
@@ -471,6 +493,12 @@ namespace CS2Prototype.UI
         {
             if (_gameManager == null || _weaponController == null || !ValidateBuyWindow()) return;
             WeaponDefinition def = WeaponDatabase.GetDefinition(id);
+
+            if (AlreadyOwns(id))
+            {
+                if (statusText != null) statusText.text = "Você já possui esta arma!";
+                return;
+            }
 
             if (_gameManager.TryBuyWeapon(id))
             {

@@ -6,6 +6,7 @@ using CS2Prototype.Core;
 using CS2Prototype.Multiplayer;
 using CS2Prototype.Player;
 using CS2Prototype.UI.UGS;
+using CS2Prototype.Weapons;
 
 namespace CS2Prototype.UI
 {
@@ -559,13 +560,39 @@ namespace CS2Prototype.UI
             moneyText.text = $"${money}";
         }
 
-        public void UpdateWeaponInfo(string weaponName, int mag, int reserve, bool isMelee = false)
+        private string _ammoCapacityWeapon;
+        private int _ammoCapacityCached;
+
+        private static int ResolveMagazineCapacity(string weaponName)
+        {
+            if (string.IsNullOrEmpty(weaponName)) return 0;
+            foreach (WeaponId id in System.Enum.GetValues(typeof(WeaponId)))
+            {
+                var def = WeaponDatabase.GetDefinition(id);
+                if (def != null && def.magazineSize > 0 &&
+                    string.Equals(def.displayName, weaponName, System.StringComparison.OrdinalIgnoreCase))
+                    return def.magazineSize;
+            }
+            return 0;
+        }
+
+        public void UpdateWeaponInfo(string weaponName, int mag, int reserve, bool isMelee = false, int magazineCapacity = 0)
         {
             if (weaponNameText != null) weaponNameText.text = weaponName.ToUpper();
             if (ammoText != null) ammoText.text = isMelee ? "∞" : $"{mag}  /  {reserve}";
             if (ammoBarFill != null)
             {
-                ammoBarFill.fillAmount = isMelee ? 1f : Mathf.Clamp01(mag / 30f);
+                int capacity = magazineCapacity;
+                if (capacity <= 0 && !isMelee)
+                {
+                    if (_ammoCapacityWeapon != weaponName)
+                    {
+                        _ammoCapacityWeapon = weaponName;
+                        _ammoCapacityCached = ResolveMagazineCapacity(weaponName);
+                    }
+                    capacity = _ammoCapacityCached;
+                }
+                ammoBarFill.fillAmount = isMelee ? 1f : Mathf.Clamp01(mag / (float)(capacity > 0 ? capacity : 30));
             }
         }
 

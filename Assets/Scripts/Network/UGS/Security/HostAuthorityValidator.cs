@@ -79,18 +79,20 @@ namespace CS2Prototype.Network.UGS.Security
 
         public static PurchaseValidationRequest CreateDefault(int peerId, string itemId, int price, int playerMoney)
         {
+            // Fail-closed: authoritative zone/phase/alive/ownership state is unknown here and must be
+            // populated by the host; the defaults below make ValidatePurchase reject until then.
             return new PurchaseValidationRequest
             {
                 PeerId = peerId,
                 ItemId = itemId,
                 Price = price,
                 PlayerMoney = playerMoney,
-                IsInBuyZone = true,
-                IsBuyPhase = true,
-                IsAlive = true,
-                RoundTimeRemaining = 999f,
+                IsInBuyZone = false,
+                IsBuyPhase = false,
+                IsAlive = false,
+                RoundTimeRemaining = 0f,
                 OwnedItemCount = 0,
-                MaxOwnedItemCount = int.MaxValue,
+                MaxOwnedItemCount = 0,
                 ServerTime = Time.realtimeSinceStartup
             };
         }
@@ -119,6 +121,8 @@ namespace CS2Prototype.Network.UGS.Security
 
         public static HitValidationRequest CreateDefault(int attackerPeerId, int targetPeerId, float damage, string weaponName)
         {
+            // Fail-closed: alive/team/LOS/weapon-table state is not known here and must be populated
+            // from authoritative host state; the defaults below make ValidateHit reject until then.
             return new HitValidationRequest
             {
                 AttackerPeerId = attackerPeerId,
@@ -128,13 +132,13 @@ namespace CS2Prototype.Network.UGS.Security
                 IsHeadshot = false,
                 Distance = 0f,
                 ServerTime = Time.realtimeSinceStartup,
-                AttackerAlive = true,
-                TargetAlive = true,
-                SameTeam = false,
+                AttackerAlive = false,
+                TargetAlive = false,
+                SameTeam = true,
                 WeaponFireRate = 0f,
-                MaxWeaponDamage = 500f,
-                MaxDistance = 500f,
-                HasLineOfSight = true
+                MaxWeaponDamage = 0f,
+                MaxDistance = 0f,
+                HasLineOfSight = false
             };
         }
     }
@@ -158,15 +162,16 @@ namespace CS2Prototype.Network.UGS.Security
 
         public static RoundActionValidationRequest CreateDefault(int peerId, string actionType, int roundNumber)
         {
+            // Fail-closed: round phase/alive state is not known here and must be populated by the host.
             return new RoundActionValidationRequest
             {
                 PeerId = peerId,
                 ActionType = actionType,
                 ActionDetail = string.Empty,
                 RoundNumber = roundNumber,
-                IsRoundActive = true,
-                IsFreezeTime = false,
-                IsAlive = true,
+                IsRoundActive = false,
+                IsFreezeTime = true,
+                IsAlive = false,
                 IsHostOrServer = false,
                 ServerTime = Time.realtimeSinceStartup,
                 ActionCooldownSeconds = 0f
@@ -252,7 +257,9 @@ namespace CS2Prototype.Network.UGS.Security
         [Header("Authority")]
         [SerializeField] private bool requireHostAuthority = true;
         [SerializeField] private bool autoResolveHostAuthority = true;
-        [SerializeField] private bool treatNoNetworkAsHost = true;
+        // Fail-closed: unresolved authority must not grant host rights. Existing prefab instances
+        // serialized with =1 keep that value until resaved; SetHostAuthority is the explicit signal.
+        [SerializeField] private bool treatNoNetworkAsHost = false;
 
         [Header("Purchase Limits")]
         [SerializeField] private int maxPurchasePrice = 16000;
@@ -295,6 +302,9 @@ namespace CS2Prototype.Network.UGS.Security
         private UgsEventBus _eventBus;
         private bool _hostAuthorityResolved;
         private bool _isHostAuthority;
+        private float _lastAuthorityResolveTime = -10f;
+        private bool _authorityFallbackLogged;
+        private bool _peerLeftHooked;
 
         public static HostAuthorityValidator Instance { get; private set; }
 
@@ -396,12 +406,14 @@ namespace CS2Prototype.Network.UGS.Security
         }
 
         /// <summary>
-        /// Forces host-authority state. Useful when the network layer resolves authority externally.
+        /// Forces host-authority state. Privileged API, internal to the network bootstrap:
+        /// the network layer resolves authority explicitly (host start / client join).
         /// </summary>
-        public void SetHostAuthority(bool isHost)
+        internal void SetHostAuthority(bool isHost)
         {
             _isHostAuthority = isHost;
             _hostAuthorityResolved = true;
+            _lastAuthorityResolveTime = Time.realtimeSinceStartup;
         }
 
         /// <summary>
@@ -410,6 +422,7 @@ namespace CS2Prototype.Network.UGS.Security
         public void InvalidateHostAuthority()
         {
             _hostAuthorityResolved = false;
+            _lastAuthorityResolveTime = -10f;
         }
 
         /// <summary>
@@ -568,11 +581,26 @@ namespace CS2Prototype.Network.UGS.Security
                 || !IsFinite(request.MaxVerticalSpeed) || !IsFinite(request.MaxTeleportDistance))
                 return Finalize(Reject(ValidationCategory.Movement, request.PeerId, "movement", "Movement sample contains non-finite values."));
 
-            Vector3 delta = request.CurrentPosition - request.PreviousPosition;
+            // Prefer the last server-side sample over the caller-reported previous position/time:
+            // trusting the payload would let a peer declare prev≈current and bypass speed checks.
+            Vector3 previousPosition = request.PreviousPosition;
+            float deltaTime = request.DeltaTime;
+            lock (_lock)
+            {
+                if (_movementStates.TryGetValue(request.PeerId, out MovementState remembered) && remembered.HasSample)
+                {
+                    previousPosition = remembered.LastPosition;
+                    float rememberedDt = ResolveServerTime(request.ServerTime) - remembered.LastServerTime;
+                    if (rememberedDt > 0.0001f && rememberedDt < 5f)
+                        deltaTime = rememberedDt;
+                }
+            }
+
+            Vector3 delta = request.CurrentPosition - previousPosition;
             float horizontalDistance = new Vector2(delta.x, delta.z).magnitude;
             float verticalDistance = Mathf.Abs(delta.y);
-            float horizontalSpeed = horizontalDistance / Mathf.Max(request.DeltaTime, 0.0001f);
-            float verticalSpeed = verticalDistance / Mathf.Max(request.DeltaTime, 0.0001f);
+            float horizontalSpeed = horizontalDistance / Mathf.Max(deltaTime, 0.0001f);
+            float verticalSpeed = verticalDistance / Mathf.Max(deltaTime, 0.0001f);
 
             float maxHorizontalSpeed = (request.MaxHorizontalSpeed > 0f ? request.MaxHorizontalSpeed : defaultMaxHorizontalSpeed) * movementSpeedTolerance;
             float maxVerticalSpeed = (request.MaxVerticalSpeed > 0f ? request.MaxVerticalSpeed : defaultMaxVerticalSpeed) * movementSpeedTolerance;
@@ -657,6 +685,10 @@ namespace CS2Prototype.Network.UGS.Security
 
         private bool HasAuthority(out ValidationResult failResult, ValidationCategory category, int peerId, string subject)
         {
+            // Lazy retry: the Awake hook may have run before GameManager/the service existed.
+            if (!_peerLeftHooked)
+                TryHookNetworkService();
+
             if (IsHostAuthority)
             {
                 failResult = default;
@@ -675,17 +707,24 @@ namespace CS2Prototype.Network.UGS.Security
             if (verboseLogging || result.Verdict != ValidationVerdict.Accepted)
                 Debug.Log($"{LogPrefix} {result}");
 
-            try { ValidationEvaluated?.Invoke(result); }
-            catch (Exception ex) { Debug.LogException(ex); }
+            InvokeSafely(ValidationEvaluated, result);
 
             if (result.Verdict != ValidationVerdict.Accepted)
-            {
-                try { ValidationViolation?.Invoke(result); }
-                catch (Exception ex) { Debug.LogException(ex); }
-            }
+                InvokeSafely(ValidationViolation, result);
 
             PublishEventBus(result);
             return result;
+        }
+
+        private static void InvokeSafely(Action<ValidationResult> handlers, ValidationResult result)
+        {
+            if (handlers == null)
+                return;
+            foreach (Action<ValidationResult> handler in handlers.GetInvocationList())
+            {
+                try { handler(result); }
+                catch (Exception ex) { Debug.LogException(ex); }
+            }
         }
 
         private void PublishEventBus(ValidationResult result)
@@ -802,11 +841,14 @@ namespace CS2Prototype.Network.UGS.Security
 
         private void TryHookNetworkService()
         {
+            if (_peerLeftHooked)
+                return;
+
             object service = FindNetworkServiceInstance();
             if (service == null)
                 return;
 
-            TrySubscribeEvent(service, "OnPeerLeft", nameof(OnPeerLeftReflection));
+            _peerLeftHooked = TrySubscribeEvent(service, "OnPeerLeft", nameof(OnPeerLeftReflection));
         }
 
         private void TryHookGameManager()
@@ -866,6 +908,12 @@ namespace CS2Prototype.Network.UGS.Security
             if (_hostAuthorityResolved && !autoResolveHostAuthority)
                 return;
 
+            // Throttle reflection re-resolution (the auto-resolve path runs on every validation).
+            float now = Time.realtimeSinceStartup;
+            if (_hostAuthorityResolved && now - _lastAuthorityResolveTime < 0.5f)
+                return;
+            _lastAuthorityResolveTime = now;
+
             bool resolved;
             bool isHost = ResolveHostAuthorityByReflection(out resolved);
             if (resolved)
@@ -879,6 +927,11 @@ namespace CS2Prototype.Network.UGS.Security
             {
                 _isHostAuthority = treatNoNetworkAsHost;
                 _hostAuthorityResolved = true;
+                if (!_authorityFallbackLogged)
+                {
+                    _authorityFallbackLogged = true;
+                    Debug.LogWarning($"{LogPrefix} Host authority could not be resolved; falling back to treatNoNetworkAsHost={treatNoNetworkAsHost}.");
+                }
             }
         }
 

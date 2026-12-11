@@ -19,7 +19,7 @@ namespace CS2Prototype.Player
         public static MirageOperatorModel ReplaceBot(GameObject actor, bool ct)
         {
             var existing = actor.GetComponentInChildren<MirageOperatorModel>();
-            if (existing != null) return existing;
+            if (existing != null) { existing.frozen = false; return existing; }
             // Keep the movement controller, replace only the old art and damage volumes.
             foreach (Renderer r in actor.GetComponentsInChildren<Renderer>()) r.enabled = false;
             foreach (Collider c in actor.GetComponentsInChildren<Collider>())
@@ -172,7 +172,7 @@ namespace CS2Prototype.Player
         public static Mesh BuildSectionMesh(string label, float[] levels, float[] widths, float[] depths)
         {
             const int sides = 10;
-            if (levels.Length < 2 || widths.Length != levels.Length || depths.Length != levels.Length)
+            if (levels == null || widths == null || depths == null || levels.Length < 2 || widths.Length != levels.Length || depths.Length != levels.Length)
                 throw new ArgumentException("Operator mesh sections must have matching profiles.");
             var v=new List<Vector3>(); var uv=new List<Vector2>(); var tr=new List<int>();
             for(int y=0;y<levels.Length;y++)

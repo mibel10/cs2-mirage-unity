@@ -16,7 +16,7 @@ namespace CS2Prototype.Core
     public class UtilityInventory
     {
         public const int MaxTotal = 4;
-        public static readonly Dictionary<UtilityType, int> MaxPerType = new Dictionary<UtilityType, int>
+        private static readonly Dictionary<UtilityType, int> MaxPerType = new Dictionary<UtilityType, int>
         {
             { UtilityType.Smoke, 1 },
             { UtilityType.Flash, 2 },
@@ -31,10 +31,11 @@ namespace CS2Prototype.Core
         public event Action OnInventoryChanged;
 
         public int Count => _slots.Count;
-        public IReadOnlyList<UtilityType> Slots => _slots;
+        public IReadOnlyList<UtilityType> Slots => _slots.ToArray();
 
         public bool CanAdd(UtilityType type)
         {
+            if (!Enum.IsDefined(typeof(UtilityType), type)) return false;
             if (_slots.Count >= MaxTotal) return false;
             int current = 0;
             foreach (var t in _slots) if (t == type) current++;

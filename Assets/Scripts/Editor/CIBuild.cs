@@ -36,11 +36,16 @@ public static class CIBuild
 
     public static void Linux()
     {
-        EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneLinux64);
+        const string scene = "Assets/Scenes/CS2Prototype.unity";
+        if (!File.Exists(Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, "..", scene))))
+            throw new FileNotFoundException("Cena principal do Mirage não encontrada.", scene);
+        if (!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneLinux64))
+            throw new InvalidOperationException("SwitchActiveBuildTarget failed for StandaloneLinux64 (build module not installed?).");
+        string player = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, "..", "Builds/Linux/CS2Tactical.x86_64"));
         BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
-            scenes = new[] { "Assets/Scenes/CS2Prototype.unity" },
-            locationPathName = "Builds/Linux/CS2Tactical.x86_64",
+            scenes = new[] { scene },
+            locationPathName = player,
             target = BuildTarget.StandaloneLinux64,
             options = BuildOptions.None
         });

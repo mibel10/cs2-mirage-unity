@@ -111,6 +111,8 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         /// <summary>Last known ticket status.</summary>
         public UgsMatchmakerTicketStatus CurrentStatus { get; private set; } = UgsMatchmakerTicketStatus.Unknown;
 
+        private string _assignmentNotifiedTicketId = string.Empty;
+
         /// <summary>True when a ticket exists and has not reached a terminal local state.</summary>
         public bool HasActiveTicket =>
             !string.IsNullOrWhiteSpace(CurrentTicketId) &&
@@ -147,6 +149,15 @@ namespace CS2Prototype.Network.UGS.Matchmaking
             string normalizedQueue = queueName.Trim();
             string normalizedPlayerId = playerId.Trim();
 
+            if (HasActiveTicket)
+            {
+                var failed = UgsMatchmakerTicketResult.Failed(
+                    $"A matchmaker ticket is already active ({CurrentTicketId}). Cancel it before creating a new ticket.",
+                    normalizedQueue);
+                NotifyError(failed.Error);
+                return failed;
+            }
+
             try
             {
                 var players = new List<Unity.Services.Matchmaker.Models.Player>
@@ -155,7 +166,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 };
 
                 var options = new CreateTicketOptions(normalizedQueue, ticketAttributes ?? new Dictionary<string, object>());
-                CreateTicketResponse response = await MatchmakerService.Instance.CreateTicketAsync(players, options).ConfigureAwait(false);
+                CreateTicketResponse response = await MatchmakerService.Instance.CreateTicketAsync(players, options);
 
                 if (response == null || string.IsNullOrWhiteSpace(response.Id))
                 {
@@ -166,6 +177,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
 
                 CurrentTicketId = response.Id;
                 CurrentStatus = UgsMatchmakerTicketStatus.InProgress;
+                _assignmentNotifiedTicketId = string.Empty;
 
                 var result = new UgsMatchmakerTicketResult
                 {
@@ -202,7 +214,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
 
             try
             {
-                TicketStatusResponse response = await MatchmakerService.Instance.GetTicketAsync(id).ConfigureAwait(false);
+                TicketStatusResponse response = await MatchmakerService.Instance.GetTicketAsync(id);
                 if (response == null)
                 {
                     var failed = UgsMatchmakerTicketStatusResult.Failed(id, "Matchmaker GetTicketAsync returned null.");
@@ -213,8 +225,14 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 UgsMatchmakerAssignment assignment = BuildAssignment(response.Value as MultiplayAssignment);
                 UgsMatchmakerTicketStatus status = assignment?.Status ?? UgsMatchmakerTicketStatus.Unknown;
 
-                CurrentTicketId = id;
-                CurrentStatus = status;
+                // Only adopt the polled ticket as current when it is the current one
+                // (or none is tracked); a stale poll must not hijack current state.
+                if (string.IsNullOrWhiteSpace(CurrentTicketId) ||
+                    string.Equals(CurrentTicketId, id, StringComparison.Ordinal))
+                {
+                    CurrentTicketId = id;
+                    CurrentStatus = status;
+                }
 
                 var result = new UgsMatchmakerTicketStatusResult
                 {
@@ -227,8 +245,10 @@ namespace CS2Prototype.Network.UGS.Matchmaking
 
                 TicketStatusUpdated?.Invoke(result);
 
-                if (status == UgsMatchmakerTicketStatus.Found && assignment != null)
+                if (status == UgsMatchmakerTicketStatus.Found && assignment != null &&
+                    !string.Equals(_assignmentNotifiedTicketId, id, StringComparison.Ordinal))
                 {
+                    _assignmentNotifiedTicketId = id;
                     Debug.Log($"[UgsMatchmakerService] Match assignment found. TicketId={id}, MatchId={assignment.MatchId}, Ip={assignment.Ip}, Port={assignment.Port}");
                     AssignmentReceived?.Invoke(assignment);
                 }
@@ -249,7 +269,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         /// </summary>
         public async Task<UgsMatchmakerAssignment> GetAssignmentAsync(string ticketId = null)
         {
-            UgsMatchmakerTicketStatusResult status = await GetTicketStatusAsync(ticketId).ConfigureAwait(false);
+            UgsMatchmakerTicketStatusResult status = await GetTicketStatusAsync(ticketId);
             if (!status.Success)
             {
                 return new UgsMatchmakerAssignment
@@ -278,12 +298,13 @@ namespace CS2Prototype.Network.UGS.Matchmaking
 
             try
             {
-                await MatchmakerService.Instance.DeleteTicketAsync(id).ConfigureAwait(false);
+                await MatchmakerService.Instance.DeleteTicketAsync(id);
 
                 if (string.Equals(CurrentTicketId, id, StringComparison.Ordinal))
                 {
                     CurrentTicketId = string.Empty;
                     CurrentStatus = UgsMatchmakerTicketStatus.Cancelled;
+                    _assignmentNotifiedTicketId = string.Empty;
                 }
 
                 Debug.Log($"[UgsMatchmakerService] Ticket cancelled. TicketId={id}");
@@ -404,6 +425,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         {
             CurrentTicketId = string.Empty;
             CurrentStatus = UgsMatchmakerTicketStatus.Unknown;
+            _assignmentNotifiedTicketId = string.Empty;
         }
 
         private string ResolveTicketId(string ticketId)

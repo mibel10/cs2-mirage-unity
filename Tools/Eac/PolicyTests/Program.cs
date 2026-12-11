@@ -1,5 +1,8 @@
 using CS2Prototype.Multiplayer;
 
+if (args.Length > 1)
+    throw new InvalidOperationException("Uso: PolicyTests [caminho-do-certificado-tls] (no máximo um argumento).");
+
 var checks = 0;
 void Check(bool condition, string description)
 {
@@ -35,10 +38,19 @@ Check(!MirageRelayAdmission.CanEnter(true, true, true, true, false, false), "con
 Check(!MirageRelayAdmission.CanEnter(true, true, true, true, true, true), "uma falha impede a admissão");
 Console.WriteLine($"{checks} testes de política passaram (sem SDK ou Unity).");
 
-if (args.Length == 1)
+var tlsCertificate = args.Length == 1 ? args[0] : Environment.GetEnvironmentVariable("MIRAGE_TLS_TEST_CERT");
+if (!string.IsNullOrWhiteSpace(tlsCertificate))
 {
-    await TlsTests.RoundTrip(args[0]);
+    await TlsTests.RoundTrip(tlsCertificate);
     Console.WriteLine("PASS  TLS: conexão com certificado confiável e tráfego bidirecional");
-    await TlsTests.RejectWrongHost(args[0]);
+    await TlsTests.RejectWrongHost(tlsCertificate);
     Console.WriteLine("PASS  TLS: cliente rejeita nome ausente do certificado");
+}
+else if (string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase))
+{
+    throw new InvalidOperationException("Testes TLS exigidos neste ambiente (CI), mas nenhum certificado foi passado (argumento ou MIRAGE_TLS_TEST_CERT).");
+}
+else
+{
+    Console.WriteLine("SKIP  TLS: nenhum certificado passado; testes TLS não executados.");
 }

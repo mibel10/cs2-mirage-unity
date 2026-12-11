@@ -52,6 +52,7 @@ namespace CS2Prototype.UI
         private RectTransform _selected;
         private Canvas _rootCanvas;
         private readonly Dictionary<string, Vector2> _defaultPositions = new Dictionary<string, Vector2>();
+        private readonly Vector3[] _clampCorners = new Vector3[4];
 
         private void Awake()
         {
@@ -78,12 +79,14 @@ namespace CS2Prototype.UI
 
         private void OnDisable()
         {
-            IsEditMode = false;
+            if (IsEditMode) SetEditMode(false, true);
+            else IsEditMode = false;
             if (editorToolbarRoot != null) editorToolbarRoot.SetActive(false);
         }
 
         private void OnDestroy()
         {
+            if (IsEditMode) SetEditMode(false, true);
             IsEditMode = false;
         }
 
@@ -147,8 +150,51 @@ namespace CS2Prototype.UI
         public void DragSelected(Vector2 screenDelta)
         {
             if (!IsEditMode || _selected == null) return;
+            if (!IsFiniteValue(screenDelta.x) || !IsFiniteValue(screenDelta.y)) return;
             float scaleFactor = (_rootCanvas != null && _rootCanvas.scaleFactor > 0.01f) ? _rootCanvas.scaleFactor : 1f;
             _selected.anchoredPosition += screenDelta / scaleFactor;
+            ClampToParent(_selected);
+        }
+
+        private static bool IsFiniteValue(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
+        private float GetUserAlpha(RectTransform rt, CanvasGroup cg)
+        {
+            if (joystick != null && joystick.background == rt)
+            {
+                float m = joystick.opacityMultiplier;
+                return IsFiniteValue(m) ? Mathf.Clamp(m, 0.25f, 1.0f) : 1f;
+            }
+            return cg != null ? cg.alpha : 0.85f;
+        }
+
+        private void ClampToParent(RectTransform rt)
+        {
+            if (rt == null) return;
+            if (!IsFiniteValue(rt.anchoredPosition.x) || !IsFiniteValue(rt.anchoredPosition.y))
+            {
+                rt.anchoredPosition = _defaultPositions.TryGetValue(rt.name, out Vector2 def) ? def : Vector2.zero;
+                return;
+            }
+            RectTransform parent = rt.parent as RectTransform;
+            if (parent == null) return;
+            Rect pr = parent.rect;
+            if (pr.width <= 0f || pr.height <= 0f) return;
+            rt.GetWorldCorners(_clampCorners);
+            float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+            for (int i = 0; i < _clampCorners.Length; i++)
+            {
+                Vector3 p = parent.InverseTransformPoint(_clampCorners[i]);
+                if (!IsFiniteValue(p.x) || !IsFiniteValue(p.y)) return;
+                minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x);
+                minY = Mathf.Min(minY, p.y); maxY = Mathf.Max(maxY, p.y);
+            }
+            Vector2 shift = Vector2.zero;
+            if (minX < pr.xMin) shift.x = pr.xMin - minX;
+            else if (maxX > pr.xMax) shift.x = pr.xMax - maxX;
+            if (minY < pr.yMin) shift.y = pr.yMin - minY;
+            else if (maxY > pr.yMax) shift.y = pr.yMax - maxY;
+            if (shift != Vector2.zero) rt.anchoredPosition += shift;
         }
 
         private void AdjustSelectedScale(float delta)
@@ -166,9 +212,18 @@ namespace CS2Prototype.UI
             if (_selected == null) return;
             CanvasGroup cg = _selected.GetComponent<CanvasGroup>();
             if (cg == null) cg = _selected.gameObject.AddComponent<CanvasGroup>();
-            cg.alpha = Mathf.Clamp(cg.alpha + delta, 0.25f, 1.0f);
             if (joystick != null && joystick.background == _selected)
-                joystick.opacityMultiplier = cg.alpha;
+            {
+                // Single source of truth: multiplier. cg.alpha is derived by
+                // VirtualJoystick.Update outside edit mode; writing it here is
+                // only edit-mode feedback and must never be saved as the value.
+                joystick.opacityMultiplier = Mathf.Clamp(joystick.opacityMultiplier + delta, 0.25f, 1.0f);
+                cg.alpha = joystick.opacityMultiplier;
+            }
+            else
+            {
+                cg.alpha = Mathf.Clamp(cg.alpha + delta, 0.25f, 1.0f);
+            }
             RefreshToolbarLabels();
         }
 
@@ -191,7 +246,7 @@ namespace CS2Prototype.UI
                         rt.anchoredPosition = defPos;
                     rt.localScale = Vector3.one;
                     CanvasGroup cg = rt.GetComponent<CanvasGroup>();
-                    if (cg != null) cg.alpha = 0.85f;
+                    if (cg != null && !(joystick != null && joystick.background == rt)) cg.alpha = 0.85f;
                     rt.GetComponent<TouchActionButton>()?.RefreshBaseScale();
                 }
             }
@@ -226,7 +281,7 @@ namespace CS2Prototype.UI
                         posX = rt.anchoredPosition.x,
                         posY = rt.anchoredPosition.y,
                         scale = rt.localScale.x,
-                        alpha = cg != null ? cg.alpha : 0.85f
+                        alpha = GetUserAlpha(rt, cg)
                     });
                 }
             }
@@ -258,18 +313,29 @@ namespace CS2Prototype.UI
                         RectTransform rt = editableControls[j];
                         if (rt != null && rt.name == st.name)
                         {
-                            rt.anchoredPosition = new Vector2(st.posX, st.posY);
-                            float s = Mathf.Clamp(st.scale, 0.60f, 1.80f);
+                            if (IsFiniteValue(st.posX) && IsFiniteValue(st.posY))
+                            {
+                                rt.anchoredPosition = new Vector2(st.posX, st.posY);
+                                ClampToParent(rt);
+                            }
+                            float s = IsFiniteValue(st.scale) ? Mathf.Clamp(st.scale, 0.60f, 1.80f) : 1f;
                             rt.localScale = new Vector3(s, s, 1f);
+                            float savedAlpha = IsFiniteValue(st.alpha) ? Mathf.Clamp(st.alpha, 0.25f, 1.0f) : 0.85f;
                             CanvasGroup cg = rt.GetComponent<CanvasGroup>();
-                            if (cg == null) cg = rt.gameObject.AddComponent<CanvasGroup>();
-                            cg.alpha = Mathf.Clamp(st.alpha, 0.25f, 1.0f);
-                            rt.GetComponent<TouchActionButton>()?.RefreshBaseScale();
                             if (joystick != null && joystick.background == rt)
                             {
-                                joystick.SetHomePosition(rt.anchoredPosition);
-                                joystick.opacityMultiplier = cg.alpha;
+                                joystick.opacityMultiplier = savedAlpha;
+                                if (cg != null && joystick.visualGroup == cg)
+                                    cg.alpha = joystick.idleAlpha * savedAlpha;
                             }
+                            else
+                            {
+                                if (cg == null) cg = rt.gameObject.AddComponent<CanvasGroup>();
+                                cg.alpha = savedAlpha;
+                            }
+                            rt.GetComponent<TouchActionButton>()?.RefreshBaseScale();
+                            if (joystick != null && joystick.background == rt)
+                                joystick.SetHomePosition(rt.anchoredPosition);
                             break;
                         }
                     }
@@ -285,7 +351,7 @@ namespace CS2Prototype.UI
                 string n = _selected != null ? _selected.name.Replace("Touch_", "") : "Nenhum";
                 float s = _selected != null ? _selected.localScale.x : 1f;
                 CanvasGroup cg = _selected != null ? _selected.GetComponent<CanvasGroup>() : null;
-                float a = cg != null ? cg.alpha : 0.85f;
+                float a = _selected != null ? GetUserAlpha(_selected, cg) : 0.85f;
                 selectedLabelText.text = $"EDITAR HUD: {n}  |  TAM: {Mathf.RoundToInt(s * 100f)}%  |  OPAC: {Mathf.RoundToInt(a * 100f)}%";
             }
             if (joystickModeBtn != null && joystick != null)

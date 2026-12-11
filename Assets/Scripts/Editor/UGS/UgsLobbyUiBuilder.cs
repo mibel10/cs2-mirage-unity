@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using CS2Prototype.Network.UGS.Matchmaking;
 using CS2Prototype.UI.UGS;
 using UnityEditor;
 using UnityEngine;
@@ -198,7 +199,7 @@ namespace CS2Prototype.Editor.UGS
                 float y = -80f;
                 InputField roomName = CreateLabeledInput(root.transform, "RoomName", "Room Name", new Vector2(40f, y), new Vector2(-40f, y - 34f));
                 y -= 72f;
-                Dropdown map = CreateLabeledDropdown(root.transform, "Map", "Map", new Vector2(40f, y), new Vector2(-40f, y - 34f), new List<string> { "de_dust2", "de_mirage", "de_inferno" });
+                Dropdown map = CreateLabeledDropdown(root.transform, "Map", "Map", new Vector2(40f, y), new Vector2(-40f, y - 34f), new List<string> { "mirage", "vertigo", "cache", "training" });
                 y -= 72f;
                 Dropdown mode = CreateLabeledDropdown(root.transform, "Mode", "Mode", new Vector2(40f, y), new Vector2(-40f, y - 34f), new List<string> { "Competitive", "Casual", "Deathmatch" });
                 y -= 72f;
@@ -226,7 +227,7 @@ namespace CS2Prototype.Editor.UGS
                 so.FindProperty("createRoomButton").objectReferenceValue = createButton;
                 so.FindProperty("statusText").objectReferenceValue = status;
                 so.FindProperty("defaultRoomName").stringValue = "My Room";
-                so.FindProperty("defaultMap").stringValue = "de_dust2";
+                so.FindProperty("defaultMap").stringValue = "mirage";
                 so.FindProperty("defaultMode").stringValue = "Competitive";
                 so.FindProperty("defaultMaxPlayers").intValue = 10;
                 so.FindProperty("minPlayers").intValue = 2;
@@ -326,8 +327,24 @@ namespace CS2Prototype.Editor.UGS
                 Text memberList = CreateTextObject("MemberListText", root.transform, "No party members yet.", 16, LabelColor, TextAnchor.UpperLeft).GetComponent<Text>();
                 SetAnchored(memberList.GetComponent<RectTransform>(), new Vector2(40f, -84f), new Vector2(600f, -230f));
 
+                GameObject memberListContainer = CreateUiObject("MemberListContainer", root.transform, typeof(VerticalLayoutGroup));
+                SetAnchored(memberListContainer.GetComponent<RectTransform>(), new Vector2(40f, -84f), new Vector2(600f, -230f));
+                VerticalLayoutGroup memberLayout = memberListContainer.GetComponent<VerticalLayoutGroup>();
+                memberLayout.spacing = 4f;
+                memberLayout.childControlWidth = true;
+                memberLayout.childControlHeight = true;
+                memberLayout.childForceExpandWidth = true;
+                memberLayout.childForceExpandHeight = false;
+
+                GameObject memberEntryTemplate = CreateTextObject("MemberEntryTemplate", memberListContainer.transform, "Member", 16, LabelColor, TextAnchor.MiddleLeft);
+                LayoutElement memberEntryLE = memberEntryTemplate.AddComponent<LayoutElement>();
+                memberEntryLE.preferredHeight = 22f;
+                memberEntryTemplate.SetActive(false);
+
                 Text inviteCodeText = CreateTextObject("InviteCodeText", root.transform, "Code: -", 16, HeaderColor, TextAnchor.MiddleLeft).GetComponent<Text>();
                 SetAnchored(inviteCodeText.GetComponent<RectTransform>(), new Vector2(40f, -244f), new Vector2(340f, -274f));
+
+                Button copyInviteCodeBtn = CreateButton(root.transform, "CopyInviteCodeButton", "COPY CODE", new Vector2(350f, 186f), new Vector2(600f, 216f), SecondaryButtonColor);
 
                 InputField joinCodeInput = CreateLabeledInput(root.transform, "JoinPartyCode", "Party Code", new Vector2(40f, -290f), new Vector2(-220f, -324f));
                 Button joinByCodeBtn = CreateButton(root.transform, "JoinPartyButton", "JOIN", new Vector2(430f, 120f), new Vector2(600f, 158f), SecondaryButtonColor);
@@ -343,6 +360,9 @@ namespace CS2Prototype.Editor.UGS
                 PartyLobbyPanelController controller = root.AddComponent<PartyLobbyPanelController>();
                 SerializedObject so = new SerializedObject(controller);
                 so.FindProperty("memberListText").objectReferenceValue = memberList;
+                so.FindProperty("memberListContainer").objectReferenceValue = memberListContainer.transform;
+                so.FindProperty("memberEntryTemplate").objectReferenceValue = memberEntryTemplate.GetComponent<Text>();
+                so.FindProperty("copyInviteCodeButton").objectReferenceValue = copyInviteCodeBtn;
                 so.FindProperty("inviteCodeText").objectReferenceValue = inviteCodeText;
                 so.FindProperty("joinCodeInputField").objectReferenceValue = joinCodeInput;
                 so.FindProperty("joinByCodeButton").objectReferenceValue = joinByCodeBtn;
@@ -377,6 +397,15 @@ namespace CS2Prototype.Editor.UGS
                 Text timer = CreateTextObject("TimerText", root.transform, "10s", 22, HeaderColor, TextAnchor.MiddleCenter).GetComponent<Text>();
                 SetAnchored(timer.GetComponent<RectTransform>(), new Vector2(30f, -114f), new Vector2(430f, -148f));
 
+                GameObject timerFillGo = CreateUiObject("TimerFill", root.transform, typeof(Image));
+                SetAnchored(timerFillGo.GetComponent<RectTransform>(), new Vector2(30f, -158f), new Vector2(430f, -174f));
+                Image timerFill = timerFillGo.GetComponent<Image>();
+                timerFill.type = Image.Type.Filled;
+                timerFill.fillMethod = Image.FillMethod.Horizontal;
+                timerFill.fillOrigin = 0;
+                timerFill.fillAmount = 1f;
+                timerFill.color = new Color(0.35f, 0.85f, 1f, 1f);
+
                 Button acceptBtn = CreateButton(root.transform, "AcceptButton", "ACCEPT", new Vector2(50f, 36f), new Vector2(220f, 88f), ButtonColor);
                 Button declineBtn = CreateButton(root.transform, "DeclineButton", "DECLINE", new Vector2(240f, 36f), new Vector2(410f, 88f), SecondaryButtonColor);
                 Text acceptBtnText = acceptBtn.GetComponentInChildren<Text>();
@@ -390,6 +419,7 @@ namespace CS2Prototype.Editor.UGS
                 so.FindProperty("acceptButtonText").objectReferenceValue = acceptBtnText;
                 so.FindProperty("acceptButton").objectReferenceValue = acceptBtn;
                 so.FindProperty("declineButton").objectReferenceValue = declineBtn;
+                so.FindProperty("timerFillImage").objectReferenceValue = timerFill;
                 so.ApplyModifiedPropertiesWithoutUndo();
 
                 return SavePrefab(root, "MatchFoundPanel.prefab");
@@ -413,9 +443,10 @@ namespace CS2Prototype.Editor.UGS
                 Text queueDesc = CreateTextObject("QueueDescriptionText", root.transform, "Ranked 5v5 competitive matchmaking.", 16, SubtleTextColor, TextAnchor.UpperLeft).GetComponent<Text>();
                 SetAnchored(queueDesc.GetComponent<RectTransform>(), new Vector2(40f, -108f), new Vector2(720f, -82f));
 
-                Button compButton = CreateButton(root.transform, "CompetitiveQueueButton", "Competitive", new Vector2(40f, -150f), new Vector2(250f, -196f), ButtonColor);
-                Button casualButton = CreateButton(root.transform, "CasualQueueButton", "Casual", new Vector2(270f, -150f), new Vector2(480f, -196f), SecondaryButtonColor);
-                Button dmButton = CreateButton(root.transform, "DeathmatchQueueButton", "Deathmatch", new Vector2(500f, -150f), new Vector2(710f, -196f), SecondaryButtonColor);
+                Button compButton = CreateButton(root.transform, "CompetitiveQueueButton", "Competitive", new Vector2(40f, -150f), new Vector2(200f, -196f), ButtonColor);
+                Button premierButton = CreateButton(root.transform, "PremierQueueButton", "Premier", new Vector2(210f, -150f), new Vector2(370f, -196f), SecondaryButtonColor);
+                Button wingmanButton = CreateButton(root.transform, "WingmanQueueButton", "Wingman", new Vector2(380f, -150f), new Vector2(540f, -196f), SecondaryButtonColor);
+                Button dmButton = CreateButton(root.transform, "DeathmatchQueueButton", "Deathmatch", new Vector2(550f, -150f), new Vector2(710f, -196f), SecondaryButtonColor);
 
                 Button searchButton = CreateButton(root.transform, "SearchButton", "FIND MATCH", new Vector2(40f, 78f), new Vector2(250f, 126f), ButtonColor);
                 Button cancelButton = CreateButton(root.transform, "CancelButton", "CANCEL", new Vector2(270f, 78f), new Vector2(430f, 126f), SecondaryButtonColor);
@@ -459,10 +490,11 @@ namespace CS2Prototype.Editor.UGS
                 so.FindProperty("matchFoundDisplaySeconds").floatValue = 2f;
 
                 SerializedProperty queueOptions = so.FindProperty("queueOptions");
-                queueOptions.arraySize = 3;
-                ConfigureQueueOption(queueOptions.GetArrayElementAtIndex(0), "competitive", "Competitive", "Ranked 5v5 competitive matchmaking.", compButton);
-                ConfigureQueueOption(queueOptions.GetArrayElementAtIndex(1), "casual", "Casual", "Relaxed matches with quick queue times.", casualButton);
-                ConfigureQueueOption(queueOptions.GetArrayElementAtIndex(2), "deathmatch", "Deathmatch", "Fast respawn warmup and aim practice.", dmButton);
+                queueOptions.arraySize = 4;
+                ConfigureQueueOption(queueOptions.GetArrayElementAtIndex(0), UgsQueueIds.Competitive5v5, "Competitive", "Ranked 5v5 competitive matchmaking.", compButton);
+                ConfigureQueueOption(queueOptions.GetArrayElementAtIndex(1), UgsQueueIds.Premier5v5, "Premier", "Premier 5v5 with pick/ban.", premierButton);
+                ConfigureQueueOption(queueOptions.GetArrayElementAtIndex(2), UgsQueueIds.Wingman2v2, "Wingman", "Wingman 2v2 on a single bombsite.", wingmanButton);
+                ConfigureQueueOption(queueOptions.GetArrayElementAtIndex(3), UgsQueueIds.Deathmatch, "Deathmatch", "Fast respawn warmup and aim practice.", dmButton);
 
                 so.ApplyModifiedPropertiesWithoutUndo();
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using CS2Prototype.Core;
 using CS2Prototype.UI;
 using UnityEditor;
@@ -12,6 +13,7 @@ public static class RadarCalloutTests
     [MenuItem("CS2 Prototype/Tests/Radar Callouts")]
     public static void RunAll()
     {
+        if (Application.isPlaying) throw new InvalidOperationException("Execute as regressões fora de Play Mode.");
         _passed = 0;
         Check(MapCallouts.ResolveLocal("mirage", new Vector3(25, .1f, -10)) == "A", "Mirage site matches actual scene coordinates");
         Check(MapCallouts.ResolveLocal("mirage", new Vector3(35, 3.2f, 5)) == "Palace", "Mirage elevated Palace");
@@ -38,14 +40,14 @@ public static class RadarCalloutTests
                 Check(MapCallouts.Resolve("mirage", new Vector3(25, .1f, -10)) == "A",
                     "MapId + world-position public API resolves the bound real-map coordinate");
             }
-            finally { UnityEngine.Object.DestroyImmediate(mirageRoot); }
+            finally { UnityEngine.Object.DestroyImmediate(mirageRoot); RemoveDestroyedRegistration("mirage"); }
             root.transform.position = new Vector3(100, 20, -100);
             root.transform.rotation = Quaternion.Euler(0, 37, 0);
             var map = root.AddComponent<MapDefinition>(); map.mapId = "reactor";
             Check(MapCallouts.Resolve(map, root.transform.TransformPoint(new Vector3(0, 5.1f, 2))) == "A · superior",
                 "World overload honors map translation and rotation without changing registry");
         }
-        finally { UnityEngine.Object.DestroyImmediate(root); }
+        finally { UnityEngine.Object.DestroyImmediate(root); RemoveDestroyedRegistration("reactor"); }
 
         string[] maps = { "mirage", "vertigo", "cache", "training", "reactor", "astrolabio", "doca9", "prisma", "horizonte" };
         foreach (string id in maps)
@@ -78,5 +80,15 @@ public static class RadarCalloutTests
     {
         if (!valid) throw new Exception("[RadarCalloutTests] FAIL: " + name);
         _passed++;
+    }
+
+    // MapCallouts has no public unregister; drop a fixture registration once its
+    // MapDefinition has been destroyed so the static registry does not retain it.
+    private static void RemoveDestroyedRegistration(string mapId)
+    {
+        FieldInfo mapsField = typeof(MapCallouts).GetField("Maps", BindingFlags.NonPublic | BindingFlags.Static);
+        if (mapsField?.GetValue(null) is Dictionary<string, MapDefinition> maps &&
+            maps.TryGetValue(mapId, out MapDefinition registered) && registered == null)
+            maps.Remove(mapId);
     }
 }

@@ -65,7 +65,20 @@ namespace CS2Prototype.Network.UGS.Vivox
                 return null;
             }
 
-            return _participants.TryGetValue(playerId, out ParticipantInfo info) ? info : null;
+            // Return a copy so external mutation cannot bypass the change events.
+            return _participants.TryGetValue(playerId, out ParticipantInfo info) ? SnapshotOf(info) : null;
+        }
+
+        private static ParticipantInfo SnapshotOf(ParticipantInfo info)
+        {
+            return new ParticipantInfo
+            {
+                PlayerId = info.PlayerId,
+                DisplayName = info.DisplayName,
+                IsSpeaking = info.IsSpeaking,
+                IsMutedForMe = info.IsMutedForMe,
+                Volume = info.Volume
+            };
         }
 
         /// <summary>
@@ -73,7 +86,12 @@ namespace CS2Prototype.Network.UGS.Vivox
         /// </summary>
         public IReadOnlyCollection<ParticipantInfo> GetParticipants()
         {
-            return _participants.Values;
+            // Snapshot copy: enumerating the live dictionary while a callback
+            // upserts/removes would throw.
+            var snapshot = new List<ParticipantInfo>(_participants.Count);
+            foreach (ParticipantInfo info in _participants.Values)
+                snapshot.Add(SnapshotOf(info));
+            return snapshot;
         }
 
         /// <summary>
@@ -107,9 +125,24 @@ namespace CS2Prototype.Network.UGS.Vivox
             {
                 existing.DisplayName = displayName;
             }
+
+            float clampedVolume = Mathf.Clamp01(volume);
+            bool speakingChanged = existing.IsSpeaking != isSpeaking;
+            bool mutedChanged = existing.IsMutedForMe != isMutedForMe;
+            bool volumeChanged = !Mathf.Approximately(existing.Volume, clampedVolume);
+
             existing.IsSpeaking = isSpeaking;
             existing.IsMutedForMe = isMutedForMe;
-            existing.Volume = Mathf.Clamp01(volume);
+            existing.Volume = clampedVolume;
+
+            // Fire only on actual change so subscribers never miss a transition
+            // (previously an upsert silently reset speaking/mute/volume).
+            if (speakingChanged)
+                ParticipantSpeakingChanged?.Invoke(playerId, isSpeaking);
+            if (mutedChanged)
+                ParticipantMutedForMeChanged?.Invoke(playerId, isMutedForMe);
+            if (volumeChanged)
+                ParticipantVolumeChanged?.Invoke(playerId, clampedVolume);
         }
 
         /// <summary>
@@ -141,8 +174,20 @@ namespace CS2Prototype.Network.UGS.Vivox
                 return;
             }
 
+            // Same create-on-demand policy as SetMutedForMe/SetVolume: a speaking
+            // callback that arrives before the join tracking still creates the
+            // participant (and fires Joined) instead of being silently dropped.
             if (!_participants.TryGetValue(playerId, out ParticipantInfo info))
             {
+                info = new ParticipantInfo
+                {
+                    PlayerId = playerId,
+                    DisplayName = playerId,
+                    IsSpeaking = isSpeaking
+                };
+                _participants[playerId] = info;
+                ParticipantJoined?.Invoke(playerId);
+                ParticipantSpeakingChanged?.Invoke(playerId, isSpeaking);
                 return;
             }
 

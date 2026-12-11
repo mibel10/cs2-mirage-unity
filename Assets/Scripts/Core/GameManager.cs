@@ -114,6 +114,8 @@ namespace CS2Prototype.Core
         public ArmorSystem PlayerArmor => _playerHealth?.EquippedArmor;
         private bool _resolvingBombBlast;
         private bool _localDefuseHeld;
+        private bool _lastDefuseByLocalPlayer;
+        private string _lastDefuseByName;
         public PlantedBomb ActiveBomb => _plantedBomb;
         private MainMenuController _menuInput;
         private BuyMenuController _buyInput;
@@ -736,7 +738,10 @@ namespace CS2Prototype.Core
             Vector3 bPos = bombPlanted ? _plantedBomb.transform.position : Vector3.zero;
             string bSite = bombPlanted ? _plantedBomb.siteName : "A";
             float bTime = bombPlanted ? _plantedBomb.TimeRemaining : 0f;
-            net.SendRoundSyncToPeer(peerId, RoundNumber, CtScore, TScore, _roundTimer, _onlineIsFreeze, _onlineIsWarmup, _onlineBombCarrierPeerId, bombPlanted, bPos, bSite, bTime);
+            // bombTimeRem is unused when !bombPlanted; carry the freeze remaining
+            // there during freeze so a late joiner waits only the host's remainder.
+            float syncBombTime = bombPlanted ? bTime : _onlineIsFreeze ? _freezeRemaining : 0f;
+            net.SendRoundSyncToPeer(peerId, RoundNumber, CtScore, TScore, _roundTimer, _onlineIsFreeze, _onlineIsWarmup, _onlineBombCarrierPeerId, bombPlanted, bPos, bSite, syncBombTime);
             if (!bombPlanted && !_onlineIsWarmup && !_onlineRoundEnded) PublishOnlineC4(net, peerId);
         }
 
@@ -810,7 +815,9 @@ namespace CS2Prototype.Core
                 if (isWarmup) _hud?.ShowRoundBanner("AQUECIMENTO — AGUARDANDO TIME ADVERSÁRIO", new Color(0.35f, 0.85f, 1f));
                 else
                 {
-                    float briefFreeze = Mathf.Clamp(timeRem, 0f, ReadBuyTiming().FreezeSeconds);
+                    float briefFreeze = !bombPlanted && bombTimeRem > 0f
+                        ? Mathf.Clamp(bombTimeRem, 0f, ReadBuyTiming().FreezeSeconds)
+                        : Mathf.Clamp(timeRem, 0f, ReadBuyTiming().FreezeSeconds);
                     OpenBuyWindow(briefFreeze);
                     StartCoroutine(OnlineFreezeTimeRoutine(briefFreeze));
                 }
@@ -855,8 +862,9 @@ namespace CS2Prototype.Core
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
             if (!IsOnlineMatch || net == null || !net.IsHost || _onlineRoundEnded || _plantedBomb == null ||
                 !_plantedBomb.IsFinished || defuserPeerId != _serverCompletedDefuser || defuserPeerId <= 0) return;
-            if (defuserPeerId == net.LocalPeerId) AddMoney(300);
-            HostEndOnlineRound(true, $"BOMBA DESARMADA POR {defuserName.ToUpper()} — CTs VENCEM!");
+            // The $300 bonus is credited in ApplyOnlineRoundEnd from this marker,
+            // so the remote defuser (not only this host) is paid exactly once.
+            HostEndOnlineRound(true, $"BOMBA DESARMADA POR {defuserName.ToUpper()} — CTs VENCEM! [DEFUSE:{defuserPeerId}]");
         }
 
         private void HandleOnlineBombExplodedReceived(Vector3 blastPos)
@@ -866,9 +874,23 @@ namespace CS2Prototype.Core
             ApplyLocalBombBlastDamage(blastPos);
         }
 
+        private static int ParseDefuseBonusPeer(string bannerMsg, out string cleanBanner)
+        {
+            cleanBanner = bannerMsg;
+            if (string.IsNullOrEmpty(bannerMsg)) return 0;
+            const string marker = "[DEFUSE:";
+            int start = bannerMsg.LastIndexOf(marker, System.StringComparison.Ordinal);
+            if (start < 0) return 0;
+            int end = bannerMsg.IndexOf(']', start + marker.Length);
+            if (end < 0 || !int.TryParse(bannerMsg.Substring(start + marker.Length, end - start - marker.Length), out int peer) || peer <= 0) return 0;
+            cleanBanner = bannerMsg.Substring(0, start).TrimEnd();
+            return peer;
+        }
+
         private void SpawnOnlinePlantedBomb(Vector3 plantPos, string siteName, float remainingTime)
         {
             _serverCompletedDefuser = _hostDefuserPeer = 0;
+            _localDefuseOwnsBomb = false;
             _localDefusePrediction = 0;
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
             bool isHost = net != null && net.IsHost;
@@ -900,6 +922,8 @@ namespace CS2Prototype.Core
         {
             if (RoundNumber <= 0 || RoundNumber == _lastOnlineRewardedRound) return;
             _lastOnlineRewardedRound = RoundNumber;
+            int defuseBonusPeer = ParseDefuseBonusPeer(bannerMsg, out string cleanBanner);
+            bannerMsg = cleanBanner;
             ClearLooseRadarC4();
             _onlineBombCarrierPeerId = -1;
             _weaponController?.SetCanShoot(false);
@@ -916,6 +940,8 @@ namespace CS2Prototype.Core
             bool playerTeamWon = (ctWon && _playerTeam == "CT") || (!ctWon && _playerTeam == "T");
             if (playerTeamWon) _lossBonus.RecordWin(); else _lossBonus.RecordLoss();
             int lossBonus = _lossBonus.GetBonus();
+            var bonusNet = OnlineMultiplayerManager.Instance;
+            if (defuseBonusPeer > 0 && bonusNet != null && defuseBonusPeer == bonusNet.LocalPeerId) AddMoney(300);
 
             if (playerTeamWon)
             {
@@ -1200,6 +1226,7 @@ namespace CS2Prototype.Core
             if (_localDefuseHeld && _plantedBomb != null && !IsOnlineMatch)
                 _plantedBomb.UpdateDefuse(false, 0f);
             _localDefuseHeld = false;
+            _localDefuseOwnsBomb = false;
             _localDefusePrediction = 0;
         }
 
@@ -1485,15 +1512,19 @@ namespace CS2Prototype.Core
             return null;
         }
 
-        private void HandleBombPlanted(Vector3 plantPos, string siteName)
+        private void HandleBombPlanted(Vector3 plantPos, string siteName) => HandleBombPlanted(plantPos, siteName, false);
+
+        private void HandleBombPlanted(Vector3 plantPos, string siteName, bool byLocalPlayer)
         {
             if (!_roundActive || _plantedBomb != null) return;
 
             ClearLooseRadarC4();
-            MatchRules.SetBombPlanted(_playerTeam == "T" ? "Você" : "Bot");
+            _localDefuseOwnsBomb = false;
+            MatchRules.SetBombPlanted(byLocalPlayer ? "Você" : "Bot");
             _plantedBomb = PlantedBomb.Spawn(plantPos, siteName);
             _plantedBomb.OnExploded += HandleBombExploded;
             _plantedBomb.OnDefused += HandleBombDefused;
+            if (byLocalPlayer) AddMoney(300);
 
             _hud?.ShowRoundBanner($"THE BOMB HAS BEEN PLANTED AT SITE {siteName}!", new Color(1f, 0.25f, 0.20f));
             _hud?.ShowWarningToast($"BOMB PLANTED AT SITE {siteName} — HOLD [E] TO DEFUSE!", new Color(1f, 0.35f, 0.25f), 4.5f);
@@ -1520,7 +1551,20 @@ namespace CS2Prototype.Core
                 }
                 return;
             }
+            _lastDefuseByLocalPlayer = _localDefuseOwnsBomb;
+            _lastDefuseByName = _lastDefuseByLocalPlayer ? "Você" : FindDefusingBotName();
+            if (_lastDefuseByLocalPlayer) AddMoney(300);
             EndRound(true, "BOMB HAS BEEN DEFUSED — COUNTER-TERRORISTS WIN!");
+        }
+
+        private string FindDefusingBotName()
+        {
+            for (int i = 0; i < _activeBots.Count; i++)
+            {
+                GameObject bot = _activeBots[i];
+                if (bot != null && bot.TryGetComponent<BotAI>(out var ai) && ai.HoldingDefuse) return bot.name;
+            }
+            return "Bot";
         }
 
         private void ApplyLocalBombBlastDamage(Vector3 blastPos)
@@ -1723,13 +1767,18 @@ namespace CS2Prototype.Core
             _hud?.SetDefuseProgress(false, 0f);
             _hud?.SetInteractionPrompt("");
 
-            if (bannerMessage.Contains("DEFUSED")) _playerDefusesThisMatch++;
+            bool defuseByLocalPlayer = bannerMessage.Contains("DEFUSED") && _lastDefuseByLocalPlayer;
+            string defuserName = _lastDefuseByLocalPlayer ? "Você" :
+                !string.IsNullOrEmpty(_lastDefuseByName) ? _lastDefuseByName : "Bot";
+            if (defuseByLocalPlayer) _playerDefusesThisMatch++;
 
             RoundWinReason winReason = bannerMessage.Contains("DEFUSED") ? RoundWinReason.BombDefused
                 : (bannerMessage.Contains("EXPLODED") ? RoundWinReason.BombExploded
                 : (bannerMessage.Contains("TIME") ? RoundWinReason.TimeExpired : RoundWinReason.Elimination));
 
-            if (winReason == RoundWinReason.BombDefused) MatchRules.RecordDefuse("Você");
+            if (winReason == RoundWinReason.BombDefused) MatchRules.RecordDefuse(defuserName);
+            _lastDefuseByLocalPlayer = false;
+            _lastDefuseByName = null;
 
             bool resolved = MatchRules.TryResolveRound(ctWon, winReason, out RoundMvpInfo mvp, out MatchResultSummary summary);
             bool playerTeamWon = (ctWon && _playerTeam == "CT") || (!ctWon && _playerTeam == "T");
@@ -1754,14 +1803,28 @@ namespace CS2Prototype.Core
             if (playerTeamWon) _lossBonus.RecordWin(); else _lossBonus.RecordLoss();
             int lossBonus = _lossBonus.GetBonus();
 
-            if (MatchRules.HalftimePending)
+            // Regulation halftime resets money/weapons; an overtime side swap
+            // (SideSwapPending) only flips teams and keeps the round reward below.
+            bool regulationHalftime = MatchRules.HalftimePending;
+            if (regulationHalftime || MatchRules.SideSwapPending)
             {
                 _playerTeam = _playerTeam == "CT" ? "T" : "CT";
-                _lossBonus.Reset();
-                PlayerMoney = startingMoney;
-                _hud?.UpdateMoney(PlayerMoney);
-                _hud?.ShowRoundBanner($"{bannerMessage}  |  MVP: {mvp.playerName}", ctWon ? new Color(0.35f, 0.78f, 1f) : new Color(0.95f, 0.68f, 0.22f));
-                _hud?.ShowWarningToast($"HALFTIME! TROCA DE LADOS — AGORA VOCÊ É {_playerTeam}!", new Color(0.35f, 0.85f, 1f), 4.0f);
+                if (regulationHalftime)
+                {
+                    _lossBonus.Reset();
+                    PlayerMoney = startingMoney;
+                    _hud?.UpdateMoney(PlayerMoney);
+                    _hud?.ShowRoundBanner($"{bannerMessage}  |  MVP: {mvp.playerName}", ctWon ? new Color(0.35f, 0.78f, 1f) : new Color(0.95f, 0.68f, 0.22f));
+                    _hud?.ShowWarningToast($"HALFTIME! TROCA DE LADOS — AGORA VOCÊ É {_playerTeam}!", new Color(0.35f, 0.85f, 1f), 4.0f);
+                }
+                else
+                {
+                    _hud?.ShowWarningToast($"PRORROGAÇÃO! TROCA DE LADOS — AGORA VOCÊ É {_playerTeam}!", new Color(0.35f, 0.85f, 1f), 4.0f);
+                }
+            }
+            if (regulationHalftime)
+            {
+                // Halftime: money was reset above; no round win/loss reward.
             }
             else if (playerTeamWon)
             {

@@ -52,7 +52,9 @@ namespace CS2Prototype.Core
             if (received)
             {
                 _record.damageReceived = Sum(_record.damageReceived, health);
-                _record.damageReceivedKnown = true;
+                // Sem flag de completude companheira, startedLate não liga o total:
+                // o subtotal pós-join seria exibido como total da partida.
+                if (!_record.startedLate) _record.damageReceivedKnown = true;
             }
             else
             {
@@ -79,7 +81,7 @@ namespace CS2Prototype.Core
         {
             if (_sealed || Online || round <= 0 || round > 10000) return false;
             _record.kills = Math.Min(100000, _record.kills + 1);
-            _record.killsKnown = true;
+            if (!_record.startedLate) _record.killsKnown = true;
             Add(MatchReviewEventKind.Kill, round, 0, victim);
             return true;
         }
@@ -88,7 +90,7 @@ namespace CS2Prototype.Core
         {
             if (_sealed || Online || round <= 0 || round > 10000) return false;
             _record.deaths = Math.Min(100000, _record.deaths + 1);
-            _record.deathsKnown = true;
+            if (!_record.startedLate) _record.deathsKnown = true;
             Add(MatchReviewEventKind.Death, round, 0, detail);
             var point = new MatchReviewDeath { round = round, seconds = Seconds, localPosition = localPosition,
                 callout = MapCallouts.ResolveLocal(MapId, localPosition) };

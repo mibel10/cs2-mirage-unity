@@ -1,4 +1,6 @@
+import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 import tempfile
@@ -7,6 +9,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from stage_windows import MAX_SETTINGS_BYTES, stage
+
+import io
+from zipfile import ZipFile
+
+import prepare_local
 
 
 class PackageTest(unittest.TestCase):
@@ -229,10 +236,59 @@ class PackageTest(unittest.TestCase):
                 stage(self.game, self.launcher, self.output)
         self.assertFalse(self.output.exists())
 
+    def test_pinned_setup_sha256_must_match_before_staging(self):
+        setup = self.dist / "EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe"
+        good = hashlib.sha256(setup.read_bytes()).hexdigest()
+        with patch.dict(os.environ, {"MIRAGE_EAC_SETUP_SHA256": good}):
+            stage(self.game, self.launcher, self.output, self.dist)
+        self.assertTrue(self.output.is_dir())
+        other = self.root / "out2"
+        with patch.dict(os.environ, {"MIRAGE_EAC_SETUP_SHA256": "0" * 64}):
+            with self.assertRaisesRegex(ValueError, "SHA-256 não confere"):
+                stage(self.game, self.launcher, other, self.dist)
+        self.assertFalse(other.exists())
+
+    def test_malformed_sha256_pin_is_rejected(self):
+        with patch.dict(os.environ, {"MIRAGE_EAC_BOOTSTRAPPER_SHA256": "not-a-digest"}):
+            with self.assertRaisesRegex(ValueError, "inválido"):
+                stage(self.game, self.launcher, self.output, self.dist)
+        self.assertFalse(self.output.exists())
+
     def test_reject_symlink_from_dist(self):
         (self.dist / "EasyAntiCheat/extra").symlink_to(self.launcher)
         with self.assertRaises(ValueError):
             stage(self.game, self.launcher, self.output, self.dist)
+
+
+class PrepareLocalPinTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        inner = io.BytesIO()
+        with ZipFile(inner, "w") as z:
+            z.writestr("dist/start_protected_game.exe", b"boot")
+            z.writestr("dist/EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe", b"setup")
+            z.writestr("dist/EasyAntiCheat/Settings.json", "{}")
+        self.sdk = self.root / "sdk.zip"
+        with ZipFile(self.sdk, "w") as z:
+            z.writestr("SDK/Source/A.cs", b"class A {}")
+            z.writestr("SDK/Bin/EOSSDK-Win64-Shipping.dll", b"dll")
+            z.writestr("SDK/Tools/EOS_AntiCheatTools-win32-x64-test.zip", inner.getvalue())
+        self.module = self.root / "game.eac"
+        self.module.write_bytes(b"module")
+        self.data = {"productId": "testprod001", "sandboxId": "testsand001",
+                     "deploymentId": "testdeploy001", "clientId": "cid", "clientSecret": "sec"}
+
+    def test_sdk_sha256_pin_must_match_before_extraction(self):
+        with patch.dict(os.environ, {"MIRAGE_EOS_SDK_SHA256": "0" * 64}):
+            with self.assertRaisesRegex(prepare_local.PreparationError, "SHA-256 não confere"):
+                prepare_local.prepare(self.root, self.sdk, self.module, self.data)
+        self.assertFalse((self.root / ".eac-local").exists())
+        good = hashlib.sha256(self.sdk.read_bytes()).hexdigest()
+        with patch.dict(os.environ, {"MIRAGE_EOS_SDK_SHA256": good}):
+            prepare_local.prepare(self.root, self.sdk, self.module, self.data)
+        self.assertTrue((self.root / ".eac-local/dist/start_protected_game.exe").is_file())
 
 
 if __name__ == "__main__":

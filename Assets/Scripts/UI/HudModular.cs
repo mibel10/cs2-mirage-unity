@@ -16,21 +16,27 @@ namespace CS2Prototype.UI
     {
         public System.Collections.Generic.List<HudWidget> widgets = new System.Collections.Generic.List<HudWidget>();
 
-        public void AddWidget(HudWidget w) => widgets.Add(w);
+        public void AddWidget(HudWidget w)
+        {
+            if (w != null && widgets != null) widgets.Add(w);
+        }
 
         public void SetScale(string name, float scale)
         {
-            foreach (var w in widgets) if (w.name == name) w.scale = Mathf.Clamp(scale, 0.6f, 1.8f);
+            if (widgets == null) return;
+            foreach (var w in widgets) if (w != null && w.name == name) w.scale = Mathf.Clamp(scale, 0.6f, 1.8f);
         }
 
         public void SetOpacity(string name, float opacity)
         {
-            foreach (var w in widgets) if (w.name == name) w.opacity = Mathf.Clamp(opacity, 0.25f, 1f);
+            if (widgets == null) return;
+            foreach (var w in widgets) if (w != null && w.name == name) w.opacity = Mathf.Clamp(opacity, 0.25f, 1f);
         }
 
         public void SetAnchor(string name, Vector2 anchor)
         {
-            foreach (var w in widgets) if (w.name == name) w.anchor = anchor;
+            if (widgets == null) return;
+            foreach (var w in widgets) if (w != null && w.name == name) w.anchor = anchor;
         }
     }
 }

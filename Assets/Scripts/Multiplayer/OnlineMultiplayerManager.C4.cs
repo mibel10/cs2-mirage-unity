@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Net;
 using CS2Prototype.Core;
 using UnityEngine;
@@ -87,7 +88,7 @@ namespace CS2Prototype.Multiplayer
                     (fields[3]!="P"&&fields[3]!="D")||(fields[4]!="A"&&fields[4]!="B")||
                     (fields[5]!="0"&&fields[5]!="1"))return true;
                 int actual=GetPeerIdByEndpoint(sender);
-                if(actual>1&&actual==claimed)
+                if(actual>1&&actual==claimed&&_roomRate.TryConsume(actual.ToString(CultureInfo.InvariantCulture),"c4hold").Allowed)
                     FindFirstObjectByType<GameManager>()?.ReceiveObjectiveHold(actual,holdRound,fields[3]=="P",fields[4],fields[5]=="1");
                 return true;
             }
@@ -105,7 +106,7 @@ namespace CS2Prototype.Multiplayer
                     !Int(fields, 1, 1, int.MaxValue, out int round) || (fields[2] != "A" && fields[2] != "B"))
                     return true;
                 int planter = GetPeerIdByEndpoint(sender);
-                if (planter > 1) ProcessOnlineC4Plant(round, planter, fields[2]);
+                if (planter > 1 && _roomRate.TryConsume(planter.ToString(CultureInfo.InvariantCulture), "request").Allowed) ProcessOnlineC4Plant(round, planter, fields[2]);
                 return true;
             }
 

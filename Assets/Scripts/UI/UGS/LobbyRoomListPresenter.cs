@@ -193,7 +193,7 @@ namespace CS2Prototype.Network.UGS.Sessions
         public string MapName { get => Map; set => Map = value; }
         public string MapId { get => Map; set => Map = value; }
         public int PlayerCount { get => CurrentPlayers; set => CurrentPlayers = value; }
-        public bool IsLocked { get => IsPrivate || HasPassword; set => IsPrivate = value; }
+        public bool IsLocked { get => IsPrivate || HasPassword; set { IsPrivate = value; if (!value) HasPassword = false; } }
 
         public int AvailableSlots => MaxPlayers > 0 ? Mathf.Max(0, MaxPlayers - Mathf.Max(0, CurrentPlayers)) : 0;
     }

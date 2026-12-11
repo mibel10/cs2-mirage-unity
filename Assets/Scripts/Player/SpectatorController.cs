@@ -37,7 +37,8 @@ namespace CS2Prototype.Player
 
         public void BeginSpectating(string allowedTeam)
         {
-            _allowedTeam = allowedTeam == "T" ? "T" : "CT";
+            if (allowedTeam != "CT" && allowedTeam != "T") { StopSpectating(); return; }
+            _allowedTeam = allowedTeam;
             IsSpectating = true;
             _targetIndex = 0;
             _lastTarget = null;
@@ -112,7 +113,7 @@ namespace CS2Prototype.Player
             ObservedPlayerHealth = target.health;
 
             Transform t = target.transform;
-            Vector3 eyePos = t.position + Vector3.up * 1.58f;
+            Vector3 eyePos = t.position + Vector3.up * (target.SmokeShotPoseCrouched ? 1.1f : 1.58f);
             Quaternion lookRot = Quaternion.Euler(8f, t.eulerAngles.y, 0f);
 
             Vector3 desiredPos;
@@ -122,25 +123,13 @@ namespace CS2Prototype.Player
                 Vector3 dir = desiredPos - eyePos;
                 float dist = dir.magnitude;
                 if (dist > .1f)
-                {
-                    int hits = Physics.SphereCastNonAlloc(eyePos,.22f,dir.normalized,_obstructions,dist,~0,QueryTriggerInteraction.Ignore);
-                    float nearest = dist;
-                    bool blocked=hits == _obstructions.Length;
-                    for(int i=0;i<hits;i++)
-                    {
-                        var hit=_obstructions[i];
-                        if(hit.collider == null || hit.collider.transform.IsChildOf(t)) continue;
-                        nearest=Mathf.Min(nearest,hit.distance);
-                        blocked=true;
-                    }
-                    if (blocked) desiredPos=eyePos+dir.normalized*Mathf.Max(.04f,nearest-.16f);
-                }
+                    desiredPos = eyePos + dir.normalized * ClampCameraDistance(eyePos, dir.normalized, dist, t);
                 Vector3 forward=eyePos+t.forward*4f-desiredPos;
                 if (forward.sqrMagnitude > .001f) lookRot=Quaternion.LookRotation(forward);
             }
-            else desiredPos=eyePos+t.forward*.25f;
+            else desiredPos = eyePos + t.forward * ClampCameraDistance(eyePos, t.forward, .25f, t);
 
-            if (switched)
+            if (switched || (spectatorCamera.transform.position - desiredPos).sqrMagnitude > 16f)
             {
                 // Never fly across the level (and through unrelated rooms) when changing teammate.
                 _shade = 1f;
@@ -156,6 +145,35 @@ namespace CS2Prototype.Player
             _hud?.SetSpectatorShade(_shade);
 
             UpdateSpectatorHud();
+        }
+
+        // A saturated NonAlloc buffer can omit the wall collider, so fall back to an exact cast
+        // (same pattern as BotAI.TryNearestOtherHit) instead of trusting the unblocked distance.
+        private float ClampCameraDistance(Vector3 eyePos, Vector3 direction, float maxDistance, Transform target)
+        {
+            if (maxDistance <= .1f) return maxDistance;
+            int hits = Physics.SphereCastNonAlloc(eyePos, .22f, direction, _obstructions, maxDistance, ~0, QueryTriggerInteraction.Ignore);
+            float nearest = maxDistance;
+            bool blocked = false;
+            if (hits == _obstructions.Length)
+            {
+                RaycastHit[] all = Physics.SphereCastAll(eyePos, .22f, direction, maxDistance, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    if (all[i].collider == null || all[i].collider.transform.IsChildOf(target)) continue;
+                    nearest = Mathf.Min(nearest, all[i].distance);
+                    blocked = true;
+                }
+                return blocked ? Mathf.Max(.04f, nearest - .16f) : Mathf.Min(maxDistance, .4f);
+            }
+            for (int i = 0; i < hits; i++)
+            {
+                var hit = _obstructions[i];
+                if (hit.collider == null || hit.collider.transform.IsChildOf(target)) continue;
+                nearest = Mathf.Min(nearest, hit.distance);
+                blocked = true;
+            }
+            return blocked ? Mathf.Max(.04f, nearest - .16f) : maxDistance;
         }
 
         private void RefreshEligibleTargets()

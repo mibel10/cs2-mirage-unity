@@ -26,6 +26,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
         [SerializeField] private bool verboseLogging = true;
 
         private readonly HashSet<string> _reportedMatchIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _reportInFlight = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<Delegate> _subscribedDelegates = new List<Delegate>(4);
         private readonly List<MemberInfo> _subscribedMembers = new List<MemberInfo>(4);
         private object _subscribedTarget;
@@ -150,8 +151,11 @@ namespace CS2Prototype.Network.UGS.Matchmaking
             WaitForSeconds wait = new WaitForSeconds(PollIntervalSeconds);
             while (!_isQuitting)
             {
-                // GameManager may be created after this component; retry hook if needed.
-                if (_subscribedDelegates.Count == 0)
+                // GameManager may be created (or replaced) after this component; re-hook
+                // when nothing is subscribed or the subscribed target is no longer current.
+                GameManager currentGm = FindGameManager();
+                if (currentGm != null &&
+                    (_subscribedDelegates.Count == 0 || !ReferenceEquals(_subscribedTarget, currentGm)))
                 {
                     TryHookGameManagerEvents();
                 }
@@ -187,8 +191,11 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 MatchHistoryRecord record = profile.history[i];
                 if (record == null || string.IsNullOrWhiteSpace(record.matchId)) continue;
                 if (_reportedMatchIds.Contains(record.matchId)) continue;
+                if (_reportInFlight.Contains(record.matchId)) continue;
 
-                _reportedMatchIds.Add(record.matchId);
+                // Only marked as reported after a successful send (see SendReportCoroutine);
+                // in-flight tracking prevents duplicate sends from event + poll meanwhile.
+                _reportInFlight.Add(record.matchId);
                 ReportMatchRecord(record, source);
             }
         }
@@ -230,6 +237,7 @@ namespace CS2Prototype.Network.UGS.Matchmaking
             }
             catch (Exception ex)
             {
+                _reportInFlight.Remove(payload.matchId);
                 Debug.LogWarning($"[UgsMatchResultReporter] Failed to start report coroutine: {ex.Message}");
             }
         }
@@ -243,33 +251,49 @@ namespace CS2Prototype.Network.UGS.Matchmaking
             if (IsPlaceholderEndpoint(url))
             {
                 Debug.Log($"[UgsMatchResultReporter] Placeholder report (no network send): {url}\n{json}");
+                MarkReported(payload.matchId);
                 yield break;
             }
 
             byte[] body = Encoding.UTF8.GetBytes(json);
-            using (UnityWebRequest req = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
+            const int maxAttempts = 3;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                req.uploadHandler = new UploadHandlerRaw(body);
-                req.downloadHandler = new DownloadHandlerBuffer();
-                req.SetRequestHeader("Content-Type", "application/json");
-                req.timeout = 10;
+                bool ok = false;
+                long responseCode = 0;
+                string requestError = null;
+                using (UnityWebRequest req = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
+                {
+                    req.uploadHandler = new UploadHandlerRaw(body);
+                    req.downloadHandler = new DownloadHandlerBuffer();
+                    req.SetRequestHeader("Content-Type", "application/json");
+                    req.timeout = 10;
 
-                yield return req.SendWebRequest();
+                    yield return req.SendWebRequest();
 
 #if UNITY_2020_2_OR_NEWER
-                bool ok = req.result == UnityWebRequest.Result.Success;
+                    ok = req.result == UnityWebRequest.Result.Success;
 #else
-                bool ok = !req.isNetworkError && !req.isHttpError;
+                    ok = !req.isNetworkError && !req.isHttpError;
 #endif
+                    responseCode = req.responseCode;
+                    requestError = req.error;
+                }
+
                 if (ok)
                 {
-                    LogVerbose($"Reported match {payload.matchId} to {url} (HTTP {req.responseCode}).");
+                    LogVerbose($"Reported match {payload.matchId} to {url} (HTTP {responseCode}, attempt {attempt}).");
+                    MarkReported(payload.matchId);
+                    yield break;
                 }
-                else
-                {
-                    Debug.LogWarning($"[UgsMatchResultReporter] Report failed for {payload.matchId}: HTTP {req.responseCode} {req.error}");
-                }
+
+                Debug.LogWarning($"[UgsMatchResultReporter] Report failed for {payload.matchId} (attempt {attempt}/{maxAttempts}): HTTP {responseCode} {requestError}");
+                if (attempt < maxAttempts)
+                    yield return new WaitForSeconds(2f * attempt);
             }
+
+            // All retries failed: stay unreported so the next poll/event scan retries.
+            _reportInFlight.Remove(payload.matchId);
         }
 
         private static bool IsPlaceholderEndpoint(string url)
@@ -280,18 +304,28 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 || url.IndexOf("localhost/placeholder", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        private void MarkReported(string matchId)
+        {
+            if (!string.IsNullOrWhiteSpace(matchId))
+                _reportedMatchIds.Add(matchId);
+            _reportInFlight.Remove(matchId);
+        }
+
         private static string ResolvePlayerId()
         {
-            // Best-effort compile-safe player identity resolution.
+            // Best-effort compile-safe player identity resolution. PlayerId on
+            // UgsAuthService is an instance property, so read it from an instance;
+            // never fall back to deviceUniqueIdentifier as a player identity.
             try
             {
                 Type authType = FindType("CS2Prototype.Network.UGS.Auth.UgsAuthService");
                 if (authType != null)
                 {
+                    object instance = Activator.CreateInstance(authType);
                     string[] memberNames = { "PlayerId", "CurrentPlayerId", "UserId", "CurrentUserId" };
                     for (int i = 0; i < memberNames.Length; i++)
                     {
-                        string value = ReadStaticStringMember(authType, memberNames[i]);
+                        string value = ReadInstanceStringMember(authType, instance, memberNames[i]);
                         if (!string.IsNullOrWhiteSpace(value)) return value;
                     }
                 }
@@ -301,23 +335,23 @@ namespace CS2Prototype.Network.UGS.Matchmaking
                 // Ignore; player id is optional metadata.
             }
 
-            return SystemInfo.deviceUniqueIdentifier;
+            return string.Empty;
         }
 
-        private static string ReadStaticStringMember(Type type, string name)
+        private static string ReadInstanceStringMember(Type type, object instance, string name)
         {
-            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.IgnoreCase;
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.IgnoreCase;
             PropertyInfo prop = type.GetProperty(name, flags);
             if (prop != null && prop.PropertyType == typeof(string))
             {
-                object value = prop.GetValue(null);
+                object value = prop.GetValue(instance);
                 return value as string;
             }
 
             FieldInfo field = type.GetField(name, flags);
             if (field != null && field.FieldType == typeof(string))
             {
-                object value = field.GetValue(null);
+                object value = field.GetValue(instance);
                 return value as string;
             }
 

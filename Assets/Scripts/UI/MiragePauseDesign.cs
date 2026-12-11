@@ -61,7 +61,8 @@ namespace CS2Prototype.UI
             if(controller==null) return;
             if(fade!=null) fade.alpha=.66f;
             refreshAt=0; visibleMask=-1;
-            if(EventSystem.current!=null && controller.resumeBtn!=null)
+            if(EventSystem.current!=null && controller.resumeBtn!=null
+                && controller.resumeBtn.gameObject.activeInHierarchy && controller.resumeBtn.IsInteractable())
                 EventSystem.current.SetSelectedGameObject(controller.resumeBtn.gameObject);
         }
 

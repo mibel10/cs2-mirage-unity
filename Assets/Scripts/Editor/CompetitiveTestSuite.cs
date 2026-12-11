@@ -205,16 +205,75 @@ public static class CompetitiveTestSuite
 
     private static void TestSceneIntegrityAndProbes()
     {
-        Scene scene = EditorSceneManager.OpenScene("Assets/Scenes/CS2Prototype.unity", OpenSceneMode.Single);
-        Assert(scene.IsValid(), "CS2Prototype.unity opens cleanly");
+        if (Application.isPlaying)
+        {
+            Assert(false, "Scene integrity check must run in Edit Mode (Application.isPlaying)");
+            return;
+        }
 
-        GameManager gm = UnityEngine.Object.FindFirstObjectByType<GameManager>();
-        Assert(gm != null && gm.maps != null && gm.maps.Length == 4, "GameManager has all 4 maps (Mirage, Vertigo, Cache, Training)");
-        Assert(UnityEngine.Object.FindFirstObjectByType<SpectatorController>() != null, "SpectatorController attached to Player");
-        Assert(UnityEngine.Object.FindFirstObjectByType<TrainingArenaController>(FindObjectsInactive.Include) != null, "TrainingArenaController present in Training map");
-        Assert(UnityEngine.Object.FindFirstObjectByType<OnlineMultiplayerManager>() != null, "OnlineMultiplayerManager present");
-        Assert(UnityEngine.Object.FindObjectsByType<ReflectionProbe>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length >= 4, "ReflectionProbes configured across all 4 maps");
-        Assert(UnityEngine.Object.FindObjectsByType<LightProbeGroup>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length >= 4, "LightProbeGroups configured across all 4 maps");
+        const string scenePath = "Assets/Scenes/CS2Prototype.unity";
+        Scene previousScene = SceneManager.GetActiveScene();
+
+        // Reuse the scene if it is already loaded (active or additive) so the
+        // finally block never closes a scene the user opened themselves.
+        Scene scene = default;
+        bool alreadyOpen = false;
+        for (int i = 0; i < SceneManager.sceneCount; i++)
+        {
+            Scene loaded = SceneManager.GetSceneAt(i);
+            if (loaded.IsValid() && loaded.isLoaded && loaded.path == scenePath)
+            {
+                scene = loaded;
+                alreadyOpen = true;
+                break;
+            }
+        }
+
+        try
+        {
+            if (!alreadyOpen)
+                scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive);
+            Assert(scene.IsValid() && scene.isLoaded, "CS2Prototype.unity opens cleanly");
+
+            T FindInScene<T>() where T : Component
+            {
+                T[] found = UnityEngine.Object.FindObjectsByType<T>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < found.Length; i++)
+                {
+                    if (found[i] != null && found[i].gameObject.scene == scene)
+                        return found[i];
+                }
+                return null;
+            }
+
+            int CountInScene<T>() where T : Component
+            {
+                int count = 0;
+                T[] found = UnityEngine.Object.FindObjectsByType<T>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < found.Length; i++)
+                {
+                    if (found[i] != null && found[i].gameObject.scene == scene)
+                        count++;
+                }
+                return count;
+            }
+
+            GameManager gm = FindInScene<GameManager>();
+            Assert(gm != null && gm.maps != null && gm.maps.Length == 4, "GameManager has all 4 maps (Mirage, Vertigo, Cache, Training)");
+            Assert(FindInScene<SpectatorController>() != null, "SpectatorController attached to Player");
+            Assert(FindInScene<TrainingArenaController>() != null, "TrainingArenaController present in Training map");
+            Assert(FindInScene<OnlineMultiplayerManager>() != null, "OnlineMultiplayerManager present");
+            Assert(CountInScene<ReflectionProbe>() >= 4, "ReflectionProbes configured across all 4 maps");
+            Assert(CountInScene<LightProbeGroup>() >= 4, "LightProbeGroups configured across all 4 maps");
+        }
+        finally
+        {
+            if (!alreadyOpen && scene.IsValid() && scene.isLoaded)
+                EditorSceneManager.CloseScene(scene, true);
+
+            if (previousScene.IsValid() && previousScene.isLoaded)
+                SceneManager.SetActiveScene(previousScene);
+        }
     }
 
     private static void TestNewFeatureSystems()
@@ -236,7 +295,9 @@ public static class CompetitiveTestSuite
         Assert(SurfaceFriction.GetFrictionMultiplier(SurfaceType.Ice) < SurfaceFriction.GetFrictionMultiplier(SurfaceType.Concrete), "Ice reduces friction");
         // Flashbang
         var flash = new Flashbang();
-        Assert(flash.CalculateBlindAmount(Vector3.zero, new Vector3(0,0,5), Vector3.forward) >= 0f, "Flashbang blind calc");
+        Assert(Mathf.Abs(flash.CalculateBlindAmount(Vector3.zero, new Vector3(0,0,5), Vector3.forward) - 0.6667f) < 0.001f, "Flashbang blind calc ~0.67 facing flash at 5m");
+        Assert(flash.CalculateBlindAmount(Vector3.zero, new Vector3(0,0,5), Vector3.back) == 0f, "Flashbang no blind when looking away");
+        Assert(flash.CalculateBlindAmount(Vector3.zero, new Vector3(0,0,100), Vector3.forward) == 0f, "Flashbang no blind outside radius");
         // Frag
         var frag = new FragGrenade();
         Assert(frag.CalculateDamage(0f, false) > 0f && frag.CalculateDamage(100f, false) == 0f, "Frag damage falloff");

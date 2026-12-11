@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace CS2Prototype.Network.UGS.Core
 {
@@ -132,15 +133,16 @@ namespace CS2Prototype.Network.UGS.Core
             }
 
             bus?.Publish(evt);
-            stateChangedHandlers?.Invoke(evt);
+            InvokeStateChangedSafely(stateChangedHandlers, evt);
             return true;
         }
 
         /// <summary>
         /// Sets the current state without validating the transition graph.
         /// Intended for recovery, reconnection resets, or initialization paths.
+        /// Internal: external callers must go through the validated TryTransition graph.
         /// </summary>
-        public bool ForceSetState(UgsConnectionState nextState, string reason = null)
+        internal bool ForceSetState(UgsConnectionState nextState, string reason = null)
         {
             ConnectionStateChangedEvent evt;
             Action<ConnectionStateChangedEvent> stateChangedHandlers;
@@ -163,14 +165,15 @@ namespace CS2Prototype.Network.UGS.Core
             }
 
             bus?.Publish(evt);
-            stateChangedHandlers?.Invoke(evt);
+            InvokeStateChangedSafely(stateChangedHandlers, evt);
             return true;
         }
 
         /// <summary>
         /// Adds or replaces an allowed transition rule. Useful for tests or specialized flows.
+        /// Internal: external callers must not widen the validated transition graph.
         /// </summary>
-        public void AllowTransition(UgsConnectionState fromState, UgsConnectionState toState)
+        internal void AllowTransition(UgsConnectionState fromState, UgsConnectionState toState)
         {
             lock (_lock)
             {
@@ -190,6 +193,17 @@ namespace CS2Prototype.Network.UGS.Core
         public void Reset(string reason = "Reset")
         {
             ForceSetState(UgsConnectionState.Disconnected, reason);
+        }
+
+        private static void InvokeStateChangedSafely(Action<ConnectionStateChangedEvent> handlers, ConnectionStateChangedEvent evt)
+        {
+            if (handlers == null)
+                return;
+            foreach (Action<ConnectionStateChangedEvent> handler in handlers.GetInvocationList())
+            {
+                try { handler(evt); }
+                catch (Exception ex) { Debug.LogException(ex); }
+            }
         }
 
         private bool CanTransitionUnlocked(UgsConnectionState fromState, UgsConnectionState toState)

@@ -66,7 +66,11 @@ namespace CS2Prototype.UI.UGS
 
                 UnsubscribeFromService();
                 partyService = value;
-                SubscribeToService();
+                if (isActiveAndEnabled)
+                {
+                    SubscribeToService();
+                }
+
                 RefreshAll();
             }
         }
@@ -75,6 +79,9 @@ namespace CS2Prototype.UI.UGS
         {
             if (memberEntryTemplate != null)
                 memberEntryTemplate.gameObject.SetActive(false);
+
+            if (joinCodeInputField != null && joinCodeInputField.characterLimit == 0)
+                joinCodeInputField.characterLimit = 6;
         }
 
         private void OnEnable()
@@ -560,7 +567,22 @@ namespace CS2Prototype.UI.UGS
                 return;
             }
 
-            string normalized = code.Trim();
+            string normalized = code.Trim().ToUpperInvariant();
+            if (normalized.Length != 6)
+            {
+                SetStatus("Invite code must be 6 characters.", true);
+                return;
+            }
+
+            for (int i = 0; i < normalized.Length; i++)
+            {
+                if (!char.IsLetterOrDigit(normalized[i]))
+                {
+                    SetStatus("Invite code must be alphanumeric.", true);
+                    return;
+                }
+            }
+
             RunPartyOperation(async () =>
             {
                 bool ok = await partyService.JoinByCodeAsync(normalized);
@@ -575,10 +597,10 @@ namespace CS2Prototype.UI.UGS
                 return;
 
             _isBusy = true;
-            RefreshButtons();
 
             try
             {
+                RefreshButtons();
                 await operation();
             }
             catch (Exception ex)
@@ -589,7 +611,14 @@ namespace CS2Prototype.UI.UGS
             finally
             {
                 _isBusy = false;
-                RefreshAll();
+                try
+                {
+                    RefreshAll();
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogError($"[PartyLobbyPanelController] Refresh after party operation failed: {ex}");
+                }
             }
         }
 

@@ -34,7 +34,9 @@ namespace CS2Prototype.Audio
         internal void Select(string mapId)
         {
             var palette = MapSoundscapeProfile.ForMap(mapId);
-            if (_requested == palette) return;
+            // A previously failed palette may be retried on the next Select (match
+            // start/map sync); only skip when it is requested and not failed.
+            if (_requested == palette && _failed != palette) return;
             _requested = palette;
             _failed = MapSoundscapeProfile.Palette.None;
             if (_requested != MapSoundscapeProfile.Palette.None) QueueRender();
