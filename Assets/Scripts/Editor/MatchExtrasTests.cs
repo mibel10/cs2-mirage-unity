@@ -107,5 +107,13 @@ public static class MatchExtrasTests
         Check(online.TrySeal(MatchReviewEnd.Completed,0,0,false,time,out var confirmed,final) &&
             confirmed.flashHits == 2 && confirmed.grenadeDamage == 19 && confirmed.events.Count == 2 &&
             confirmed.events[0].kind == MatchReviewEventKind.Kill, "Only host totals and events survive");
+        var full = new MatchReviewSession("full-review", "torre", true, false, () => now, time);
+        final.eventsTruncated = true;
+        while (final.canonicalEvents.Count < MatchReviewRecord.MaxEvents)
+            final.canonicalEvents.Add(new MatchReviewEvent { round = 2, seconds = 2, kind = MatchReviewEventKind.Kill });
+        Check(full.TrySeal(MatchReviewEnd.Completed, 0, 0, false, time, out var bounded, final) &&
+            bounded.events.Count == MatchReviewRecord.MaxEvents && bounded.eventsTruncated &&
+            bounded.events[bounded.events.Count - 1].kind == MatchReviewEventKind.SessionEnded &&
+            bounded.firstRound == 1 && bounded.lastRound == 2, "Full host journal preserves its terminal event and round range");
     }
 }

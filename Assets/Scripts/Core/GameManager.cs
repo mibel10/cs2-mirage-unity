@@ -1058,7 +1058,10 @@ namespace CS2Prototype.Core
             _botRoundEpoch++;
             foreach (GameObject bot in _activeBots)
             {
-                if (bot != null) Destroy(bot);
+                if (bot == null) continue;
+                // A practice retry checks the same spawn volumes before deferred destruction.
+                if (IsOfflinePractice) bot.SetActive(false);
+                Destroy(bot);
             }
             _activeBots.Clear();
             _aliveBots = 0;

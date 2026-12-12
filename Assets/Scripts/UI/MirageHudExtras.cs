@@ -299,7 +299,7 @@ namespace CS2Prototype.UI
             if (showPause)
             {
                 if (Input.GetKeyDown(KeyCode.F4) || (Input.GetKey(KeyCode.JoystickButton6) && Input.GetKeyDown(KeyCode.JoystickButton3))) _game.RequestTactical();
-                pauseLabel.text = _game.TacticalRemaining > 0 ?
+                pauseLabel.text = _game.TacticalPauseActive ?
                     $"PAUSA · {_game.TacticalTeam} · {Mathf.CeilToInt(_game.TacticalRemaining)} s" : "[F4]  PEDIR PAUSA TÁTICA";
             }
             if (Time.unscaledTime >= _nextProbe)

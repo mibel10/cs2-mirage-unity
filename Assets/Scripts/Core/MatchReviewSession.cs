@@ -155,7 +155,7 @@ namespace CS2Prototype.Core
                 {
                     _record.roundClock = hostFinal.roundClock;
                     _record.events.Clear();
-                    _record.eventsTruncated = false;
+                    _record.eventsTruncated = hostFinal.eventsTruncated;
                     _record.canonicalEvents.Clear();
                     foreach (var item in hostFinal.canonicalEvents)
                     {
@@ -163,6 +163,8 @@ namespace CS2Prototype.Core
                             seconds = item.seconds, health = item.health, detail = MatchReviewText.Plain(item.detail) };
                         _record.events.Add(copy);
                         _record.canonicalEvents.Add(copy);
+                        if (_record.firstRound == 0 && copy.round > 0) _record.firstRound = copy.round;
+                        _record.lastRound = Math.Max(_record.lastRound, copy.round);
                     }
                 }
                 foreach (var point in hostFinal.ownDeaths)
@@ -191,7 +193,11 @@ namespace CS2Prototype.Core
                 if (kind == MatchReviewEventKind.DamageDealt || kind == MatchReviewEventKind.DamageReceived) return;
                 int expendable = _record.events.FindIndex(e => e.kind == MatchReviewEventKind.DamageDealt ||
                     e.kind == MatchReviewEventKind.DamageReceived);
-                if (expendable < 0) return;
+                if (expendable < 0)
+                {
+                    if (kind != MatchReviewEventKind.SessionEnded) return;
+                    expendable = _record.events.Count - 1;
+                }
                 _record.events.RemoveAt(expendable);
             }
             _record.events.Add(new MatchReviewEvent { kind = kind, round = round, seconds = Mathf.Max(0, Seconds - roundStart),

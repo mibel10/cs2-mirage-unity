@@ -30,6 +30,7 @@ namespace CS2Prototype.Core
         }
 
         public float TacticalRemaining => _customMatch?.pauseRemaining ?? localPause;
+        public bool TacticalPauseActive => _customMatch != null ? !string.IsNullOrEmpty(_customMatch.pauseTeam) : localPause > 0;
         public string TacticalTeam => _customMatch?.pauseTeam ?? LocalPlayerTeam;
         public bool CanRequestTactical
         {
@@ -40,14 +41,14 @@ namespace CS2Prototype.Core
                     !(CustomRoomOwnsMatch && CurrentRoundPhase == LocalRoundPhase.PostRound)) return false;
                 int spent = _customMatch?.pausesUsed ?? localSpent;
                 int bit = MatchExtras.TeamBit(LocalPlayerTeam, _customMatch?.sidesSwapped ?? MatchRules.SidesSwapped);
-                return TacticalRemaining > 0 || (bit != 0 && (spent & bit) == 0);
+                return TacticalPauseActive || (bit != 0 && (spent & bit) == 0);
             }
         }
         private float localPause;
         private int localSpent;
         public void RequestTactical()
         {
-            if (!CanRequestTactical || TacticalRemaining > 0) return;
+            if (!CanRequestTactical || TacticalPauseActive) return;
             if (CustomRoomOwnsMatch) _customNetwork.RequestRoomPause();
             else if (!IsOnlineMatch && MatchExtras.TryPause(ref localSpent, LocalPlayerTeam, MatchRules.SidesSwapped))
                 localPause = MatchExtras.PauseSeconds;

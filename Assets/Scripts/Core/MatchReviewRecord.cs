@@ -62,7 +62,7 @@ namespace CS2Prototype.Core
     {
         public string sessionId, mapId;
         public int ownerPeerId;
-        public bool utilityKnown, roundClock;
+        public bool utilityKnown, roundClock, eventsTruncated;
         public int flashHits;
         public float grenadeDamage;
         public bool scoreKnown, killsKnown, deathsKnown, damageDealtKnown, damageReceivedKnown;

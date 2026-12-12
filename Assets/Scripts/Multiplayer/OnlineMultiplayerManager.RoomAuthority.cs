@@ -15,6 +15,7 @@ namespace CS2Prototype.Multiplayer
     {
         private readonly List<MatchReviewEvent> journal = new List<MatchReviewEvent>();
         private float journalSeconds;
+        private bool journalTruncated;
         internal void AdvanceJournal(float dt) => journalSeconds += dt;
         internal void JournalEvent(int round, MatchReviewEventKind kind, string detail)
         {
@@ -22,6 +23,7 @@ namespace CS2Prototype.Multiplayer
             if (journal.Count < MatchReviewRecord.MaxEvents)
                 journal.Add(new MatchReviewEvent { round = round, kind = kind, seconds = journalSeconds,
                     detail = MatchReviewText.Plain(detail) });
+            else journalTruncated = true;
         }
 
         internal bool HasRemoteRider(Vector3 center, Vector3 half)
@@ -673,6 +675,7 @@ namespace CS2Prototype.Multiplayer
         internal void ResetRoomMatchEconomy()
         {
             journal.Clear();
+            journalTruncated = false;
             foreach (var actor in _roomActors.Values)
             {
                 actor.State.money = _roomRules.startingMoney; actor.State.kills = actor.State.deaths = 0;
@@ -744,7 +747,7 @@ namespace CS2Prototype.Multiplayer
             {
                 sessionId = _roomSession, mapId = CurrentMapId, ownerPeerId = peerId,
                 utilityKnown = true, flashHits = owner.Utilities.Flashes, grenadeDamage = owner.Utilities.Damage,
-                roundClock = true, canonicalEvents = new List<MatchReviewEvent>(journal),
+                roundClock = true, eventsTruncated = journalTruncated, canonicalEvents = new List<MatchReviewEvent>(journal),
                 scoreKnown = true, killsKnown = true, deathsKnown = true,
                 damageDealtKnown = true, damageReceivedKnown = true,
                 ctScore = _roomMatch.ctScore, tScore = _roomMatch.tScore,
@@ -775,7 +778,7 @@ namespace CS2Prototype.Multiplayer
         private string[] reviewParts;
         private void DeliverReview()
         {
-            if (_roomMatch?.phase != RoomMatchPhase.MatchOver || reviewParts == null ||
+            if (!_roomGameplayReady || _roomMatch?.phase != RoomMatchPhase.MatchOver || reviewParts == null ||
                 Array.IndexOf(reviewParts, null) >= 0) return;
             var final = RoomDecode<MatchReviewHostFinal>(string.Concat(reviewParts), 256 * 900);
             reviewParts = null;

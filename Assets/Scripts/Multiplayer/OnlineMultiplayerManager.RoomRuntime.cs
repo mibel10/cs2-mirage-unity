@@ -166,6 +166,7 @@ namespace CS2Prototype.Multiplayer
             else SendReliableToEndpoint(_hostEndPoint, $"ROOM_LOADED|{RoomRules.Protocol}|{_roomSession}");
             // Initial events received during loading were retained, never used as one-shot truth.
             if (_roomMatch != null) RoomGame?.ApplyCustomRoomSnapshot(_roomMatch);
+            DeliverReview();
             foreach (var actor in _roomViews.Values) RoomGame?.ApplyCustomRoomActor(actor);
             RoomChanged?.Invoke();
         }

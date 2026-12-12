@@ -15,7 +15,7 @@ namespace CS2Prototype.Core
         internal Transform[] Pads { get; set; }
         internal Transform Water { get; set; }
         internal Transform Lift;
-        private bool liftUp, boarded;
+        private bool liftUp, boarded, guestLiftUp;
         private float liftHeight, lastLift;
         private CharacterController rider;
         internal Rigidbody Wagon { get; set; }
@@ -84,7 +84,7 @@ namespace CS2Prototype.Core
             bool online = gameManager != null && gameManager.IsOnlineMatch;
             if (online)
             {
-                if (net == null || net.IsProtectedReconnectGrace) return;
+                if (net == null || net.IsProtectedReconnectGrace || net.IsProtectedReconnectInProgress) return;
                 SetGeneration(net.HostGameplayGeneration);
                 if (!net.IsHost)
                 {
@@ -176,7 +176,8 @@ namespace CS2Prototype.Core
             target.guestGateOffset[2]=gate2;
             target.guestGateOffset[3]=gate3;
             target.guestWaterOffset=water;
-            if (target.Lift == null || !net.HasRoomRuntime) target.guestTrainOffset=train;
+            if (target.Lift != null && net.HasRoomRuntime) return;
+            target.guestTrainOffset=train;
             bool hadSnapshot = target.gotSnapshot;
             target.gotSnapshot=true;
             if (SafeCaption(parts[9])) target.Say(parts[9], hadSnapshot);
@@ -193,8 +194,9 @@ namespace CS2Prototype.Core
         {
             if (Lift != null)
             {
-                if (OnlineMultiplayerManager.Instance?.HasRoomRuntime == true)
-                    guestTrainOffset = MatchExtras.LiftStep(guestTrainOffset, liftUp, step);
+                if (OnlineMultiplayerManager.Instance?.HasRoomRuntime == true &&
+                    gameManager.CurrentRoundPhase == GameManager.LocalRoundPhase.Live)
+                    guestTrainOffset = MatchExtras.LiftStep(guestTrainOffset, guestLiftUp, step);
                 MoveLift(Mathf.MoveTowards(liftHeight, Mathf.Clamp(guestTrainOffset, 0, MatchExtras.Top), 4 * step));
             }
             if (Gates != null && shut != null)
@@ -222,7 +224,9 @@ namespace CS2Prototype.Core
         internal void ReadLift(RoomMatchSnapshot state)
         {
             if (Lift == null) return;
-            liftUp = state.liftUp;
+            var net = OnlineMultiplayerManager.Instance;
+            if (net != null) SetGeneration(net.HostGameplayGeneration);
+            guestLiftUp = state.liftUp;
             guestTrainOffset = state.liftHeight;
             gotSnapshot = true;
         }
