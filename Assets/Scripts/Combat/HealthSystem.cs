@@ -22,6 +22,7 @@ namespace CS2Prototype.Combat
         public event Action OnHealthReset;
 
         // Actual local health/armor removed; never reports raw shot damage as a confirmed hit.
+        public string LastDamageKind { get; private set; }
         public static event Action<HealthSystem, string, float, float> DamageApplied;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -95,6 +96,7 @@ namespace CS2Prototype.Combat
             }
 
             CurrentHealth = Mathf.Max(0f, CurrentHealth - finalDamage);
+            LastDamageKind = weaponName;
             DamageApplied?.Invoke(this, attackerName, healthBefore - CurrentHealth, armorBefore - CurrentArmor);
             OnHealthChanged?.Invoke(CurrentHealth, CurrentArmor);
             OnDamageTaken?.Invoke(new DamageResult
@@ -125,6 +127,7 @@ namespace CS2Prototype.Combat
 
             DrainArmor(result.armorDamage, headshot);
             CurrentHealth = Mathf.Max(0f, CurrentHealth - result.finalDamage);
+            LastDamageKind = weapon;
             DamageApplied?.Invoke(this, attacker, healthBefore - CurrentHealth, armorBefore - CurrentArmor);
             OnHealthChanged?.Invoke(CurrentHealth, CurrentArmor);
             OnDamageTaken?.Invoke(result);

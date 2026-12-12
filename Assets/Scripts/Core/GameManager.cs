@@ -419,6 +419,7 @@ namespace CS2Prototype.Core
             _playerDefusesThisMatch = 0;
             ActiveModeRules = GameModeRules.ForMode(CurrentGameMode);
             int halfRounds = CurrentGameMode == GameMode.Wingman ? 8 : 12;
+            localSpent = 0; localPause = 0;
             MatchRules.ResetMatch(halfRounds, CurrentGameMode != GameMode.Deathmatch);
             _lossBonus.Reset();
             OnlineMultiplayerManager.Instance?.Disconnect();
@@ -1520,6 +1521,7 @@ namespace CS2Prototype.Core
 
             ClearLooseRadarC4();
             _localDefuseOwnsBomb = false;
+            GetComponent<MatchReviewCollector>()?.Objective(true, siteName);
             MatchRules.SetBombPlanted(byLocalPlayer ? "Você" : "Bot");
             _plantedBomb = PlantedBomb.Spawn(plantPos, siteName);
             _plantedBomb.OnExploded += HandleBombExploded;
@@ -1553,6 +1555,7 @@ namespace CS2Prototype.Core
             }
             _lastDefuseByLocalPlayer = _localDefuseOwnsBomb;
             _lastDefuseByName = _lastDefuseByLocalPlayer ? "Você" : FindDefusingBotName();
+            GetComponent<MatchReviewCollector>()?.Objective(false, _lastDefuseByName);
             if (_lastDefuseByLocalPlayer) AddMoney(300);
             EndRound(true, "BOMB HAS BEEN DEFUSED — COUNTER-TERRORISTS WIN!");
         }

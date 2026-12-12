@@ -91,6 +91,7 @@ namespace CS2Prototype.Core
             pendingWorldAction = null;
             game.StopClassicPractice();
             game.ClearPracticeUtilities();
+            if (Workspace == PracticeTrainingWorkspace.Retakes && workspace != Workspace) game.StopRetakes();
             Workspace = workspace;
             Utilities.Activate(workspace == PracticeTrainingWorkspace.Utilities);
             Movement.Activate(workspace == PracticeTrainingWorkspace.Movement);
@@ -102,7 +103,7 @@ namespace CS2Prototype.Core
             }
             else if (workspace == PracticeTrainingWorkspace.Retakes)
             {
-                RunInWorld(TryStartRetakeNow);
+                if (!PanelOpen) RunInWorld(TryStartRetakeNow);
                 Notice = "RETAKE pós-plant: você + aliado CT vs T no bombsite, C4 plantada. F7 dificuldade, F8/F10 retry instantâneo.";
             }
             else Notice = workspace == PracticeTrainingWorkspace.Utilities
@@ -245,7 +246,7 @@ namespace CS2Prototype.Core
             if (Workspace == PracticeTrainingWorkspace.Retakes)
             {
                 game.TickRetakes();
-                Notice = game.RetakeStatusText;
+                Notice = string.IsNullOrEmpty(game.LastRetakeError) ? game.RetakeStatusText : game.LastRetakeError;
                 if (Input.GetKeyDown(KeyCode.F10)) RetryRetake();
                 else if (!PanelOpen && Input.GetKeyDown(KeyCode.F7)) CycleRetakeDifficulty();
             }

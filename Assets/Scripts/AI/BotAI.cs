@@ -267,8 +267,17 @@ namespace CS2Prototype.AI
             if (_health != null) _health.OnDied -= HandleDied;
         }
 
+        private float blindUntil;
+        internal bool ApplyPracticeFlash(float amount)
+        {
+            if (!IsAliveForRadar || amount <= 0 || !LocalSimulationAllowed) return false;
+            blindUntil = Mathf.Max(blindUntil, Time.time + amount * 2);
+            return true;
+        }
+
         private void Update()
         {
+            if (Time.time < blindUntil) return;
             if (_isDead || !_initialized) return;
             if (!LocalSimulationAllowed)
             {

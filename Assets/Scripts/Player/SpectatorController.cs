@@ -222,8 +222,9 @@ namespace CS2Prototype.Player
             // Presentation delay (126): the camera/HUD follow the buffered sample from
             // (now - delay); target membership/aliveness stays live, so a player who just
             // died leaves the eligible list immediately even inside the delay window.
+            DelayedSample sample = default;
             bool useDelay = _presentationDelay > .01f &&
-                TryGetDelayedSample(target.peerId, out DelayedSample sample);
+                TryGetDelayedSample(target.peerId, out sample);
             Vector3 targetPos = useDelay ? sample.Position : t.position;
             float targetYaw = useDelay ? sample.Yaw : t.eulerAngles.y;
             bool sampleCrouched = useDelay ? sample.Crouched : target.SmokeShotPoseCrouched;

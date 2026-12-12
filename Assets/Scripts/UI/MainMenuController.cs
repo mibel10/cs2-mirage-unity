@@ -395,6 +395,15 @@ namespace CS2Prototype.UI
             if (fpsCapBtn != null) fpsCapBtn.onClick.AddListener(() => { PlayClick(); GameSettingsManager.CycleFpsCap(); RefreshSettingsUI(); });
             if (fullscreenBtn != null) fullscreenBtn.onClick.AddListener(() => { PlayClick(); GameSettingsManager.ToggleFullscreen(); RefreshSettingsUI(); });
             if (showFpsBtn != null) showFpsBtn.onClick.AddListener(() => { PlayClick(); GameSettingsManager.ToggleShowFps(); RefreshSettingsUI(); });
+            if (leftHandBtn != null && settingsTabPanel != null)
+            {
+                var hand = (RectTransform)leftHandBtn.transform;
+                var previous = hand.anchoredPosition;
+                hand.sizeDelta = new Vector2(108, hand.sizeDelta.y);
+                hand.anchoredPosition = previous - Vector2.right * 59;
+                CreateMapCatalogButton(hand.parent, "ModelEditor", "AJUSTAR", hand.anchorMin, hand.pivot,
+                    previous + Vector2.right * 59, hand.sizeDelta).onClick.AddListener(OpenModelEditor);
+            }
             if (leftHandBtn != null) leftHandBtn.onClick.AddListener(() => { PlayClick(); GameSettingsManager.ToggleLeftHanded(); RefreshSettingsUI(); });
             if (showSpeedBtn != null) showSpeedBtn.onClick.AddListener(() => { PlayClick(); GameSettingsManager.ToggleShowSpeedometer(); RefreshSettingsUI(); });
             if (touchControlsBtn != null) touchControlsBtn.onClick.AddListener(() => { PlayClick(); GameSettingsManager.CycleTouchControlsMode(); RefreshSettingsUI(); });
@@ -465,7 +474,7 @@ namespace CS2Prototype.UI
             SetBtnText(fpsCapBtn, "FPS LIMIT: " + GameSettingsManager.FpsCapNames[GameSettingsManager.FpsCapIndex]);
             SetBtnText(fullscreenBtn, "DISPLAY: " + (GameSettingsManager.IsFullscreen ? "FULLSCREEN" : "WINDOWED"));
             SetBtnText(showFpsBtn, "SHOW FPS: " + (GameSettingsManager.ShowFps ? "ON" : "OFF"));
-            SetBtnText(leftHandBtn, "VIEWMODEL: " + (GameSettingsManager.LeftHandedViewmodel ? "LEFT HAND" : "RIGHT HAND"));
+            SetBtnText(leftHandBtn, GameSettingsManager.LeftHandedViewmodel ? "ESQUERDA" : "DIREITA");
             SetBtnText(showSpeedBtn, "SPEEDOMETER: " + (GameSettingsManager.ShowSpeedometer ? "ON" : "OFF"));
             SetBtnText(touchControlsBtn, "TOUCH UI: " + GameSettingsManager.TouchModeNames[GameSettingsManager.TouchControlsMode]);
 
@@ -705,6 +714,69 @@ namespace CS2Prototype.UI
             return button;
         }
 
+        private void OpenModelEditor()
+        {
+            if (_weaponController == null || settingsTabPanel == null) return;
+            var panel = new GameObject("Modelo em primeira pessoa", typeof(RectTransform), typeof(Image));
+            var root = (RectTransform)panel.transform;
+            root.SetParent(settingsTabPanel.transform, false);
+            root.anchorMin = Vector2.zero;
+            root.anchorMax = Vector2.one;
+            root.offsetMin = root.offsetMax = Vector2.zero;
+            panel.GetComponent<Image>().color = new Color32(18,28,38,255);
+            var preview = new GameObject("Prévia", typeof(RectTransform), typeof(RawImage)).GetComponent<RawImage>();
+            preview.transform.SetParent(root, false);
+            preview.rectTransform.sizeDelta = new Vector2(576,324);
+            preview.rectTransform.anchoredPosition = new Vector2(212,28);
+            var camera = new GameObject("Câmera de prévia").AddComponent<Camera>();
+            camera.enabled = false;
+            camera.transform.SetParent(root, true);
+            camera.transform.position = Vector3.up * 1000;
+            camera.transform.rotation = Quaternion.identity;
+            camera.nearClipPlane = .015f;
+            camera.farClipPlane = 3;
+            camera.fieldOfView = playerCamera != null ? playerCamera.fieldOfView : 75;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color32(48,65,79,255);
+            var texture = new RenderTexture(640,360,16);
+            camera.targetTexture = texture;
+            preview.texture = texture;
+            panel.AddComponent<ModelPreviewLifetime>().Bind(camera, texture);
+            var labels = new Text[4];
+            string[] names = { "Lateral", "Altura", "Distância", "Tamanho" };
+            void Refresh()
+            {
+                for (int i=0; i<4; i++)
+                    labels[i].text = names[i] + "   " + (i == 3 ? $"{GameSettingsManager.ModelScale:P0}" :
+                        $"{GameSettingsManager.ModelOffset[i]*100:+0;-0;0} cm");
+                _weaponController.RenderPreview(camera);
+            }
+            void Adjust(int i, int sign)
+            {
+                Vector3 offset = GameSettingsManager.ModelOffset;
+                float scale = GameSettingsManager.ModelScale;
+                if (i == 3) scale += sign * .05f;
+                else offset[i] += sign * .01f;
+                GameSettingsManager.SetModel(offset, scale);
+                Refresh();
+            }
+            Button ActionButton(string text, int x, int y, int width) =>
+                CreateMapCatalogButton(root, text, text, Vector2.one*.5f, Vector2.one*.5f,
+                    new Vector2(x,y),new Vector2(width,48));
+            for (int i=0; i<4; i++)
+            {
+                int index = i, y = 152 - i*78;
+                labels[i] = MirageHudExtras.AddLabel(root,names[i],null,18,Vector2.one*.5f,
+                    new Vector2(-285,y),new Vector2(245,44),TextAnchor.MiddleCenter);
+                ActionButton("−",-450,y,60).onClick.AddListener(() => Adjust(index,-1));
+                ActionButton("+",-120,y,60).onClick.AddListener(() => Adjust(index,1));
+            }
+            ActionButton("RESTAURAR PADRÃO",-280,-210,260).onClick.AddListener(() =>
+            { GameSettingsManager.SetModel(Vector3.zero,1); Refresh(); });
+            ActionButton("CONCLUIR",214,-210,250).onClick.AddListener(() => Destroy(panel));
+            Refresh();
+        }
+
         internal void CloseMapCatalog()
         {
             if (_mapCatalog == null) return;
@@ -783,7 +855,7 @@ namespace CS2Prototype.UI
                 float x = visible % 2 == 0 ? -.5f : .5f;
                 Button row = CreateMapCatalogButton(root, "Map-" + map.mapId, map.displayName,
                     new Vector2(.29f, .53f), new Vector2(.5f, .5f),
-                    new Vector2(x * 167, 96 - (visible / 2) * 54), new Vector2(157, 46));
+                    new Vector2(x * 167, 102 - (visible / 2) * 45), new Vector2(157, 40));
                 if (i == _selectedMapIndex) row.image.color = new Color32(87, 71, 39, 255);
                 row.onClick.AddListener(() =>
                 {

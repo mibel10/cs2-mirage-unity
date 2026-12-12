@@ -339,6 +339,20 @@ namespace CS2Prototype.Combat
                     break;
                 case UtilityType.Flash:
                     ApplyFlash(pos);
+                    if (owner != null && owner.GetComponent<PlayerMovement>() != null)
+                    {
+                        var review = FindFirstObjectByType<MatchReviewCollector>();
+                        foreach (var bot in CS2Prototype.AI.BotAI.ActiveBots)
+                        {
+                            if (bot == null) continue;
+                            var eye = bot.transform.position + Vector3.up * 1.55f;
+                            if (Physics.Linecast(pos, eye, out var hit, ~0, QueryTriggerInteraction.Ignore) &&
+                                hit.collider.GetComponentInParent<CS2Prototype.AI.BotAI>() != bot) continue;
+                            if (!GrenadeSmoke.BlocksSight(pos, eye) &&
+                                bot.ApplyPracticeFlash(Flashbang.CalculateBlindAmount(eye, pos, bot.transform.forward)))
+                                review?.FlashBot(GetInstanceID(), bot);
+                        }
+                    }
                     audio?.PlaySoundAtPoint(SoundType.UtilityFlash, pos, .9f);
                     break;
                 case UtilityType.HE:

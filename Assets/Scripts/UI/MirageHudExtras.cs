@@ -40,6 +40,7 @@ namespace CS2Prototype.UI
         private Image _damageDirImage;
         private float _damageDirUntil;
         private int _takenHits, _givenHits;
+        private Text pauseLabel;
         private float _confirmedGiven;
         private int _confirmedHits;
         private string _recapSummary;
@@ -55,6 +56,11 @@ namespace CS2Prototype.UI
             _layer.anchorMax = Vector2.one;
             _layer.offsetMin = _layer.offsetMax = Vector2.zero;
             Font font = hud.healthText != null ? hud.healthText.font : null;
+            pauseLabel = AddLabel(_layer, "Pausa tática", font, 18, new Vector2(.5f,1),
+                new Vector2(0,-128), new Vector2(360,48), TextAnchor.MiddleCenter);
+            pauseLabel.raycastTarget = true;
+            pauseLabel.color = new Color32(255,208,123,255);
+            pauseLabel.gameObject.AddComponent<Button>().onClick.AddListener(() => _game?.RequestTactical());
             var collector = MatchReviewCollector.Install(_game);
             var menu = FindFirstObjectByType<MainMenuController>(FindObjectsInactive.Include);
             MatchReviewPanel.Install(menu, font)?.BindCollector(collector);
@@ -288,6 +294,14 @@ namespace CS2Prototype.UI
         private void LateUpdate()
         {
             if (_layer == null) return;
+            bool showPause = _game != null && _game.CanRequestTactical;
+            pauseLabel.gameObject.SetActive(showPause);
+            if (showPause)
+            {
+                if (Input.GetKeyDown(KeyCode.F4) || (Input.GetKey(KeyCode.JoystickButton6) && Input.GetKeyDown(KeyCode.JoystickButton3))) _game.RequestTactical();
+                pauseLabel.text = _game.TacticalRemaining > 0 ?
+                    $"PAUSA · {_game.TacticalTeam} · {Mathf.CeilToInt(_game.TacticalRemaining)} s" : "[F4]  PEDIR PAUSA TÁTICA";
+            }
             if (Time.unscaledTime >= _nextProbe)
             {
                 _nextProbe = Time.unscaledTime + 0.25f;

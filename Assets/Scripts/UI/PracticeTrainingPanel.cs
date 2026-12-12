@@ -17,6 +17,9 @@ namespace CS2Prototype.UI
         private UnityEngine.UI.Button saveButton;
         private GameObject closeSelection;
         private GameObject ownedEventSystem;
+        private UnityEngine.UI.Text clutch;
+        private int count = 2, formation;
+        private bool siteB, alternate, kit = true;
         private bool wasOpen;
         private float nextRefresh;
 
@@ -62,7 +65,7 @@ namespace CS2Prototype.UI
             Button(modal.transform, "Classic", "DESAFIOS ORIGINAIS", 26, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Classic));
             Button(modal.transform, "Utilities", "UTILITÁRIOS", 294, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Utilities));
             Button(modal.transform, "Movement", "MOVIMENTO AVANÇADO", 562, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Movement));
-            Button(modal.transform, "Retakes", "RETAKES", 830, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Retakes));
+            Button(modal.transform, "Retakes", "RETAKE / CLUTCH", 830, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Retakes));
 
             classicPage = Panel(modal.transform, "ClassicPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
             Label(classicPage.transform, "Help", "Desafios originais e torre com escada no mapa ARENA DE TREINO.\nF6 troca desafio; F7 troca dificuldade; F8 recupera o jogador e reinicia.\nA média exibida é tempo observado até acertar o alvo, não latência de hardware.", 19, 20, 16, 1028, 100);
@@ -104,9 +107,30 @@ namespace CS2Prototype.UI
 
             retakesPage = Panel(modal.transform, "RetakesPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
             Label(retakesPage.transform, "Help", "Retake pós-plant: você + aliado CT contra os T escondidos no bombsite, C4 plantada.\nDesarme com E (ou X). F7 troca a dificuldade; F8/F10 repetem na hora. Placar da sessão no aviso.", 16, 18, 10, 1030, 72);
-            Button(retakesPage.transform, "StartRetake", "INICIAR RETAKE / FECHAR", 18, 102, 340, 44, () => owner.RetryRetake());
+            Button(retakesPage.transform, "StartRetake", "INICIAR RETAKE / FECHAR", 18, 102, 340, 44, () => {
+                owner.Game.SetRetakeSettings(RetakeSettings.ForDifficulty(owner.Game.CurrentRetakeSettings.difficulty));
+                owner.RetryRetake();
+            });
             Button(retakesPage.transform, "CycleDifficulty", "ALTERAR DIFICULDADE", 372, 102, 340, 44, () => owner.CycleRetakeDifficulty());
             Button(retakesPage.transform, "StopRetake", "ENCERRAR RETAKE", 726, 102, 324, 44, () => owner.StopRetakes());
+
+            clutch = Label(retakesPage.transform, "Clutch", "", 18, 18, 158, 1030, 38);
+            Button(retakesPage.transform, "Count", "INIMIGOS", 18, 206, 180, 40, () => count = count % 5 + 1);
+            Button(retakesPage.transform, "Site", "SITE", 210, 206, 120, 40, () => siteB = !siteB);
+            Button(retakesPage.transform, "Posts", "POSIÇÕES", 342, 206, 180, 40, () => formation = (formation + 1) % 4);
+            Button(retakesPage.transform, "Rifle", "EQUIPAMENTO", 534, 206, 210, 40, () => alternate = !alternate);
+            Button(retakesPage.transform, "Kit", "KIT", 756, 206, 130, 40, () => kit = !kit);
+            Button(retakesPage.transform, "Solo", "JOGAR CLUTCH SOLO", 18, 258, 340, 44, () => {
+                var s = owner.Game.CurrentRetakeSettings;
+                s.alliedBot = false;
+                s.site = siteB ? "B" : "A";
+                s.enemyCount = count;
+                s.formation = formation;
+                s.alternateRifle = alternate;
+                s.hasKit = kit;
+                owner.Game.SetRetakeSettings(s);
+                owner.RetryRetake();
+            });
 
             notice = Label(modal.transform, "Notice", "", 16, 26, 538, 790, 84);
             Button(modal.transform, "Restart", "REINICIAR / RECUPERAR", 836, 551, 258, 48, () => owner.RunInWorld(owner.Restart));
@@ -142,6 +166,7 @@ namespace CS2Prototype.UI
             modal.transform.localScale = Vector3.one * fit;
             map.text = "MAPA · " + (owner.Game.ActiveMap != null ? owner.Game.ActiveMap.displayName : "indisponível");
             notice.text = message;
+            clutch.text = $"CLUTCH  1 × {count}    ·    Site {(siteB ? "B" : "A")}    ·    Formação {formation + 1}    ·    {(alternate ? "AK-47" : "M4A4")}    ·    {(kit ? "Com kit" : "Sem kit")}";
             classicPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Classic);
             utilityPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Utilities);
             movementPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Movement);

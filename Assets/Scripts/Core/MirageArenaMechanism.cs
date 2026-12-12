@@ -14,6 +14,10 @@ namespace CS2Prototype.Core
         internal Transform[] Gates { get; set; }
         internal Transform[] Pads { get; set; }
         internal Transform Water { get; set; }
+        internal Transform Lift;
+        private bool liftUp, boarded;
+        private float liftHeight, lastLift;
+        private CharacterController rider;
         internal Rigidbody Wagon { get; set; }
         internal TextMesh Caption { get; set; }
 
@@ -52,6 +56,8 @@ namespace CS2Prototype.Core
         internal void Restart()
         {
             clock = nextCheck = padUntil = 0;
+            liftUp = boarded = false;
+            if (Lift != null) MoveLift(0);
             targetAt = Wagon != null ? 1.5f : 0f;
             pendingPad = previousPad = -1;
             alternate = pending = waitingAtStation = false;
@@ -101,6 +107,20 @@ namespace CS2Prototype.Core
                 case MirageArenaCatalog.Arena.DocaNove: Tide(step); break;
                 case MirageArenaCatalog.Arena.Prisma: Prism(step); break;
                 case MirageArenaCatalog.Arena.Horizonte: Railway(step); break;
+                case MirageArenaCatalog.Arena.Torre:
+                    if (gameManager != null && (gameManager.CurrentRoundPhase == GameManager.LocalRoundPhase.Live ||
+                        gameManager.IsOfflinePractice)) Tower(step);
+                    break;
+            }
+            if (online && Lift != null && net.HasRoomRuntime)
+            {
+                if (Time.unscaledTime >= sendAfter && (liftHeight > 0 && liftHeight < MatchExtras.Top || liftHeight != lastLift))
+                {
+                    lastLift = liftHeight;
+                    sendAfter = Time.unscaledTime + .2f;
+                    gameManager.PublishCustomRoomSnapshot();
+                }
+                return;
             }
             if (online && net != null && net.SupportsHostGameplaySync && Time.unscaledTime >= sendAfter)
                 Publish(net);
@@ -124,7 +144,7 @@ namespace CS2Prototype.Core
             for (int i=0;i<4;i++)
                 Append(builder,shut != null && i<shut.Length ? Gates[i].localPosition.y-shut[i].y : 0);
             Append(builder, Water != null ? Water.localPosition.y-waterBase.y : 0);
-            Append(builder, Wagon != null ? Vector3.Dot(Wagon.position-wagonBase,Owner.transform.right) : 0);
+            Append(builder, Lift != null ? liftHeight : Wagon != null ? Vector3.Dot(Wagon.position-wagonBase,Owner.transform.right) : 0);
             var label=previousCaption ?? "";
             if (label.Length > 96 || label.IndexOf('|') >= 0) label="";
             builder.Append('|').Append(label);
@@ -156,7 +176,7 @@ namespace CS2Prototype.Core
             target.guestGateOffset[2]=gate2;
             target.guestGateOffset[3]=gate3;
             target.guestWaterOffset=water;
-            target.guestTrainOffset=train;
+            if (target.Lift == null || !net.HasRoomRuntime) target.guestTrainOffset=train;
             bool hadSnapshot = target.gotSnapshot;
             target.gotSnapshot=true;
             if (SafeCaption(parts[9])) target.Say(parts[9], hadSnapshot);
@@ -171,6 +191,12 @@ namespace CS2Prototype.Core
 
         private void InterpolateGuest(float step)
         {
+            if (Lift != null)
+            {
+                if (OnlineMultiplayerManager.Instance?.HasRoomRuntime == true)
+                    guestTrainOffset = MatchExtras.LiftStep(guestTrainOffset, liftUp, step);
+                MoveLift(Mathf.MoveTowards(liftHeight, Mathf.Clamp(guestTrainOffset, 0, MatchExtras.Top), 4 * step));
+            }
             if (Gates != null && shut != null)
                 for(int i=0;i<Gates.Length;i++)
                 {
@@ -185,6 +211,50 @@ namespace CS2Prototype.Core
                 if ((target-Wagon.position).sqrMagnitude > 12) Wagon.position=target;
                 else Wagon.MovePosition(Vector3.MoveTowards(Wagon.position,target,6.6f*step));
             }
+        }
+
+        internal void WriteLift(RoomMatchSnapshot state)
+        {
+            state.liftHeight = liftHeight;
+            state.liftUp = liftUp;
+        }
+
+        internal void ReadLift(RoomMatchSnapshot state)
+        {
+            if (Lift == null) return;
+            liftUp = state.liftUp;
+            guestTrainOffset = state.liftHeight;
+            gotSnapshot = true;
+        }
+
+        private void Tower(float step)
+        {
+            int call = NewPad();
+            bool occupied = Occupied(Lift.position + Vector3.up * 2.95f,
+                new Vector3(1.35f,.65f,1.35f), Lift.rotation, true);
+            if (call >= 0) liftUp = call == 1;
+            else if (occupied && !boarded && (liftHeight == 0 || liftHeight == MatchExtras.Top))
+                liftUp = liftHeight == 0;
+            boarded = occupied;
+            MoveLift(MatchExtras.LiftStep(liftHeight, liftUp, step));
+        }
+
+        private void MoveLift(float height)
+        {
+            if (liftHeight == height) return;
+            if (rider == null)
+            {
+                var pawn = FindFirstObjectByType<CS2Prototype.Player.PlayerMovement>();
+                if (pawn != null) rider = pawn.GetComponent<CharacterController>();
+            }
+            Vector3 delta = Vector3.up * (height - liftHeight);
+            Vector3 offset = rider == null ? Vector3.zero : rider.transform.position - Lift.position;
+            bool riding = rider != null && rider.enabled && rider.gameObject.activeInHierarchy && Mathf.Abs(offset.x) < 2 &&
+                Mathf.Abs(offset.z) < 2 && Mathf.Abs(offset.y - 2.25f) < .24f;
+            if (riding && delta.y > 0) rider.Move(delta);
+            Lift.position += delta;
+            if (riding && delta.y < 0) { Physics.SyncTransforms(); rider.Move(delta); }
+            liftHeight = height;
         }
 
         private void Observatory(float step)
@@ -341,6 +411,8 @@ namespace CS2Prototype.Core
             var net=OnlineMultiplayerManager.Instance;
             if (gameManager != null && gameManager.IsOnlineMatch && net != null && net.IsHost)
             {
+                if (Lift != null && net.HasRoomRuntime)
+                    return net.HasRemoteRider(center, half);
                 Quaternion inv=Quaternion.Inverse(rotation);
                 foreach(var pair in net.RemotePlayers)
                 {

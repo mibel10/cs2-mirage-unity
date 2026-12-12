@@ -13,6 +13,36 @@ namespace CS2Prototype.Multiplayer
 {
     public partial class OnlineMultiplayerManager
     {
+        private readonly List<MatchReviewEvent> journal = new List<MatchReviewEvent>();
+        private float journalSeconds;
+        internal void AdvanceJournal(float dt) => journalSeconds += dt;
+        internal void JournalEvent(int round, MatchReviewEventKind kind, string detail)
+        {
+            if (kind == MatchReviewEventKind.RoundObserved) journalSeconds = 0;
+            if (journal.Count < MatchReviewRecord.MaxEvents)
+                journal.Add(new MatchReviewEvent { round = round, kind = kind, seconds = journalSeconds,
+                    detail = MatchReviewText.Plain(detail) });
+        }
+
+        internal bool HasRemoteRider(Vector3 center, Vector3 half)
+        {
+            foreach (var actor in _roomActors.Values)
+            {
+                if (!actor.State.Alive || actor.State.peer == LocalPeerId) continue;
+                Vector3 offset = actor.State.position + Vector3.up * .8f - center;
+                if (Mathf.Abs(offset.x) < half.x && Mathf.Abs(offset.z) < half.z &&
+                    Mathf.Abs(offset.y) < half.y + .5f) return true;
+            }
+            return false;
+        }
+
+        internal void RecordFlash(int round, int id, int source, int target)
+        {
+            if (IsHost && _roomMatch?.round == round && _roomActors.TryGetValue(source, out var owner) &&
+                _roomActors.TryGetValue(target, out var victim))
+                owner.Utilities.Flash(round, id, target, owner.State.team != victim.State.team);
+        }
+
         private int _localShotSequence, _localPoseSequence, _combatEvent, _lastCombatReceipt;
         private bool _reloadRequested;
         private double _equipRequestAt;
@@ -324,13 +354,14 @@ namespace CS2Prototype.Multiplayer
             command == "UTIL_REQ" || command == "SMOKE_SHOT_REQ" || command == "BOMB_PLANT_REQ" ||
             command == "C4_HOLD" || command == "BOMB_DEFUSE_REQ";
 
-        private static bool IsRoomClientCommand(string command) => command == "ROOM_LOADED" || command == "ROOM_READY" ||
+        private static bool IsRoomClientCommand(string command) => command == "ROOM_PAUSE" || command == "ROOM_LOADED" || command == "ROOM_READY" ||
             command == "ROOM_TEAM" || command == "ROOM_ACCEPT" || command == "ACTOR_POSE" || command == "SHOT_REQ" ||
             command == "EQUIP_REQ" || command == "BUY_REQ" || command == "RELOAD_REQ" || command == "PING_CONTEXT_REQ" ||
             command == "SPECTATE_REQ";
 
         private void ResetRoomAuthority()
         {
+            reviewParts = null;
             _localShotSequence = _localPoseSequence = _combatEvent = _lastCombatReceipt = 0;
             _reloadRequested = false; _equipRequestAt = 0;
             // Confirmed spectator state does not survive a session. A pending join intent is
@@ -475,7 +506,7 @@ namespace CS2Prototype.Multiplayer
                 if (spectatorPeer > 0 && IsRoomSpectator(spectatorPeer)) return true;
             }
             bool request = command == "ACTOR_POSE" || command == "SHOT_REQ" || command == "BUY_REQ" || command == "EQUIP_REQ" || command == "RELOAD_REQ";
-            if (!request && command != "COMBAT_RECEIPT" && command != "SHOT_FX" && command != "ROOM_REVIEW_FINAL") return false;
+            if (!request && command != "COMBAT_RECEIPT" && command != "SHOT_FX" && command != "REVIEW_PART") return false;
             if (!HasRoomRuntime) return true;
             if (!request)
             {
@@ -487,11 +518,13 @@ namespace CS2Prototype.Multiplayer
                         receipt.round == _roomMatch?.round && ValidSeconds(receipt.healthRemoved, 100) && ValidSeconds(receipt.armorRemoved, 100))
                     { _lastCombatReceipt = receipt.eventId; HostConfirmedCombat?.Invoke(receipt.Copy()); }
                 }
-                else if (command == "ROOM_REVIEW_FINAL" && p.Length == 2)
+                else if (command == "REVIEW_PART" && p.Length == 5 && p[1] == _roomSession &&
+                    Int(p, 3, 1, 256, out int count) && Int(p, 2, 0, count - 1, out int index) && p[4].Length <= 900)
                 {
-                    var envelope = RoomDecode<RoomReviewFinalWire>(p[1]);
-                    if (envelope != null && envelope.session == _roomSession && envelope.map == CurrentMapId)
-                        HostReviewFinalReceived?.Invoke(RoomDecode<MatchReviewHostFinal>(envelope.finalData));
+                    reviewParts ??= new string[count];
+                    if (reviewParts.Length != count) return true;
+                    reviewParts[index] = p[4];
+                    DeliverReview();
                 }
                 else if (command == "SHOT_FX" && p.Length == 6 && Int(p, 1, 1, int.MaxValue, out var peer) &&
                     Int(p, 2, 0, (int)WeaponId.LMG, out var weapon) && Vec(p, 3, 1024, out var pos))
@@ -614,10 +647,12 @@ namespace CS2Prototype.Multiplayer
             float removed = victim.Damage(raw, head, penetration);
             if (removed <= 0) return;
             if (attacker != null) attacker.DamageDealt = Mathf.Min(10000000, attacker.DamageDealt + removed);
+            if (attacker != null) attacker.Utilities.Applied(removed, attacker.State.team != victim.State.team, weapon);
             victim.DamageReceived = Mathf.Min(10000000, victim.DamageReceived + removed);
             bool lethal = victim.State.health <= 0;
             if (lethal)
             {
+                JournalEvent(_roomMatch.round, MatchReviewEventKind.Kill, (attacker?.State.name ?? "C4") + " → " + victim.State.name);
                 victim.State.deaths++;
                 if (attacker != null && source != target)
                 { attacker.State.kills++; attacker.Award($"kill/{_roomMatch.round}/{target}", _roomRules.killReward, _roomRules.moneyCap); PublishActor(attacker); }
@@ -637,9 +672,11 @@ namespace CS2Prototype.Multiplayer
 
         internal void ResetRoomMatchEconomy()
         {
+            journal.Clear();
             foreach (var actor in _roomActors.Values)
             {
                 actor.State.money = _roomRules.startingMoney; actor.State.kills = actor.State.deaths = 0;
+                actor.Utilities = new UtilityTotals();
                 actor.DamageDealt = actor.DamageReceived = 0;
                 actor.Awards.Clear(); actor.Weapons.Clear();
             }
@@ -706,6 +743,8 @@ namespace CS2Prototype.Multiplayer
             final = new MatchReviewHostFinal
             {
                 sessionId = _roomSession, mapId = CurrentMapId, ownerPeerId = peerId,
+                utilityKnown = true, flashHits = owner.Utilities.Flashes, grenadeDamage = owner.Utilities.Damage,
+                roundClock = true, canonicalEvents = new List<MatchReviewEvent>(journal),
                 scoreKnown = true, killsKnown = true, deathsKnown = true,
                 damageDealtKnown = true, damageReceivedKnown = true,
                 ctScore = _roomMatch.ctScore, tScore = _roomMatch.tScore,
@@ -723,16 +762,25 @@ namespace CS2Prototype.Multiplayer
                 if (!actor.State.connected || !TryBuildHostReviewFinal(actor.State.peer, out var final)) continue;
                 if (actor.State.peer == LocalPeerId && !IsDedicatedServer)
                 { HostReviewFinalReceived?.Invoke(final); continue; }
-                var envelope = new RoomReviewFinalWire { session = _roomSession, map = CurrentMapId, finalData = RoomEncode(final) };
-                if (_hostPeers.TryGetValue(actor.State.peer, out var peer))
-                    SendReliableToEndpoint(peer.endPoint, "ROOM_REVIEW_FINAL|" + RoomEncode(envelope));
+                if (!_hostPeers.TryGetValue(actor.State.peer, out var peer)) continue;
+                string data = RoomEncode(final);
+                const int size = 900;
+                int count = (data.Length + size - 1) / size;
+                for (int i = 0; i < count; i++)
+                    SendReliableToEndpoint(peer.endPoint, $"REVIEW_PART|{_roomSession}|{i}|{count}|" +
+                        data.Substring(i * size, Math.Min(size, data.Length - i * size)));
             }
         }
 
-        [Serializable]
-        private sealed class RoomReviewFinalWire
+        private string[] reviewParts;
+        private void DeliverReview()
         {
-            public string session, map, finalData;
+            if (_roomMatch?.phase != RoomMatchPhase.MatchOver || reviewParts == null ||
+                Array.IndexOf(reviewParts, null) >= 0) return;
+            var final = RoomDecode<MatchReviewHostFinal>(string.Concat(reviewParts), 256 * 900);
+            reviewParts = null;
+            if (final != null && final.sessionId == _roomSession && final.mapId == CurrentMapId &&
+                final.ownerPeerId == LocalPeerId && final.IsValid()) HostReviewFinalReceived?.Invoke(final);
         }
     }
 }

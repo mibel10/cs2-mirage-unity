@@ -190,7 +190,7 @@ namespace CS2Prototype.Core
                 !Enum.IsDefined(typeof(MatchReviewOrigin), r.origin) || !Enum.IsDefined(typeof(MatchReviewEnd), r.end) ||
                 r.events == null || r.events.Count > MatchReviewRecord.MaxEvents ||
                 r.ownDeaths == null || r.ownDeaths.Count > MatchReviewRecord.MaxDeaths ||
-                !MatchReviewText.ValidTotal(r.damageDealt) || !MatchReviewText.ValidTotal(r.damageReceived) ||
+                !MatchReviewText.ValidTotal(r.grenadeDamage) || r.flashHits < 0 || !MatchReviewText.ValidTotal(r.damageDealt) || !MatchReviewText.ValidTotal(r.damageReceived) ||
                 !CrosshairProfile.IsFinite(r.durationSeconds) || r.durationSeconds < 0 || r.durationSeconds > 604800 ||
                 r.ctScore < 0 || r.ctScore > 512 || r.tScore < 0 || r.tScore > 512 || r.kills < 0 || r.kills > 100000 ||
                 r.deaths < 0 || r.deaths > 100000 || (r.startedUtc?.Length ?? 0) > 48 || (r.endedUtc?.Length ?? 0) > 48) return false;

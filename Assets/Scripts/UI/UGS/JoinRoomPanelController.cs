@@ -706,11 +706,6 @@ namespace CS2Prototype.UI.UGS
                 return typed;
             }
 
-            if (joinServiceBehaviour is UgsSessionJoinService typedBehaviour)
-            {
-                return typedBehaviour;
-            }
-
             if (_joinService == null && joinServiceBehaviour == null)
             {
                 // Default path (prefab leaves the reference unset): the service is a

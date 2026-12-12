@@ -210,6 +210,13 @@ namespace CS2Prototype.Core
                     yield return null;
                     continue;
                 }
+                if (localPause > 0 && !IsOnlineMatch)
+                {
+                    localPause = Mathf.Max(0, localPause - Time.deltaTime);
+                    _buyEndsAt += Time.deltaTime;
+                    yield return null;
+                    continue;
+                }
                 int visible = Mathf.CeilToInt(_freezeRemaining);
                 if (visible != last)
                 {

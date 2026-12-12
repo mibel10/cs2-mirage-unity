@@ -11,6 +11,30 @@ namespace CS2Prototype.Core
         private readonly Func<double> _clock;
         private readonly double _start;
         private bool _sealed;
+        private float roundStart;
+        private readonly UtilityTotals utilities = new UtilityTotals();
+
+        public void LocalUtility(float removed, string kind, int projectile, int target)
+        {
+            if (_sealed || Online || _record.lastRound <= 0) return;
+            if (kind == "Flash") utilities.Flash(_record.lastRound, projectile, target, true);
+            else utilities.Applied(removed, true, kind);
+            _record.flashHits = utilities.Flashes;
+            _record.grenadeDamage = utilities.Damage;
+        }
+
+        public void OtherElimination(string detail)
+        {
+            if (!_sealed && !Online && _record.lastRound > 0)
+                Add(MatchReviewEventKind.Kill, _record.lastRound, 0, detail);
+        }
+
+        public void Objective(bool planted, string detail)
+        {
+            if (!_sealed && !Online && _record.lastRound > 0)
+                Add(planted ? MatchReviewEventKind.Plant : MatchReviewEventKind.Defuse, _record.lastRound, 0, detail);
+        }
+
         public bool Online => _record.origin == MatchReviewOrigin.OwnerConfirmedOnline;
         public string MapId => _record.mapId;
         public bool IsSealed => _sealed;
@@ -23,6 +47,7 @@ namespace CS2Prototype.Core
             _record = new MatchReviewRecord { sessionId = id, mapId = mapId,
                 origin = online ? MatchReviewOrigin.OwnerConfirmedOnline : MatchReviewOrigin.LocalObserved,
                 startedUtc = startedUtc.ToUniversalTime().ToString("O"), startedLate = startedLate,
+                roundClock = true, utilityKnown = !online,
                 killsKnown = !online && !startedLate, deathsKnown = !online && !startedLate,
                 damageDealtKnown = !online && !startedLate, damageReceivedKnown = !online && !startedLate,
                 damageDealtComplete = !online && !startedLate };
@@ -42,6 +67,7 @@ namespace CS2Prototype.Core
             if (_sealed || round <= 0 || round > 10000 || round == _record.lastRound) return false;
             if (_record.firstRound == 0) _record.firstRound = round;
             _record.lastRound = round;
+            roundStart = Seconds;
             Add(MatchReviewEventKind.RoundObserved, round, 0, "Rodada observada");
             return true;
         }
@@ -113,6 +139,9 @@ namespace CS2Prototype.Core
             {
                 if (!Online || end != MatchReviewEnd.Completed || !hostFinal.IsValid() || hostFinal.mapId != MapId) return false;
                 _record.sessionId = hostFinal.sessionId;
+                _record.utilityKnown = hostFinal.utilityKnown;
+                _record.flashHits = hostFinal.flashHits;
+                _record.grenadeDamage = hostFinal.grenadeDamage;
                 _record.hostSessionId = hostFinal.sessionId;
                 _record.killsKnown = hostFinal.killsKnown; _record.deathsKnown = hostFinal.deathsKnown;
                 _record.kills = hostFinal.killsKnown ? hostFinal.kills : 0;
@@ -124,6 +153,7 @@ namespace CS2Prototype.Core
                 ctScore = hostFinal.ctScore; tScore = hostFinal.tScore; scoreKnown = hostFinal.scoreKnown;
                 if (hostFinal.canonicalEvents.Count > 0)
                 {
+                    _record.roundClock = hostFinal.roundClock;
                     _record.events.Clear();
                     _record.eventsTruncated = false;
                     _record.canonicalEvents.Clear();
@@ -155,8 +185,16 @@ namespace CS2Prototype.Core
 
         private void Add(MatchReviewEventKind kind, int round, float health, string detail)
         {
-            if (_record.events.Count >= MatchReviewRecord.MaxEvents) { _record.eventsTruncated = true; return; }
-            _record.events.Add(new MatchReviewEvent { kind = kind, round = round, seconds = Seconds,
+            if (_record.events.Count >= MatchReviewRecord.MaxEvents)
+            {
+                _record.eventsTruncated = true;
+                if (kind == MatchReviewEventKind.DamageDealt || kind == MatchReviewEventKind.DamageReceived) return;
+                int expendable = _record.events.FindIndex(e => e.kind == MatchReviewEventKind.DamageDealt ||
+                    e.kind == MatchReviewEventKind.DamageReceived);
+                if (expendable < 0) return;
+                _record.events.RemoveAt(expendable);
+            }
+            _record.events.Add(new MatchReviewEvent { kind = kind, round = round, seconds = Mathf.Max(0, Seconds - roundStart),
                 health = health, detail = MatchReviewText.Plain(detail) });
         }
         private static float Sum(float a, float b) => Mathf.Min(10000000f, a + b);

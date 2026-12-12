@@ -181,7 +181,7 @@ namespace CS2Prototype.UI
             _summary.text = source + " · " + (r.IsPartial ? "COBERTURA PARCIAL" : "DESDE O INÍCIO") + "\n" + score +
                 $"\nKills: {kills}   ·   Mortes: {deaths}\nDano causado: {dealt}   ·   Recebido: {taken}" +
                 $"\nRodadas observadas: {r.firstRound}–{r.lastRound}   ·   {r.durationSeconds:0}s observados" +
-                "\nPrecisão / ADR / assistências / KAST: indisponíveis";
+                (r.utilityKnown ? $"\nFlashes · {r.flashHits} inimigos atingidos   |   HE e fogo · {r.grenadeDamage:0.#} PV" : "\nUtilitários indisponíveis");
             _map.Bind(r); SelectDeath(); RefreshEvents();
             string persistenceError = _collector != null ? _collector.LastPersistenceError ?? _store.LastError : _store.LastError;
             _status.text = (persistenceError != null ? "Falha de persistência: " + MatchReviewText.Plain(persistenceError, 120) :
@@ -198,7 +198,7 @@ namespace CS2Prototype.UI
             for (int i = start; i < Mathf.Min(start + EventsPerPage, _shown.events.Count); i++)
             {
                 var e = _shown.events[i];
-                _builder.Append("R").Append(e.round).Append("  ").Append(e.seconds.ToString("0.0")).Append("s  ")
+                _builder.Append("R").Append(e.round).Append(_shown.roundClock ? "  +" : "  ").Append(e.seconds.ToString("0.0")).Append("s  ")
                     .Append(EventLabel(e.kind));
                 if (e.health > 0) _builder.Append(" ").Append(e.health.ToString("0.##")).Append(" PV");
                 _builder.Append(" · ").Append(MatchReviewText.Plain(e.detail, 55)).Append('\n');
@@ -237,6 +237,7 @@ namespace CS2Prototype.UI
         {
             MatchReviewEventKind.DamageDealt => "Dano causado", MatchReviewEventKind.DamageReceived => "Dano recebido",
             MatchReviewEventKind.HostDamageReceipt => "Recibo host", MatchReviewEventKind.Kill => "Kill",
+            MatchReviewEventKind.Plant => "Plantio", MatchReviewEventKind.Defuse => "Desarme",
             MatchReviewEventKind.Death => "Morte", MatchReviewEventKind.RoundObserved => "Rodada", _ => "Encerramento"
         };
         private void OnDestroy() { if (_collector != null) _collector.ReviewReady -= OnReviewReady; }

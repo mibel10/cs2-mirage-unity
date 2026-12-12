@@ -8,15 +8,17 @@ namespace CS2Prototype.Core
     /// <summary>Original local arenas. Geometry is created only when first selected.</summary>
     public sealed class MirageArenaCatalog : MonoBehaviour
     {
-        internal enum Arena { Astrolabio, DocaNove, Prisma, Horizonte }
-        public const int Count = 4;
-        private static readonly string[] Ids = { "astrolabio", "doca9", "prisma", "horizonte" };
-        private static readonly string[] Titles = { "ASTROLÁBIO", "DOCA NOVE", "PRISMA", "ESTAÇÃO HORIZONTE" };
+        internal enum Arena { Astrolabio, DocaNove, Prisma, Horizonte, Torre, Expresso }
+        public const int Count = 6;
+        private static readonly string[] Ids = { "astrolabio", "doca9", "prisma", "horizonte", "torre", "expresso" };
+        private static readonly string[] Titles = { "ASTROLÁBIO", "DOCA NOVE", "PRISMA", "ESTAÇÃO HORIZONTE", "TORRE SOLAR", "EXPRESSO" };
         private static readonly string[] Details = {
             "Placas trocam os três atalhos do observatório.",
             "A maré fecha o túnel. As duas docas ficam abertas.",
             "Sincronize duas placas para girar o labirinto.",
-            "A composição ferroviária alterna a cobertura no pátio."
+            "A composição ferroviária alterna a cobertura no pátio.",
+            "Suba ao A pelo elevador central ou pelas duas rampas.",
+            "Cruze os vagões pelas portas laterais e pelas plataformas."
         };
 
         internal Arena Kind { get; private set; }
@@ -104,8 +106,8 @@ namespace CS2Prototype.Core
             def.menuCamHeight = 21;
             def.sunEuler = new Vector3(32, 130 + i * 38, 0);
             def.sunIntensity = i == 3 ? 1.15f : .85f;
-            def.sunColor = new[] { C(255, 195, 133), C(170, 225, 244), C(198, 202, 255), C(255, 148, 98) }[i];
-            def.skyColor = new[] { C(41, 54, 90), C(45, 92, 117), C(51, 45, 90), C(124, 66, 67) }[i];
+            def.sunColor = new[] { C(255, 195, 133), C(170, 225, 244), C(198, 202, 255), C(255, 148, 98) }[i % 4];
+            def.skyColor = new[] { C(41, 54, 90), C(45, 92, 117), C(51, 45, 90), C(124, 66, 67) }[i % 4];
             def.ambientSky = Color.Lerp(def.skyColor, C(205, 222, 251), .37f);
             def.ambientEquator = Color.Lerp(def.skyColor, C(189, 173, 176), .22f);
             def.ambientGround = C(51, 53, 65);
@@ -122,9 +124,9 @@ namespace CS2Prototype.Core
             decor = Marker("Detalhes sem colisão", Vector3.zero, root);
 
             int i = (int)Kind;
-            Color main = new[] { C(164,107,78), C(44,108,118), C(108,99,159), C(133,82,78) }[i];
-            Color light = new[] { C(255,183,98), C(73,241,208), C(127,205,255), C(255,172,64) }[i];
-            Color alt = new[] { C(83,171,244), C(235,189,112), C(255,123,203), C(94,213,237) }[i];
+            Color main = new[] { C(164,107,78), C(44,108,118), C(108,99,159), C(133,82,78) }[i % 4];
+            Color light = new[] { C(255,183,98), C(73,241,208), C(127,205,255), C(255,172,64) }[i % 4];
+            Color alt = new[] { C(83,171,244), C(235,189,112), C(255,123,203), C(94,213,237) }[i % 4];
             floor = Mat("Basalto", Color.Lerp(main, C(34,40,55), .72f));
             wall = Mat("Estrutura", main);
             trim = Mat("Revestimento", Color.Lerp(main, C(42,48,60), .35f));
@@ -162,8 +164,8 @@ namespace CS2Prototype.Core
             map.tSpawnPoint = Marker("T", new Vector3(0,.15f,30), root,180);
             map.ctBotSpawnPoints = SpawnCluster(-1);
             map.tBotSpawnPoints = SpawnCluster(1);
-            Vector3[] siteA = {new Vector3(19,.15f,-13), new Vector3(21,.15f,15), new Vector3(17,.15f,12),new Vector3(18,.15f,-17)};
-            Vector3[] siteB = {new Vector3(-19,.15f,13), new Vector3(-21,.15f,-15), new Vector3(-17,.15f,-12),new Vector3(-18,.15f,17)};
+            Vector3[] siteA = {new Vector3(19,.15f,-13), new Vector3(21,.15f,15), new Vector3(17,.15f,12),new Vector3(18,.15f,-17), new Vector3(12,4.15f,0), new Vector3(15,.15f,-10)};
+            Vector3[] siteB = {new Vector3(-19,.15f,13), new Vector3(-21,.15f,-15), new Vector3(-17,.15f,-12),new Vector3(-18,.15f,17), new Vector3(-15,.15f,0), new Vector3(-15,.15f,10)};
             map.bombSiteA = Site("A", siteA[i], true);
             map.bombSiteB = Site("B", siteB[i], false);
             BuildWaypoints(root);
@@ -181,6 +183,8 @@ namespace CS2Prototype.Core
                 case Arena.DocaNove: BuildDoca(mechanism); break;
                 case Arena.Prisma: BuildPrisma(mechanism); break;
                 case Arena.Horizonte: BuildHorizonte(mechanism); break;
+                case Arena.Torre: BuildTower(mechanism); break;
+                case Arena.Expresso: BuildExpress(); break;
             }
         }
 
@@ -212,14 +216,15 @@ namespace CS2Prototype.Core
 
         private Transform Site(string id, Vector3 p, bool warm)
         {
+            float level = p.y - .15f;
             Material marker = warm ? accent : second;
             for (int side=-1;side<=1;side+=2)
             {
-                Cosmetic("Limite de " + id, new Vector3(p.x+side*3.3f,-.035f,p.z), new Vector3(.13f,.023f,6.6f), marker);
-                Cosmetic("Limite de " + id, new Vector3(p.x,-.035f,p.z+side*3.3f), new Vector3(6.6f,.023f,.13f), marker);
+                Cosmetic("Limite de " + id, new Vector3(p.x+side*3.3f,level + (level > 0 ? .015f : -.035f),p.z), new Vector3(.13f,.023f,6.6f), marker);
+                Cosmetic("Limite de " + id, new Vector3(p.x,level + (level > 0 ? .015f : -.035f),p.z+side*3.3f), new Vector3(6.6f,.023f,.13f), marker);
             }
-            Crate("Abrigo do objetivo", new Vector3(p.x+(warm ? 2.6f : -2.6f),0,p.z+(warm ? -2.3f : 2.3f)), new Vector3(1.8f,1.9f,1.7f));
-            Sign(id, new Vector3(p.x,3.5f,p.z), warm ? 180 : 0, warm ? C(255,187,108) : C(139,224,255), .22f);
+            Crate("Abrigo do objetivo", new Vector3(p.x+(warm ? 2.6f : -2.6f),level,p.z+(warm ? -2.3f : 2.3f)), new Vector3(1.8f,1.9f,1.7f));
+            Sign(id, new Vector3(p.x,level+3.5f,p.z), warm ? 180 : 0, warm ? C(255,187,108) : C(139,224,255), .22f);
             return Marker("Objetivo " + id,p,generatedRoot);
         }
 
@@ -239,6 +244,69 @@ namespace CS2Prototype.Core
                 map.waypoints[i] = Marker("Rota " + (i+1), new Vector3(points[i].x,.13f,points[i].y),root);
             map.waypoints[points.Length] = map.bombSiteA;
             map.waypoints[points.Length+1] = map.bombSiteB;
+        }
+
+        private void Route(Vector3 point)
+        {
+            int index = map.waypoints.Length;
+            Array.Resize(ref map.waypoints, index + 1);
+            map.waypoints[index] = Marker("Rota " + index, point, generatedRoot);
+        }
+
+        private void BuildTower(MirageArenaMechanism mechanism)
+        {
+            map.radarDeckHeight = 4;
+            Box("Terraço solar", new Vector3(12,3.75f,0), new Vector3(16,.5f,16), wall);
+            mechanism.Lift = Box("Elevador", new Vector3(2,-2.25f,0), new Vector3(3.96f,4.5f,4), accent);
+            mechanism.Pads = new[] { Pad(-1.6f,0,second),
+                Plate("Chamar no terraço", new Vector3(5.6f,4.02f,0),new Vector3(2.6f,.04f,2.6f),second) };
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var ramp = Box("Rampa", new Vector3(12,1.8f,14*side), new Vector3(5,.4f,12.65f), trim);
+                ramp.localRotation = Quaternion.Euler(side * 18.435f,0,0);
+                Box("Suporte", new Vector3(18,1.75f,6*side), new Vector3(2,3.5f,2), dark);
+                Box("Cobertura superior", new Vector3(8,4.8f,5*side), new Vector3(3,1.6f,1), trim);
+                Box("Painel solar", new Vector3(-10,1.55f,10*side),new Vector3(8,3.2f,1),wall);
+                Crate("Bateria", new Vector3(-4,0,18*side),new Vector3(5,2,2));
+                Sign("A  /  RAMPA",new Vector3(12,3,19*side),side > 0 ? 180 : 0,Color.white);
+                Sign("PISO AZUL CHAMA  /  EMBARQUE NO LARANJA",new Vector3(2,5.8f,2.2f*side),
+                    side > 0 ? 0 : 180, Color.white,.055f);
+                Route(new Vector3(12,.1f,20*side));
+                Route(new Vector3(12,2.1f,14*side));
+                Route(new Vector3(12,4.1f,8*side));
+                Route(new Vector3(-18,.1f,10*side));
+            }
+        }
+
+        private void BuildExpress()
+        {
+            for (int line = -1; line <= 1; line++)
+            {
+                float x = line * 8;
+                for (int car = -1; car <= 1; car++)
+                {
+                    float z = car * 13;
+                    Material paint = line == 0 ? accent : second;
+                    Box("Piso do vagão", new Vector3(x,0,z),new Vector3(4,.16f,11),trim);
+                    Box("Teto curvo", new Vector3(x,3.1f,z),new Vector3(4.2f,.25f,11),dark);
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        Cosmetic("Trilho",new Vector3(x+side*1.2f,-.04f,z),new Vector3(.14f,.03f,13),dark);
+                        for (int end = -1; end <= 1; end += 2)
+                        {
+                            Vector3 panel = new Vector3(x+side*1.92f,1.5f,z+end*3.4f);
+                            Box("Porta lateral aberta",panel,new Vector3(.18f,3,4.2f),paint);
+                            Cosmetic("Vidro fumê",panel+Vector3.up*.4f,new Vector3(.21f,.8f,3.6f),dark);
+                            Box("Banco",new Vector3(x+side*1.45f,.38f,z+end*3.5f),new Vector3(.72f,.6f,3),trim);
+                        }
+                        Sign("V" + (5 + line*3 + car), new Vector3(x,2.57f,z+side*5.55f),
+                            side > 0 ? 180 : 0,Color.white);
+                    }
+                    Route(new Vector3(x,.18f,z));
+                    if (line < 1) Route(new Vector3(x+4,.12f,z));
+                }
+                Crate("Bagagem",new Vector3(x,0,line == 0 ? 3 : -3),new Vector3(1.3f,1.6f,1));
+            }
         }
 
         private void BuildAstrolabio(MirageArenaMechanism m)
@@ -506,7 +574,12 @@ namespace CS2Prototype.Core
             if (surfacePattern != null) Destroy(surfacePattern);
             surfacePattern = null;
             if (owned == null) return;
-            foreach(Material mat in owned) if(mat != null) Destroy(mat);
+            foreach (Material mat in owned)
+            {
+                if (mat == null) continue;
+                if (Application.isPlaying) Destroy(mat);
+                else DestroyImmediate(mat);
+            }
             owned = null;
             floor = wall = trim = accent = second = emit = emit2 = dark = null;
         }

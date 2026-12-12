@@ -76,14 +76,14 @@ namespace CS2Prototype.Core
         {
             "mirage" => "Mirage", "vertigo" => "Vertigo", "cache" => "Cache", "training" => "Treino",
             "reactor" => "Reator", "astrolabio" => "Astrolábio", "doca9" => "Doca Nove",
-            "prisma" => "Prisma", "horizonte" => "Estação Horizonte", _ => "Mapa"
+            "torre" => "Torre Solar", "expresso" => "Expresso", "prisma" => "Prisma", "horizonte" => "Estação Horizonte", _ => "Mapa"
         };
         public static Rect LocalRadarBounds(string id) => id == "reactor" ? new Rect(-34, -38, 68, 76) :
             id == "training" ? new Rect(-28, -22, 56, 56) :
-            id == "astrolabio" || id == "doca9" || id == "prisma" || id == "horizonte"
+            id == "astrolabio" || id == "doca9" || id == "prisma" || id == "horizonte" || id == "torre" || id == "expresso"
                 ? new Rect(-32, -36, 64, 72) : new Rect(-42, -40, 84, 80);
         public static bool Finite(Vector3 p) => CrosshairProfile.IsFinite(p.x) && CrosshairProfile.IsFinite(p.y) && CrosshairProfile.IsFinite(p.z);
-        public static int FloorForLocal(string mapId, Vector3 feet) => mapId == "reactor"
+        public static int FloorForLocal(string mapId, Vector3 feet) => mapId == "torre" ? (feet.y > 2.55f ? 1 : 0) : mapId == "reactor"
             ? feet.y < 2.5f ? -1 : feet.y >= 7.5f ? 1 : 0
             : feet.y > 1.55f ? 1 : feet.y < -1.55f ? -1 : 0;
         private static float Volume(Bounds b) => b.size.x * b.size.y * b.size.z;
@@ -134,6 +134,11 @@ namespace CS2Prototype.Core
             Add("training", R("Estande", 0, 4, 43, 22), R("Base de treino", 0, -14, 20, 12),
                 R("Percurso", 0, 25, 48, 15, -.7f, 6));
 
+            Add("torre", R("A · terraço",12,0,16,16,3.5f,8,35,4), R("B · térreo",-15,0,10,10),
+                R("Elevador",2,0,4,4,-.7f,7,40), R("Rampa CT",12,-14,5,12,-.7f,6),
+                R("Rampa T",12,14,5,12,-.7f,6), R("Sob o A",12,0,16,16,-.7f,3.4f));
+            Add("expresso", R("A · plataforma",15,-10,9,9), R("B · plataforma",-15,10,9,9),
+                R("Trem oeste",-8,0,4,37), R("Trem central",0,0,4,37), R("Trem leste",8,0,4,37));
             string[] ids = { "astrolabio", "doca9", "prisma", "horizonte" };
             float[] ax = { 19, 21, 17, 18 }, az = { -13, 15, 12, -17 };
             string[] centers = { "Obturadores", "Túnel de maré", "Labirinto", "Trilhos" };

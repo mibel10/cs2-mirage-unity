@@ -60,7 +60,7 @@ namespace CS2Prototype.Core
             if (_game == null || _game.ActiveMap == null || !MatchReviewText.IsId(_game.ActiveMap.mapId)) return;
             _map = _game.ActiveMap;
             _session = new MatchReviewSession(Guid.NewGuid().ToString("N"), _map.mapId, _game.IsOnlineMatch,
-                late, () => Time.unscaledTimeAsDouble, DateTime.UtcNow);
+                late, () => Time.timeAsDouble, DateTime.UtcNow);
             _ctScore = _game.CtScore; _tScore = _game.TScore; _lastRound = 0;
         }
 
@@ -122,12 +122,28 @@ namespace CS2Prototype.Core
         private bool IsLocalAttacker(string attacker) => string.Equals(attacker, "Você", StringComparison.Ordinal) ||
             (_pawn != null && string.Equals(attacker, _pawn.gameObject.name, StringComparison.Ordinal));
 
+        public void Objective(bool planted, string detail)
+        {
+            if (CanCollectLocal()) _session.Objective(planted, detail);
+        }
+
+        public void FlashBot(int projectile, BotAI target)
+        {
+            if (CanCollectLocal() && (target.FreeForAll || target.Team != BotTeamRules.FromTeam(_game.LocalPlayerTeam)))
+                _session.LocalUtility(0, "Flash", projectile, target.GetInstanceID());
+        }
+
         private void OnDamage(HealthSystem target, string attacker, float health, float armor)
         {
             if (!CanCollectLocal() || target == null || _health == null || health <= 0) return;
             if (target == _health) _session.RecordLocalDamage(_lastRound, health, true, attacker);
+            else if (target.GetComponent<BotAI>() != null && !IsLocalAttacker(attacker) && target.CurrentHealth <= 0)
+                _session.OtherElimination(attacker + " → " + target.gameObject.name);
             else if (target.GetComponent<BotAI>() != null && IsLocalAttacker(attacker))
             {
+                var bot = target.GetComponent<BotAI>();
+                if (bot.FreeForAll || bot.Team != BotTeamRules.FromTeam(_game.LocalPlayerTeam))
+                    _session.LocalUtility(health, target.LastDamageKind, 0, 0);
                 _session.RecordLocalDamage(_lastRound, health, false, target.gameObject.name);
                 // DamageApplied precedes OnDied and reports clamped actual PV, including the lethal hit.
                 if (target.CurrentHealth <= 0) _session.RecordLocalKill(_lastRound, target.gameObject.name);

@@ -5,7 +5,18 @@
 ![Mode](https://img.shields.io/badge/Modo-Defuse%20MR12%20%2B%20Online%20por%20C%C3%B3digo-orange)
 ![Tests](https://img.shields.io/badge/Testes-Competitive%20%2B%20Operation%20Reactor-blue)
 
-Um **FPS tático competitivo 3D** inspirado em **Counter-Strike 2**, construído de forma procedural na **Unity 6** (sem assets pagos externos), com **9 mapas e arenas**, **multiplayer online por código de sala**, **gunplay competitiva**, **ranking Elo/MMR**, **modo espectador**, **arena de treinamento** e **controles mobile com joystick dinâmico e HUD modificável**.
+Um **FPS tático competitivo 3D** inspirado em **Counter-Strike 2**, construído de forma procedural na **Unity 6** (sem assets pagos externos), com **11 mapas e arenas**, **multiplayer online por código de sala**, **gunplay competitiva**, **ranking Elo/MMR**, **modo espectador**, **arena de treinamento** e **controles mobile com joystick dinâmico e HUD modificável**.
+
+## Clutch, revisão e novas arenas
+
+- No treino offline, use **F9 → Retake / Clutch**, escolha um mapa com objetivos A e B e configure o clutch solo. Escolha de 1 a 5 oponentes, site, uma das quatro formações de partida, equipamento e kit. **F8** repete a configuração e **F7** muda a dificuldade. O resultado aparece no HUD. Se faltarem posições livres, troque o site ou a formação.
+- Na revisão, **R2 +3s** indica três segundos após o começo observado da segunda rodada. A lista inclui eliminações, plantio e desarme e guarda até 256 eventos. A contagem de flashes considera cada adversário uma vez por lançamento. HE e fogo somam os PV efetivamente removidos dos adversários. Nas salas, o host estima a exposição à flash com posição, direção horizontal e visibilidade. O histórico só é enviado ao fim da partida. Versões antigas do histórico podem não ter essas métricas.
+- Cada equipe tem **uma pausa de 30 segundos por partida**, mesmo após a troca de lados. Durante a compra congelada ou entre rodadas da sala, use **F4**, toque no aviso ou pressione **View + Y**. O host suspende o contador da fase e controla a retomada. Offline a pausa está disponível durante a compra congelada.
+- **Torre Solar** (`torre`) tem o A no terraço e o B no térreo. Pise na placa azul para chamar o elevador e embarque na plataforma laranja para viajar. As duas rampas também dão acesso ao terraço.
+- **Expresso** (`expresso`) tem três trens parados, nove vagões e portas laterais para as plataformas. Os dois mapas estão no catálogo local e online.
+- Em **Configurações → Ajustar** ao lado da seleção de mão, use os botões de posição e tamanho. A prévia usa o modelo equipado. Os ajustes são salvos localmente e podem ser restaurados no painel.
+
+Para executar os testes adicionais, use o Unity 6 em modo batch com `-executeMethod MatchExtrasTests.RunAll`. A suíte verifica os relógios, a troca de lados, a revisão, os totais, a serialização do estado da sala e a sustentação física dos objetivos e pontos iniciais. Para validar em rede, conecte dois clientes à Torre Solar, peça uma pausa em cada lado, confira a retomada e acompanhe uma viagem em cada direção. Compare os eventos e as métricas individuais ao terminar.
 
 ## Operação Reator
 

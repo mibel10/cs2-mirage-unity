@@ -10,6 +10,8 @@ namespace CS2Prototype.UI
             "astrolabio" => "Placas âmbar e azul mudam quais caminhos ficam abertos.",
             "doca9" => "Com a maré alta, usa as docas laterais para contornar o túnel.",
             "prisma" => "Ativa a segunda placa em até 12 segundos para alternar as diagonais.",
+            "torre" => "Pise no azul para chamar o elevador. Entre na plataforma para viajar.",
+            "expresso" => "As portas laterais conectam os três trens às plataformas A e B.",
             "horizonte" => "O vagão serve de cobertura móvel e para se alguém estiver no trilho.",
             "reactor" => "A fica no andar superior; B embaixo. Use a rampa ou Secreto para girar. A ventilação exige agachar.",
             "training" => "No treino, alterna os utilitários para praticar antes das rodadas.",
@@ -63,6 +65,26 @@ namespace CS2Prototype.UI
             Disc(495,243,52,Color32.Lerp(sky,hot,.53f));
             switch(id)
             {
+                case "torre":
+                    Rect(326,90,30,126,mid); Rect(533,90,30,126,mid);
+                    Rect(292,211,300,18,hot); Rect(402,90,7,195,dark); Rect(494,90,7,195,dark);
+                    Rect(407,131,87,52,mid); Rect(407,130,87,7,hot);
+                    Line(299,98,240,218,6,mid); Line(570,98,625,218,6,mid);
+                    break;
+                case "expresso":
+                    for (int i=0; i<3; i++)
+                    {
+                        int x = 243+i*130;
+                        Rect(x,104,124,84,mid); Rect(x,174,124,6,hot);
+                        Rect(x+46,104,32,62,dark);
+                        for (int j=0; j<2; j++)
+                        {
+                            Rect(x+8+j*78,136,30,26,sky);
+                            Disc(x+22+j*78,99,10,dark);
+                        }
+                    }
+                    Rect(225,86,401,4,hot);
+                    break;
                 case "reactor":
                     Rect(306,95,264,135,mid);Rect(321,105,233,110,new Color32(90,128,147,255));
                     Rect(342,114,183,70,dark);Rect(356,115,26,58,new Color32(163,65,53,255));Rect(440,115,26,58,new Color32(163,65,53,255));

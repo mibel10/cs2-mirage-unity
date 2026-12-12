@@ -82,6 +82,8 @@ namespace CS2Prototype.Core
                 RadarZoom = ValidateRange(PlayerPrefs.GetFloat("CS2_Set_RadarZoom", 1f), 1f, 2f, 1f);
 
                 ShowFps = PlayerPrefs.GetInt("CS2_Set_ShowFps", 1) == 1;
+                SetModel(new Vector3(PlayerPrefs.GetFloat("VM_X"), PlayerPrefs.GetFloat("VM_Y"),
+                    PlayerPrefs.GetFloat("VM_Z")), PlayerPrefs.GetFloat("VM_Size",1), false);
                 LeftHandedViewmodel = PlayerPrefs.GetInt("CS2_Set_LeftHand", 0) == 1;
                 ShowSpeedometer = PlayerPrefs.GetInt("CS2_Set_ShowSpeed", 1) == 1;
                 TouchControlsMode = ValidateIndex(PlayerPrefs.GetInt("CS2_Set_TouchMode", 0), TouchModeNames.Length);
@@ -260,6 +262,21 @@ namespace CS2Prototype.Core
         {
             ShowFps = !ShowFps;
             PlayerPrefs.SetInt("CS2_Set_ShowFps", ShowFps ? 1 : 0);
+            SaveAndNotify();
+        }
+
+        public static Vector3 ModelOffset { get; private set; }
+        public static float ModelScale { get; private set; } = 1;
+        public static void SetModel(Vector3 offset, float scale, bool save = true)
+        {
+            ModelOffset = new Vector3(ValidateRange(offset.x,-.12f,.12f,0),
+                ValidateRange(offset.y,-.1f,.1f,0), ValidateRange(offset.z,-.1f,.16f,0));
+            ModelScale = ValidateRange(scale,.75f,1.25f,1);
+            if (!save) return;
+            PlayerPrefs.SetFloat("VM_X", ModelOffset.x);
+            PlayerPrefs.SetFloat("VM_Y", ModelOffset.y);
+            PlayerPrefs.SetFloat("VM_Z", ModelOffset.z);
+            PlayerPrefs.SetFloat("VM_Size", ModelScale);
             SaveAndNotify();
         }
 

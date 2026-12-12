@@ -35,6 +35,8 @@ namespace CS2Prototype.Core
         public float bombSeconds;
         public bool hasKit;
         public bool alliedBot;
+        public int formation;
+        public bool alternateRifle;
         public string site;
 
         public static RetakeSettings ForDifficulty(RetakeDifficulty difficulty)
@@ -56,6 +58,7 @@ namespace CS2Prototype.Core
             copy.difficulty = (int)difficulty < 0 || (int)difficulty > 2 ? RetakeDifficulty.Normal : difficulty;
             copy.enemyCount = RetakeRules.ClampEnemyCount(enemyCount);
             copy.bombSeconds = RetakeRules.ClampBombSeconds(bombSeconds);
+            copy.formation = Mathf.Clamp(formation, 0, 3);
             copy.site = RetakeRules.NormalizeSite(site);
             return copy;
         }

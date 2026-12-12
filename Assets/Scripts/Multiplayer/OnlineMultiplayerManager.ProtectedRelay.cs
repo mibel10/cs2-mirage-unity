@@ -138,6 +138,7 @@ namespace CS2Prototype.Multiplayer
                 case "KILL":
                 case "BOMB_PLANT_REQ":
                     return true;
+                case "ROOM_PAUSE":
                 case "ROOM_LOADED":
                 case "ROOM_READY":
                 case "ROOM_TEAM":

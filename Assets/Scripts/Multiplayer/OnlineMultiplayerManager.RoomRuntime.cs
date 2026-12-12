@@ -84,9 +84,9 @@ namespace CS2Prototype.Multiplayer
         }
 
         internal static string RoomEncode<T>(T data) => Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonUtility.ToJson(data)));
-        internal static T RoomDecode<T>(string text) where T : class
+        internal static T RoomDecode<T>(string text, int limit = 3800) where T : class
         {
-            if (string.IsNullOrEmpty(text) || text.Length > 3800) return null;
+            if (string.IsNullOrEmpty(text) || text.Length > limit) return null;
             try { return JsonUtility.FromJson<T>(new UTF8Encoding(false, true).GetString(Convert.FromBase64String(text))); }
             catch (Exception) { return null; }
         }
@@ -347,6 +347,17 @@ namespace CS2Prototype.Multiplayer
             RoomGame?.SendCustomRoomObjective();
         }
 
+        internal void RequestRoomPause()
+        {
+            if (!_roomGameplayReady || _roomMatch == null) return;
+            if (IsHost)
+            {
+                if (_roomActors.TryGetValue(LocalPeerId, out var actor)) RoomGame?.RequestTactical(actor.State.team);
+            }
+            else if (_hostEndPoint != null)
+                SendReliableToEndpoint(_hostEndPoint, $"ROOM_PAUSE|{_roomSession}|{_roomMatch.round}|{_rulesRevision}");
+        }
+
         private bool ReadRoomRuntimePacket(IPEndPoint sender, string[] p, string command)
         {
             if (!command.StartsWith("ROOM_", StringComparison.Ordinal)) return false;
@@ -374,6 +385,7 @@ namespace CS2Prototype.Multiplayer
                     var state = RoomDecode<RoomMatchSnapshot>(p[1]);
                     if (!ValidRoomSnapshot(state) || _roomMatch != null && state.revision <= _roomMatch.revision) return true;
                     _roomMatch = state; if (_roomGameplayReady) RoomGame?.ApplyCustomRoomSnapshot(state);
+                    DeliverReview();
                     FinishOpenResumeRoundSync(); FinishProtectedResumeSync();
                     HostConfirmedMatch?.Invoke(state.Copy()); RoomChanged?.Invoke();
                 }
@@ -383,7 +395,10 @@ namespace CS2Prototype.Multiplayer
             int peer = GetPeerIdByEndpoint(sender);
             if (!IsHost || peer <= 0 || !_roomActors.TryGetValue(peer, out var actor) ||
                 !_roomRate.TryConsume(peer.ToString(CultureInfo.InvariantCulture), "request").Allowed) return true;
-            if (command == "ROOM_LOADED" && p.Length == 3 && p[1] == RoomRules.Protocol.ToString(CultureInfo.InvariantCulture) && p[2] == _roomSession)
+            if (command == "ROOM_PAUSE" && p.Length == 4 && p[1] == _roomSession && actor.State.loaded &&
+                actor.State.connected && _roomMatch != null && Int(p, 2, _roomMatch.round, _roomMatch.round, out _) &&
+                Int(p, 3, _rulesRevision, _rulesRevision, out _)) RoomGame?.RequestTactical(actor.State.team);
+            else if (command == "ROOM_LOADED" && p.Length == 3 && p[1] == RoomRules.Protocol.ToString(CultureInfo.InvariantCulture) && p[2] == _roomSession)
             {
                 // Idempotente: replay após loaded não republica nem reenvia snapshot.
                 if (!actor.State.loaded)
@@ -407,6 +422,8 @@ namespace CS2Prototype.Multiplayer
             Enum.IsDefined(typeof(RoomMatchPhase), s.phase) && s.round >= 0 && s.round <= 10000 && s.ctScore >= 0 && s.tScore >= 0 &&
             BombInteractionRules.Finite(s.bombPosition) && ValidSeconds(s.roundRemaining, 600) && ValidSeconds(s.freezeRemaining, 30) &&
             ValidSeconds(s.buyRemaining, 120) && ValidSeconds(s.bombRemaining, 60) && ValidSeconds(s.postRemaining, 10) &&
+            ValidSeconds(s.liftHeight, MatchExtras.Top) && ValidSeconds(s.pauseRemaining, MatchExtras.PauseSeconds) &&
+            s.pausesUsed >= 0 && s.pausesUsed <= 3 && (string.IsNullOrEmpty(s.pauseTeam) || s.pauseTeam == "CT" || s.pauseTeam == "T") &&
             ValidSeconds(s.defuseProgress, 1) && (s.bombSite == "A" || s.bombSite == "B");
         private static bool ValidSeconds(float value, float cap) => float.IsFinite(value) && value >= 0 && value <= cap;
 

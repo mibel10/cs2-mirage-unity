@@ -964,7 +964,7 @@ namespace CS2Prototype.UI
         private void UpdateSiteLabel(Text label, Transform site, int deck, float halfW, float halfH)
         {
             if (label == null) return;
-            bool stacked = _shownMap != null && _shownMap.mapId == "reactor";
+            bool stacked = _shownMap != null && (_shownMap.mapId == "reactor" || _shownMap.mapId == "torre");
             bool rightFloor = site == null || _radarPlan == null || deck == _radarPlan.FloorFor(site.position);
             label.gameObject.SetActive(site != null && (!stacked || rightFloor) &&
                 (_radarPlan == null || _radarPlan.Contains(site.position, 12)));

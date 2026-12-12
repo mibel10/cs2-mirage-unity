@@ -267,6 +267,18 @@ namespace CS2Prototype.Combat
             if (!IsWorldPosition(position) || !HostStillAuthoritative(round, out var net)) return;
             if (kind == UtilityType.Molotov && !FireArea.HasGround(position)) return;
             net.BroadcastOnlineUtilityEffect(round, id, (int)kind, position);
+            if (kind == UtilityType.Flash && net.HasRoomRuntime)
+            {
+                foreach (var subject in net.RoomPlayers)
+                {
+                    if (!subject.Alive) continue;
+                    Vector3 eye = subject.position + Vector3.up * (subject.crouched ? 1 : 1.55f);
+                    Vector3 forward = Quaternion.Euler(0, subject.yaw, 0) * Vector3.forward;
+                    if (Flashbang.CalculateBlindAmount(eye, position, forward) > 0 &&
+                        !IsWorldOccluded(position, eye) && !GrenadeSmoke.BlocksSight(position, eye))
+                        net.RecordFlash(round, id, ownerId, subject.peer);
+                }
+            }
             ShowEffect(kind, position, ownerId,
                 kind == UtilityType.Molotov ? (fire, amount) => ApplyAuthorizedFire(round, id, ownerId, fire, amount) : null);
             if (kind == UtilityType.HE)

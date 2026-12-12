@@ -201,9 +201,13 @@ namespace CS2Prototype.Core
 
         public void SetRetakeDifficulty(RetakeDifficulty difficulty)
         {
-            string site = _retakeSettings.site;
-            _retakeSettings = RetakeSettings.ForDifficulty(difficulty);
-            _retakeSettings.site = site;
+            if (_retakeSettings.alliedBot)
+            {
+                string site = _retakeSettings.site;
+                _retakeSettings = RetakeSettings.ForDifficulty(difficulty);
+                _retakeSettings.site = site;
+            }
+            else _retakeSettings.difficulty = difficulty;
             RefreshRetakeStatus();
         }
 
@@ -234,6 +238,7 @@ namespace CS2Prototype.Core
             }
 
             var settings = requested.Clamped();
+            if (!settings.alliedBot) _retakeRotation = settings.formation;
             _retakeSettings = settings;
 
             Transform siteA = bombSiteA != null ? bombSiteA : ActiveMap.bombSiteA;
@@ -297,14 +302,14 @@ namespace CS2Prototype.Core
             }
             if (!placed)
                 foreach (var candidate in RetakeWaypointsNear(bombPos + toCt * 18f, 8))
-                    if (TryPlaceRetakePlayer(candidate, bombPos, out playerFeet)) { placed = true; break; }
+                    if (TryPlaceRetakePlayer(candidate.position, bombPos, out playerFeet)) { placed = true; break; }
             if (!placed)
             {
                 LastRetakeError = "Spawn CT do retake bloqueado neste mapa. Troque de mapa (F9) ou tente de novo.";
                 CleanupAfterFailedRetake();
                 return false;
             }
-            _weaponController.GiveWeapon(WeaponId.M4A4, true); // CT rifle; pose restore already gave AK-47/ammo.
+            _weaponController.GiveWeapon(settings.alternateRifle ? WeaponId.AK47 : WeaponId.M4A4, true);
             Physics.SyncTransforms();
 
             if (settings.alliedBot && !TrySpawnRetakeAlly(playerFeet, toCt, lateral, siteTransform, settings))
@@ -315,9 +320,9 @@ namespace CS2Prototype.Core
             }
 
             var posts = PickRetakePosts(bombPos, playerFeet, toCt, settings.enemyCount);
-            if (posts.Count == 0)
+            if (posts.Count == 0 || (!settings.alliedBot && posts.Count != settings.enemyCount))
             {
-                LastRetakeError = "Sem posições de post-plant válidas perto do bombe neste mapa.";
+                LastRetakeError = "Posições insuficientes. Mude o site ou a formação.";
                 CleanupAfterFailedRetake();
                 return false;
             }
@@ -746,8 +751,8 @@ namespace CS2Prototype.Core
             string score = $"tentativas {_retakeAttempts} · vitórias {_retakeWins}";
             string kitLabel = _retakeSettings.hasKit ? _retakeSettings.DefuseDuration.ToString("0.0") + "s" : "não";
             _retakeStatus = _retakeFinished ?
-                $"RETAKE {_retakeSiteName} encerrado: {_retakeResult} · {score} · F8/F10 próximo retake (site roda)." :
-                $"RETAKE {_retakeSiteName} 2v{_retakeSettings.enemyCount} · {RetakeRules.DifficultyLabel(_retakeSettings.difficulty)} · " +
+                $"RETAKE {_retakeSiteName} encerrado: {_retakeResult} · {score} · F8/F10 repetir." :
+                $"RETAKE {_retakeSiteName} {(_retakeSettings.alliedBot ? 2 : 1)}v{_retakeSettings.enemyCount} · {RetakeRules.DifficultyLabel(_retakeSettings.difficulty)} · " +
                 $"C4 {remaining:0.0}s · CT vivos {aliveCt} × T vivos {aliveT} · {score} · " +
                 $"kit {kitLabel} · F8/F10 retry · F7 dificuldade.";
         }

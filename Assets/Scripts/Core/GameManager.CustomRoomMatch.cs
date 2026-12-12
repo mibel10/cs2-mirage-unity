@@ -17,6 +17,42 @@ namespace CS2Prototype.Core
         private int _customOwnedMask = -1;
         private float _customScoreRefresh;
         private MatchReviewCollector _customReview;
+        internal bool RequestTactical(string team)
+        {
+            if (_customNetwork?.IsHost != true || _customMatch == null ||
+                (_customMatch.phase != RoomMatchPhase.Freeze && _customMatch.phase != RoomMatchPhase.PostRound) ||
+                _customMatch.pauseRemaining > 0 ||
+                !MatchExtras.TryPause(ref _customMatch.pausesUsed, team, _customMatch.sidesSwapped)) return false;
+            _customMatch.pauseTeam = team;
+            _customMatch.pauseRemaining = MatchExtras.PauseSeconds;
+            PublishCustomRoomSnapshot();
+            return true;
+        }
+
+        public float TacticalRemaining => _customMatch?.pauseRemaining ?? localPause;
+        public string TacticalTeam => _customMatch?.pauseTeam ?? LocalPlayerTeam;
+        public bool CanRequestTactical
+        {
+            get
+            {
+                if (IsOnlineMatch && (!CustomRoomOwnsMatch || _customNetwork.IsLocalRoomSpectator)) return false;
+                if (CurrentRoundPhase != LocalRoundPhase.BuyFreeze &&
+                    !(CustomRoomOwnsMatch && CurrentRoundPhase == LocalRoundPhase.PostRound)) return false;
+                int spent = _customMatch?.pausesUsed ?? localSpent;
+                int bit = MatchExtras.TeamBit(LocalPlayerTeam, _customMatch?.sidesSwapped ?? MatchRules.SidesSwapped);
+                return TacticalRemaining > 0 || (bit != 0 && (spent & bit) == 0);
+            }
+        }
+        private float localPause;
+        private int localSpent;
+        public void RequestTactical()
+        {
+            if (!CanRequestTactical || TacticalRemaining > 0) return;
+            if (CustomRoomOwnsMatch) _customNetwork.RequestRoomPause();
+            else if (!IsOnlineMatch && MatchExtras.TryPause(ref localSpent, LocalPlayerTeam, MatchRules.SidesSwapped))
+                localPause = MatchExtras.PauseSeconds;
+        }
+
         public bool CustomRoomOwnsMatch => _customNetwork != null;
         public RoomMatchPhase CustomRoomPhase => _customMatch?.phase ?? RoomMatchPhase.Lobby;
 
@@ -112,11 +148,13 @@ namespace CS2Prototype.Core
                 phase = _customRules.freezeSeconds > 0 ? RoomMatchPhase.Freeze : RoomMatchPhase.Live,
                 roundRemaining = _customRules.roundSeconds, freezeRemaining = _customRules.freezeSeconds,
                 buyRemaining = _customRules.freezeSeconds + _customRules.buySeconds,
+                pausesUsed = first ? 0 : _customMatch.pausesUsed,
                 sidesSwapped = _customCompetition.SidesSwapped };
             _roundTimer = _customMatch.roundRemaining;
             _onlineIsWarmup = false; _onlineIsFreeze = _customMatch.phase == RoomMatchPhase.Freeze;
             _onlineRoundEnded = false; _roundActive = true;
             if (ActiveMap != null && ActiveMap.TryGetComponent<MirageArenaMechanism>(out var arena)) arena.Restart();
+            _customNetwork.JournalEvent(RoundNumber, MatchReviewEventKind.RoundObserved, "Início");
             _customNetwork.SpawnRoomRound(RoundNumber, first || regulationHalftime);
             _onlineBombCarrierPeerId = _customNetwork.PickRoomCarrier(RoundNumber);
             _customMatch.carrier = _onlineBombCarrierPeerId;
@@ -139,8 +177,22 @@ namespace CS2Prototype.Core
                 _playerMovement?.SetMovementFrozen(true); _weaponController?.SetCanShoot(false);
                 StopLocalObjective(); return;
             }
+            if (!string.IsNullOrEmpty(_customMatch.pauseTeam))
+            {
+                bool resume = MatchExtras.TickPause(ref _customMatch.pauseRemaining, dt, _customNetwork.IsHost);
+                _buyEndsAt += dt;
+                _playerMovement?.SetMovementFrozen(true);
+                _weaponController?.SetCanShoot(false);
+                if (resume)
+                {
+                    _customMatch.pauseTeam = "";
+                    PublishCustomRoomSnapshot();
+                }
+                return;
+            }
             if (_customNetwork.IsHost)
             {
+                _customNetwork.AdvanceJournal(dt);
                 if (_customMatch.phase == RoomMatchPhase.PostRound)
                 {
                     _customMatch.postRemaining = Mathf.Max(0, _customMatch.postRemaining - dt);
@@ -228,6 +280,7 @@ namespace CS2Prototype.Core
         {
             if (_customNetwork?.IsHost != true || _customMatch.phase != RoomMatchPhase.Live || _plantedBomb != null) return;
             ClearLooseRadarC4(); _onlineBombCarrierPeerId = -1;
+            _customNetwork.JournalEvent(RoundNumber, MatchReviewEventKind.Plant, site);
             _customCompetition.SetBombPlanted(peer.ToString());
             SpawnCustomRoomBomb(position, site, 40);
             _customNetwork.AwardRoomObjective(peer, RoundNumber, "plant", 300);
@@ -244,6 +297,7 @@ namespace CS2Prototype.Core
         private void CustomRoomBombDefused()
         {
             if (_customNetwork?.IsHost != true || _serverCompletedDefuser <= 0) return;
+            _customNetwork.JournalEvent(RoundNumber, MatchReviewEventKind.Defuse, _plantedBomb.siteName);
             _customCompetition.RecordDefuse(_serverCompletedDefuser.ToString());
             _customNetwork.AwardRoomObjective(_serverCompletedDefuser, RoundNumber, "defuse", 300);
             ResolveCustomRoomRound(true, RoundWinReason.BombDefused);
@@ -269,6 +323,8 @@ namespace CS2Prototype.Core
             _customMatch.bombLoose = TryGetRadarDroppedC4(out var loose);
             _customMatch.bombPosition = _plantedBomb != null ? _plantedBomb.transform.position : loose;
             _customMatch.bombSite = _plantedBomb != null ? _plantedBomb.siteName : "A";
+            if (ActiveMap != null && ActiveMap.TryGetComponent<MirageArenaMechanism>(out var arena))
+                arena.WriteLift(_customMatch);
             _customNetwork.PublishRoomMatch(_customMatch);
         }
 
@@ -277,6 +333,8 @@ namespace CS2Prototype.Core
             if (_customNetwork == null || _customNetwork.IsHost || state == null) return;
             bool newRound = _customAppliedRound != state.round;
             _customMatch = state.Copy();
+            if (ActiveMap != null && ActiveMap.TryGetComponent<MirageArenaMechanism>(out var arena))
+                arena.ReadLift(state);
             RoundNumber = state.round; CtScore = state.ctScore; TScore = state.tScore;
             _roundTimer = state.roundRemaining; _freezeRemaining = state.freezeRemaining;
             _onlineIsWarmup = false; _onlineIsFreeze = state.phase == RoomMatchPhase.Freeze;

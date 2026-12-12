@@ -7,7 +7,7 @@ namespace CS2Prototype.Core
 {
     public enum MatchReviewOrigin { LocalObserved, OwnerConfirmedOnline }
     public enum MatchReviewEnd { Completed, LeftSession, Disconnected, Replaced, ApplicationQuit, Interrupted }
-    public enum MatchReviewEventKind { RoundObserved, DamageDealt, DamageReceived, Kill, Death, HostDamageReceipt, SessionEnded }
+    public enum MatchReviewEventKind { RoundObserved, DamageDealt, DamageReceived, Kill, Death, HostDamageReceipt, SessionEnded, Plant, Defuse }
 
     [Serializable]
     public sealed class MatchReviewEvent
@@ -38,6 +38,9 @@ namespace CS2Prototype.Core
         public MatchReviewOrigin origin;
         public MatchReviewEnd end;
         public bool terminal, startedLate, eventsTruncated, deathsTruncated;
+        public bool utilityKnown, roundClock;
+        public int flashHits;
+        public float grenadeDamage;
         public bool scoreKnown, killsKnown, deathsKnown, damageDealtKnown, damageReceivedKnown;
         public bool damageDealtComplete;
         public int ctScore, tScore, kills, deaths, firstRound, lastRound, confirmedReceipts;
@@ -59,6 +62,9 @@ namespace CS2Prototype.Core
     {
         public string sessionId, mapId;
         public int ownerPeerId;
+        public bool utilityKnown, roundClock;
+        public int flashHits;
+        public float grenadeDamage;
         public bool scoreKnown, killsKnown, deathsKnown, damageDealtKnown, damageReceivedKnown;
         public int ctScore, tScore, kills, deaths;
         public float damageDealt, damageReceived;
@@ -67,7 +73,7 @@ namespace CS2Prototype.Core
 
         public bool IsValid()
         {
-            if (!MatchReviewText.IsId(sessionId) || !MatchReviewText.IsId(mapId) || ownerPeerId < 0 ||
+            if (!MatchReviewText.ValidTotal(grenadeDamage) || flashHits < 0 || !MatchReviewText.IsId(sessionId) || !MatchReviewText.IsId(mapId) || ownerPeerId < 0 ||
                 ctScore < 0 || tScore < 0 || ctScore > 512 || tScore > 512 || kills < 0 || kills > 100000 ||
                 deaths < 0 || deaths > 100000 || !MatchReviewText.ValidTotal(damageDealt) ||
                 !MatchReviewText.ValidTotal(damageReceived) || canonicalEvents == null || canonicalEvents.Count > MatchReviewRecord.MaxEvents ||

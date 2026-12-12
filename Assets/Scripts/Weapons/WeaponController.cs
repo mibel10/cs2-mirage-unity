@@ -85,7 +85,7 @@ namespace CS2Prototype.Weapons
         private PlayerMovement _movement;
         private HUDController _hud;
         private ProceduralAudio _audio;
-        private Vector3 _holderBasePos;
+        private Vector3 _holderBasePos, authoredPosition, authoredScale;
         private Quaternion _holderBaseRot;
         private float _bobTimer;
         private GameObject _muzzleFlashObj;
@@ -230,7 +230,8 @@ namespace CS2Prototype.Weapons
             if (playerCamera == null) playerCamera = GetComponentInChildren<Camera>();
             if (weaponHolder != null)
             {
-                _holderBasePos = weaponHolder.localPosition;
+                _holderBasePos = authoredPosition = weaponHolder.localPosition;
+                authoredScale = weaponHolder.localScale;
                 _holderBaseRot = weaponHolder.localRotation;
             }
         }
@@ -283,11 +284,27 @@ namespace CS2Prototype.Weapons
         private void ApplyViewModelHand()
         {
             if (weaponHolder == null) return;
+            var old = _holderBasePos;
+            _holderBasePos = authoredPosition + GameSettingsManager.ModelOffset;
             float absX = Mathf.Abs(_holderBasePos.x);
             _holderBasePos.x = GameSettingsManager.LeftHandedViewmodel ? -absX : absX;
-            Vector3 s = weaponHolder.localScale;
+            weaponHolder.localPosition += _holderBasePos - old;
+            Vector3 s = authoredScale * GameSettingsManager.ModelScale;
             s.x = GameSettingsManager.LeftHandedViewmodel ? -Mathf.Abs(s.x) : Mathf.Abs(s.x);
             weaponHolder.localScale = s;
+        }
+
+        internal void RenderPreview(Camera camera)
+        {
+            if (ActiveWeapon?.viewModel == null || weaponHolder == null) return;
+            var model = Instantiate(ActiveWeapon.viewModel, camera.transform, false);
+            model.transform.localPosition = _holderBasePos;
+            model.transform.localRotation = _holderBaseRot;
+            model.transform.localScale = weaponHolder.localScale;
+            model.SetActive(true);
+            camera.Render();
+            model.SetActive(false);
+            Destroy(model);
         }
 
         private void HandleSkinChanged(WeaponSkinId newSkin)

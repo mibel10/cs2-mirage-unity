@@ -31,6 +31,10 @@ namespace CS2Prototype.Core
         public string session, map, rulesHash;
         public int revision, rulesRevision, round, ctScore, tScore, carrier = -1, defuser;
         public RoomMatchPhase phase;
+        public int pausesUsed;
+        public string pauseTeam;
+        public float pauseRemaining, liftHeight;
+        public bool liftUp;
         public bool bombPlanted, bombLoose, sidesSwapped;
         public Vector3 bombPosition;
         public string bombSite = "A";
@@ -68,6 +72,7 @@ namespace CS2Prototype.Core
         internal readonly RoomMovementBudget Movement = new RoomMovementBudget();
         internal readonly Dictionary<WeaponId, (int magazine, int reserve)> Weapons = new Dictionary<WeaponId, (int, int)>();
         internal readonly HashSet<string> Awards = new HashSet<string>(StringComparer.Ordinal);
+        internal UtilityTotals Utilities = new UtilityTotals();
         internal RoomActorSnapshot State = new RoomActorSnapshot();
         internal double NextShot, ReloadEnds, EquipEnds, LastPose, NextRequest;
         internal int LastShot, LastCommand;
