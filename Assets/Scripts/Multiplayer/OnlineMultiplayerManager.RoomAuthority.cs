@@ -672,10 +672,16 @@ namespace CS2Prototype.Multiplayer
                     SendReliableToEndpoint(endpoint.endPoint, "COMBAT_RECEIPT|" + RoomEncode(receipt));
         }
 
+        private LossBonusTracker _roomCtLoss = new LossBonusTracker(), _roomTLoss = new LossBonusTracker();
+        private int _lastRoomEconomyAwardRound;
+
         internal void ResetRoomMatchEconomy()
         {
             journal.Clear();
             journalTruncated = false;
+            _roomCtLoss.Reset();
+            _roomTLoss.Reset();
+            _lastRoomEconomyAwardRound = 0;
             foreach (var actor in _roomActors.Values)
             {
                 actor.State.money = _roomRules.startingMoney; actor.State.kills = actor.State.deaths = 0;
@@ -686,6 +692,8 @@ namespace CS2Prototype.Multiplayer
         }
         internal void SwapRoomTeams(bool resetMoney = true)
         {
+            if (resetMoney) { _roomCtLoss.Reset(); _roomTLoss.Reset(); }
+            else (_roomCtLoss, _roomTLoss) = (_roomTLoss, _roomCtLoss);
             foreach (var actor in _roomActors.Values)
             {
                 actor.State.team = actor.State.team == "CT" ? "T" : "CT";
@@ -720,8 +728,18 @@ namespace CS2Prototype.Multiplayer
         }
         internal void AwardRoomRound(int round, bool ctWon)
         {
+            if (!IsHost || _roomRules == null || round <= _lastRoomEconomyAwardRound) return;
+            _lastRoomEconomyAwardRound = round;
+            var loser = ctWon ? _roomTLoss : _roomCtLoss;
+            var winner = ctWon ? _roomCtLoss : _roomTLoss;
+            loser.RecordLoss();
+            winner.RecordWin();
+            bool standard = (_roomRules.preset == RoomPreset.Competitive || _roomRules.preset == RoomPreset.Wingman) &&
+                _roomRules.lossReward == 1400;
+            int loss = standard ? loser.GetBonus() : _roomRules.lossReward;
             foreach (var actor in _roomActors.Values)
-                if (actor.Award("round/" + round, (actor.State.team == "CT") == ctWon ? _roomRules.winReward : _roomRules.lossReward, _roomRules.moneyCap)) PublishActor(actor);
+                if (actor.Award("round/" + round, (actor.State.team == "CT") == ctWon ? _roomRules.winReward : loss,
+                    _roomRules.moneyCap)) PublishActor(actor);
         }
         internal void AwardRoomObjective(int peer, int round, string kind, int amount)
         {

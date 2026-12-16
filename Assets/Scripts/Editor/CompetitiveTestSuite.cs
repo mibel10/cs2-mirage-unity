@@ -290,7 +290,13 @@ public static class CompetitiveTestSuite
         // Loss bonus
         var lb = new LossBonusTracker();
         lb.RecordLoss(); lb.RecordLoss();
-        Assert(lb.GetBonus() > 1400, "Loss bonus escalates");
+        Assert(lb.GetBonus() == 1900, "Two round losses reach the second tier");
+        lb.RecordLoss();
+        Assert(lb.GetBonus() == 2400, "The third loss advances the tier");
+        lb.RecordWin();
+        Assert(lb.GetBonus() == 1900, "A round won lowers the loss tier by one");
+        lb.Reset();
+        Assert(lb.GetBonus() == 1400, "A fresh half starts at the base tier");
         // Surface friction
         Assert(SurfaceFriction.GetFrictionMultiplier(SurfaceType.Ice) < SurfaceFriction.GetFrictionMultiplier(SurfaceType.Concrete), "Ice reduces friction");
         // Flashbang
