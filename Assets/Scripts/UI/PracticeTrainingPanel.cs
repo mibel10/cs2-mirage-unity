@@ -161,9 +161,14 @@ namespace CS2Prototype.UI
         {
             if (owner == null || owner.Game == null || !owner.Game.IsOfflinePractice || Time.unscaledTime < nextRefresh) return;
             nextRefresh = Time.unscaledTime + .12f;
-            var canvasRect = (RectTransform)transform;
-            float fit = Mathf.Min(1f, Mathf.Max(.1f, Screen.width / 1280f), Mathf.Max(.1f, Screen.height / 720f));
-            modal.transform.localScale = Vector3.one * fit;
+            Rect safe = Screen.safeArea;
+            var layout = PracticeViewport.Fit(Screen.width, Screen.height, safe.x, safe.y,
+                safe.width, safe.height, canvas.scaleFactor);
+            var modalRect = (RectTransform)modal.transform;
+            modalRect.anchoredPosition = new Vector2(layout.CenterX, layout.CenterY);
+            modalRect.localScale = Vector3.one * layout.ModalScale;
+            ((RectTransform)launcher.transform).anchoredPosition = new Vector2(-22 - layout.Right, -146 - layout.Top);
+            live.rectTransform.anchoredPosition = new Vector2(-22 - layout.Right, -196 - layout.Top);
             map.text = "MAPA · " + (owner.Game.ActiveMap != null ? owner.Game.ActiveMap.displayName : "indisponível");
             notice.text = message;
             clutch.text = $"CLUTCH  1 × {count}    ·    Site {(siteB ? "B" : "A")}    ·    Formação {formation + 1}    ·    {(alternate ? "AK-47" : "M4A4")}    ·    {(kit ? "Com kit" : "Sem kit")}";
