@@ -295,6 +295,27 @@ namespace CS2Prototype.Player
             }
         }
 
+        internal void ApplyRoomPositionCorrection(Vector3 position)
+        {
+            if (!float.IsFinite(position.x) || !float.IsFinite(position.y) || !float.IsFinite(position.z)) return;
+            Vector3 delta = position - transform.position;
+            if (delta.sqrMagnitude <= .01f) return;
+            bool controllerEnabled = _cc != null && _cc.enabled;
+            if (controllerEnabled) _cc.enabled = false;
+            transform.position = position;
+            if (controllerEnabled) _cc.enabled = true;
+
+            Vector3 horizontal = new Vector3(delta.x, 0, delta.z);
+            if (horizontal.sqrMagnitude > .01f)
+            {
+                Vector3 outward = horizontal.normalized;
+                float intoOldPosition = Vector3.Dot(_horizontalVelocity, outward);
+                if (intoOldPosition < 0f) _horizontalVelocity -= outward * intoOldPosition;
+                _currentPlanarSpeed = _horizontalVelocity.magnitude;
+            }
+            if (Mathf.Abs(delta.y) > .5f) { _verticalVelocity = 0f; _jumpBufferTimer = 0f; LeaveLadder(); }
+        }
+
         public void TeleportTo(Vector3 position, Quaternion rotation)
         {
             if (_cc != null) _cc.enabled = false;

@@ -561,7 +561,7 @@ namespace CS2Prototype.Multiplayer
             if (!actor.Movement.TryMove(actor.State.position, pos, now, frozen) ||
                 !RoomGame.CustomRoomWorldLine(actor.State.position + Vector3.up * .9f, pos + Vector3.up * .9f, RootForRoomPeer(peer)))
             {
-                if (peer == LocalPeerId) _playerMovement.TeleportTo(actor.State.position, Quaternion.Euler(0, actor.State.yaw, 0));
+                if (peer == LocalPeerId) _playerMovement?.ApplyRoomPositionCorrection(actor.State.position);
                 else if (_hostPeers.TryGetValue(peer, out var peerInfo)) SendReliableToEndpoint(peerInfo.endPoint, FormattableString.Invariant(
                     $"RECONCILE|{actor.State.position.x:F3}|{actor.State.position.y:F3}|{actor.State.position.z:F3}"));
                 return;

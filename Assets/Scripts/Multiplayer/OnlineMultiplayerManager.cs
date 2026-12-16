@@ -979,6 +979,12 @@ namespace CS2Prototype.Multiplayer
                     if (IsClient && p.Length >= 4 && _playerMovement != null)
                     {
                         Vector3 authPos = new Vector3(ParseF(p[1]), ParseF(p[2]), ParseF(p[3]));
+                        if (HasRoomRuntime)
+                        {
+                            if (_hostEndPoint != null && sender.Equals(_hostEndPoint))
+                                _playerMovement.ApplyRoomPositionCorrection(authPos);
+                            break;
+                        }
                         if (Vector3.Distance(_playerMovement.transform.position, authPos) > 1.5f)
                         {
                             _playerMovement.TeleportTo(authPos, _playerMovement.transform.rotation);
