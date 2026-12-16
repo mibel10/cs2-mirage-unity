@@ -1244,6 +1244,7 @@ namespace CS2Prototype.Core
         {
             bool details = _hud != null && _hud.tabScoreboardRoot != null &&
                 CrossPlatformInput.GetScoreboardHeld();
+            bool narrow = details && (Application.isMobilePlatform || Screen.width < 1050);
             if (IsOnlineMatch && OnlineMultiplayerManager.Instance != null)
             {
                 OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
@@ -1259,9 +1260,10 @@ namespace CS2Prototype.Core
                 else { if (localAlive) oTAlive++; }
                 if (details)
                 {
-                    string localTag = !localAlive ? "<color=#FF5555>DEAD</color>" : (localHasC4 ? "<color=#E59819>ALIVE [C4]</color>" : "<color=#55EE77>ALIVE</color>");
                     var localRows = net.LocalTeam == "CT" ? oCt : oT;
-                    localRows.AppendLine($"{net.LocalPlayerName} (You)   K: {net.LocalOnlineKills}   D: {net.LocalOnlineDeaths}   ${PlayerMoney}   [{localTag}]");
+                    localRows.AppendLine(CompetitiveScoreboardPresentation.Row("Você · " + net.LocalPlayerName,
+                        net.LocalOnlineKills, net.LocalOnlineDeaths, localAlive, localHasC4, narrow));
+                    localRows.AppendLine(LocalScoreboardLoadout(narrow));
                 }
 
                 foreach (var kv in net.RemotePlayers)
@@ -1271,14 +1273,15 @@ namespace CS2Prototype.Core
                     if (av.isAlive) { if (av.team == "CT") oCtAlive++; else oTAlive++; }
                     if (!details) continue;
                     bool avHasC4 = !_onlineIsWarmup && !bombPlanted && av.team == "T" && av.peerId == _onlineBombCarrierPeerId && av.isAlive;
-                    string avTag = !av.isAlive ? "<color=#FF5555>DEAD</color>" : (avHasC4 ? "<color=#E59819>ALIVE [C4]</color>" : "<color=#55EE77>ALIVE</color>");
                     var remoteRows = av.team == "CT" ? oCt : oT;
-                    remoteRows.AppendLine($"{av.playerName,-16} K: {av.kills}   D: {av.deaths}   [{avTag}]");
+                    remoteRows.AppendLine(CompetitiveScoreboardPresentation.Row(av.playerName,
+                        av.kills, av.deaths, av.isAlive, avHasC4 &&
+                        CompetitiveScoreboardPresentation.IsAlly(net.LocalTeam, av.team), narrow));
                 }
 
                 string activeMapTitle = ActiveMap != null ? ActiveMap.displayName : "DE_MIRAGE";
                 _hud?.UpdateTopScoreboard(RoundNumber, displayTime, CtScore, TScore, oCtAlive, oTAlive, bombPlanted);
-                if (details) _hud?.UpdateTabScoreboard(CtScore, TScore, oCt.ToString(), oT.ToString(), activeMapTitle);
+                if (details) _hud?.UpdateTabScoreboard(CtScore, TScore, oCt.ToString(), oT.ToString(), activeMapTitle, ScoreboardPhase(bombPlanted));
                 return;
             }
 
@@ -1293,10 +1296,10 @@ namespace CS2Prototype.Core
             _sbT.Clear();
             StringBuilder ctSb = _sbCt;
             StringBuilder tSb = _sbT;
-            string pStatus = playerAlive == 1 ? "<color=#55EE77>ALIVE</color>" : "<color=#FF5555>DEAD</color>";
-            string pRow = $"You ({_playerTeam})            K: {_playerKills}   D: {_playerDeaths}   HS: {_playerHeadshots}   ${PlayerMoney}   [{pStatus}]";
-            if (playerIsCt) ctSb.AppendLine(pRow);
-            else tSb.AppendLine(pRow);
+            var localColumn = playerIsCt ? ctSb : tSb;
+            localColumn.AppendLine(CompetitiveScoreboardPresentation.Row("Você", _playerKills, _playerDeaths,
+                playerAlive == 1, false, narrow));
+            localColumn.AppendLine(LocalScoreboardLoadout(narrow) + $" · HS {_playerHeadshots}");
 
             for (int i = 0; i < _activeBots.Count; i++)
             {
@@ -1308,14 +1311,37 @@ namespace CS2Prototype.Core
                 HealthSystem bh = bot.GetComponent<HealthSystem>();
                 BotAI ai = bot.GetComponent<BotAI>();
                 bool alive = bh != null && !bh.IsDead;
-                string tag = !alive ? "<color=#FF5555>DEAD</color>" : (ai != null && ai.isBombCarrier ? "<color=#E59819>ALIVE [C4]</color>" : "<color=#55EE77>ALIVE</color>");
-                string bRow = $"{bName,-18}  K: {bk}   D: {bd}   [{tag}]";
-                if (playerIsCt) tSb.AppendLine(bRow);
-                else ctSb.AppendLine(bRow);
+                bool botIsCt = ai != null && ai.Team != BotTeam.Unknown
+                    ? ai.Team == BotTeam.CounterTerrorists : !playerIsCt;
+                string bRow = CompetitiveScoreboardPresentation.Row(bName, bk, bd, alive,
+                    ai != null && ai.isBombCarrier && botIsCt == playerIsCt, narrow);
+                if (botIsCt) ctSb.AppendLine(bRow);
+                else tSb.AppendLine(bRow);
             }
 
             string mapTitle = ActiveMap != null ? ActiveMap.displayName : "DE_MIRAGE";
-            _hud?.UpdateTabScoreboard(CtScore, TScore, ctSb.ToString(), tSb.ToString(), mapTitle);
+            _hud?.UpdateTabScoreboard(CtScore, TScore, ctSb.ToString(), tSb.ToString(), mapTitle, ScoreboardPhase(bombPlanted));
+        }
+
+        private string ScoreboardPhase(bool bombPlanted)
+        {
+            if (bombPlanted) return "C4 PLANTADA";
+            return CurrentRoundPhase switch
+            {
+                LocalRoundPhase.Warmup => "AQUECIMENTO",
+                LocalRoundPhase.BuyFreeze => "COMPRA",
+                LocalRoundPhase.PostRound => "FIM DO ROUND",
+                LocalRoundPhase.MatchOver => "FIM DA PARTIDA",
+                LocalRoundPhase.ProtectedHold => "PAUSADO",
+                _ => ""
+            };
+        }
+
+        private string LocalScoreboardLoadout(bool narrow)
+        {
+            var utility = _playerMovement != null ? _playerMovement.GetComponent<GrenadeThrowController>() : null;
+            return CompetitiveScoreboardPresentation.Loadout(_weaponController?.ActiveWeaponDisplayName,
+                PlayerMoney, utility?.inventory?.Count, narrow);
         }
 
         public bool SpendMoney(int amount)

@@ -506,7 +506,7 @@ namespace CS2Prototype.UI
             }
         }
 
-        public void UpdateTabScoreboard(int ctScore, int tScore, string ctRows, string tRows, string mapDisplayName = "DE_MIRAGE")
+        public void UpdateTabScoreboard(int ctScore, int tScore, string ctRows, string tRows, string mapDisplayName = "DE_MIRAGE", string phase = null)
         {
             if (tabScoreboardHeaderText != null)
             {
@@ -517,10 +517,12 @@ namespace CS2Prototype.UI
                     string ping = net.Telemetry.HasPingSample ? $"{net.Telemetry.PingMs:F0} ms" : "—";
                     status = (net.IsHost ? "ANFITRIÃO" : "CONECTADO") + " · RTT LOCAL " + ping;
                 }
-                tabScoreboardHeaderText.text = $"{mapDisplayName}   |   CT {ctScore} : {tScore} T   |   {status}";
+                string round = string.IsNullOrEmpty(phase) ? "" : " · " + phase;
+                string header = $"{mapDisplayName} · CT {ctScore} : {tScore} T{round} · {status}";
+                if (tabScoreboardHeaderText.text != header) tabScoreboardHeaderText.text = header;
             }
-            if (tabCtRowsText != null) tabCtRowsText.text = ctRows;
-            if (tabTRowsText != null) tabTRowsText.text = tRows;
+            if (tabCtRowsText != null && tabCtRowsText.text != ctRows) tabCtRowsText.text = ctRows;
+            if (tabTRowsText != null && tabTRowsText.text != tRows) tabTRowsText.text = tRows;
         }
 
         private void UpdateSpeedometer()
@@ -850,7 +852,7 @@ namespace CS2Prototype.UI
             }
 
             _netPanel = MirageHudExtras.AddLabel(radarContainer, "Diagnóstico de conexão", font, 13,
-                new Vector2(0f, 0f), new Vector2(114f, -49f), new Vector2(228f, 43f), TextAnchor.MiddleLeft);
+                new Vector2(0f, 0f), new Vector2(114f, -49f), new Vector2(228f, 57f), TextAnchor.MiddleLeft);
             _netPanel.color = new Color32(196, 232, 251, 255);
             _netPanel.gameObject.SetActive(false);
             var outline = _netPanel.gameObject.AddComponent<Outline>();
@@ -858,18 +860,24 @@ namespace CS2Prototype.UI
             outline.effectDistance = new Vector2(1, -1);
         }
 
+        private float _nextNetworkText;
+
         private void UpdateNetworkPanel()
         {
             if (_netPanel == null) return;
             var net = OnlineMultiplayerManager.Instance;
             bool visible = PlayerPrefs.GetInt(NetPanelPreference, 0) != 0 && net != null && net.IsOnlineActive;
             if (_netPanel.gameObject.activeSelf != visible) _netPanel.gameObject.SetActive(visible);
-            if (!visible) return;
+            if (!visible) { _nextNetworkText = 0; return; }
+            if (Time.unscaledTime < _nextNetworkText) return;
+            _nextNetworkText = Time.unscaledTime + .25f;
 
             var t = net.Telemetry;
             string first = t.HasPingSample ? $"RTT {t.PingMs:F0} ms   ·   Jitter {t.JitterMs:F0} ms" : "RTT: aguardando amostras";
             string second = t.HasPacketLossSample ? $"Sondas expiradas {t.PacketLossPercent:F0}%" : "Perda de sondas: sem amostra";
-            _netPanel.text = first + "\n" + second;
+            var dispatch = t.Dispatch;
+            string third = $"Fila {dispatch.FramesWithBacklog}q · pico {dispatch.PeakDispatchMs:F1}ms";
+            _netPanel.text = first + "\n" + second + "\n" + third;
         }
 
         private void UpdateRadar()
