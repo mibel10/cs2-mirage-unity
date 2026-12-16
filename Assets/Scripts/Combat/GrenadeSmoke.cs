@@ -21,7 +21,8 @@ namespace CS2Prototype.Combat
         private static GrenadeSmoke prepared;
         private readonly float[] radialLimits = new float[SectorCount];
         private Vector2 verticalLimits;
-        private static readonly int SamplesId = Shader.PropertyToID("_Samples");
+        private static readonly int DetailId = Shader.PropertyToID("_SmokeDetail");
+        private static readonly int InnerRadiusSqId = Shader.PropertyToID("_RadialInnerSq");
         private static readonly int CenterRadiusId = Shader.PropertyToID("_CenterRadius");
         private static readonly int HoleId = Shader.PropertyToID("_Hole");
         private static readonly int HoleDirId = Shader.PropertyToID("_HoleDir");
@@ -29,6 +30,7 @@ namespace CS2Prototype.Combat
         private static readonly int VerticalId = Shader.PropertyToID("_SmokeVertical");
         private static readonly int LifetimeId = Shader.PropertyToID("_SmokeOpacity");
         private bool usesVolume, registeredDepth;
+        private static bool HasGraphics => SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
         private const float Radius = 3.1f;
         private const float Duration = 18f;
         private float start, holeStarted, holeUntil, holeExtent;
@@ -78,9 +80,9 @@ namespace CS2Prototype.Combat
             var volume = prepared != null ? prepared : CreateNode();
             prepared = null;
             var node = volume.gameObject;
-            // Without any visual material this cloud would be invisible yet
-            // still block sight/shots; never register such a phantom smoke.
-            if (volume.material == null)
+            // Graphical players must never play against invisible smoke.
+            // A headless host has no renderer but still owns world simulation.
+            if (volume.material == null && HasGraphics)
             {
                 Destroy(node);
                 return;
@@ -94,17 +96,26 @@ namespace CS2Prototype.Combat
                 volumeRenderers++;
                 RequestDepth(Camera.main);
                 volume.props.SetFloatArray(LimitsId, volume.radialLimits);
+                float inner = volume.radialLimits[0];
+                for (int i = 1; i < SectorCount; i++) inner = Mathf.Min(inner, volume.radialLimits[i]);
+                volume.props.SetFloat(InnerRadiusSqId, inner * inner);
                 volume.props.SetVector(VerticalId, new Vector4(volume.verticalLimits.x, volume.verticalLimits.y, 0f, 0f));
             }
             volume.ApplyProperties(Time.time);
             volume.enabled = true;
-            volume.visual.enabled = volume.material != null;
+            if (volume.visual != null) volume.visual.enabled = true;
             active.Add(volume);
         }
 
         private static GrenadeSmoke CreateNode()
         {
-            // The lowest setting uses the same opening/geometry with fewer rays.
+            if (!HasGraphics)
+            {
+                var headless = new GameObject("Utility / Smoke simulation").AddComponent<GrenadeSmoke>();
+                headless.enabled = false;
+                return headless;
+            }
+            // Detail differs by quality; silhouette and ray density do not.
             bool useVolume = volumeShader != null && volumeShader.isSupported;
             Shader shader = useVolume ? volumeShader : fallbackShader;
             var node = GameObject.CreatePrimitive(useVolume ? PrimitiveType.Cube : PrimitiveType.Sphere);
@@ -231,6 +242,21 @@ namespace CS2Prototype.Combat
                 (delta - holeDirection * along).sqrMagnitude < .1156f * scale * scale;
         }
 
+        private float SightHoleTransmission(Vector3 point, float scale)
+        {
+            if (scale <= 0f) return 1f;
+            Vector3 delta = point - holeOrigin;
+            float size = holeExtent * scale;
+            if (holeMode != 1)
+            {
+                float along = Vector3.Dot(delta, holeDirection);
+                if (along < 0f || along > holeExtent) return 1f;
+                delta -= holeDirection * along;
+                size = .34f * scale;
+            }
+            return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(size, size * 1.18f, delta.magnitude));
+        }
+
         // Returns the finite part of a ray inside a sphere; works when the
         // start is already inside and excludes tangent rays.
         internal static bool ClipSphere(Vector3 start, Vector3 dir, float limit, Vector3 center,
@@ -253,6 +279,7 @@ namespace CS2Prototype.Combat
             if (active.Count == 0 || limit < .001f) return false;
             Vector3 dir = travel / limit;
             float now = Time.time;
+            float thickness = 0f;
             foreach (var smoke in active)
             {
                 if (smoke == null || !smoke.enabled || !ClipSphere(from, dir, limit,
@@ -262,16 +289,18 @@ namespace CS2Prototype.Combat
                 if (opacity <= .04f) continue;
                 const int samples = 18;
                 float step = (far - near) / samples;
-                float thickness = 0f;
+                float layer = 0f;
                 float hole = smoke.HoleScale(now);
                 Vector3 center = smoke.transform.position;
                 for (int i = 0; i < samples; i++)
                 {
                     Vector3 p = from + dir * (near + (i + .5f) * step);
-                    if (smoke.Occupies(p, radius, hole))
-                        thickness += step * Mathf.Clamp01((1f - (p - center).magnitude / radius) * 5f);
+                    if (smoke.Occupies(p, radius, 0f))
+                        layer += step * Mathf.Clamp01((1f - (p - center).magnitude / radius) * 5f) *
+                            smoke.SightHoleTransmission(p, hole);
                 }
-                if (thickness * opacity >= .48f) return true;
+                thickness += layer * opacity;
+                if (thickness >= .48f) return true;
             }
             return false;
         }
@@ -448,6 +477,7 @@ namespace CS2Prototype.Combat
 
         private void ApplyProperties(float now)
         {
+            if (visual == null) return;
             float radius = EffectiveRadius(now);
             if (!usesVolume)
             {
@@ -459,7 +489,7 @@ namespace CS2Prototype.Combat
             Vector3 center = transform.position;
             float holeScale = HoleScale(now);
             int quality = CS2Prototype.Core.GameSettingsManager.QualityLevel;
-            props.SetFloat(SamplesId, quality <= 1 ? 7f : quality == 2 ? 11f : 18f);
+            props.SetFloat(DetailId, quality <= 1 ? 0f : quality == 2 ? 1f : 2f);
             props.SetVector(CenterRadiusId, new Vector4(center.x, center.y, center.z, EffectiveRadius(now)));
             props.SetVector(HoleId, new Vector4(holeOrigin.x, holeOrigin.y, holeOrigin.z,
                 holeMode == 1 ? holeExtent * holeScale : holeScale * .34f));
