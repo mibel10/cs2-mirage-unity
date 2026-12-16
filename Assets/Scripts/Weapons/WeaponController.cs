@@ -47,6 +47,7 @@ namespace CS2Prototype.Weapons
             public float bloomAfterShot;
             public float lastShotAt = float.NegativeInfinity;
             public int shotSequence;
+            public WeaponFireMode lastFireMode;
             public GameObject viewModel;
         }
 
@@ -903,6 +904,7 @@ namespace CS2Prototype.Weapons
             if (mode == WeaponFireMode.Burst) cadence *= _burstRemaining > 0 ? 0.44f : 2.2f;
             _nextFireTime = ActiveWeapon.nextFireTime = Time.time + cadence;
             ActiveWeapon.lastShotAt = Time.time;
+            ActiveWeapon.lastFireMode = mode;
             // Kill classification for the killfeed, captured before firing
             // unscopes: "no-scope" = scoped weapon fired without a settled scope
             // (unscoped or still transitioning). Headshot/wallbang/smoke are
@@ -1272,9 +1274,11 @@ namespace CS2Prototype.Weapons
             if (ActiveWeapon == null) return;
             var weapon = ActiveWeapon;
             float elapsed = Time.time - weapon.lastShotAt;
-            _sprayIndex = ShotPresentation.SequenceAfter(elapsed, weapon.def.sprayResetDelay, weapon.shotSequence);
+            float cadence = 1f / Mathf.Max(.1f, weapon.def.fireRate);
+            _sprayIndex = ShotPresentation.RecoveredSequence(elapsed, weapon.def.sprayResetDelay, cadence,
+                weapon.shotSequence, weapon.lastFireMode);
             _recoilBloom = ShotPresentation.RecoveredBloom(weapon.bloomAfterShot, elapsed,
-                weapon.def.recoilRecoverySpeed, 1f / Mathf.Max(.1f, weapon.def.fireRate));
+                weapon.def.recoilRecoverySpeed, cadence);
         }
 
         private void AnimateViewModel()

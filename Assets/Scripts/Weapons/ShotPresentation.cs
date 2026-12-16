@@ -8,6 +8,15 @@ namespace CS2Prototype.Weapons
         internal static int SequenceAfter(float elapsed, float reset, int sequence) =>
             elapsed >= reset ? 0 : sequence;
 
+        internal static int RecoveredSequence(float elapsed, float reset, float cadence, int sequence, WeaponFireMode mode)
+        {
+            if (sequence <= 0 || elapsed >= reset) return 0;
+            if (mode == WeaponFireMode.SemiAuto) return sequence;
+            float grace = Mathf.Min(reset, Mathf.Max(.015f, cadence * 1.50f));
+            if (elapsed <= grace) return sequence;
+            return Mathf.Clamp(Mathf.CeilToInt(sequence * (1f - Mathf.InverseLerp(grace, reset, elapsed))), 1, sequence);
+        }
+
         internal static float RecoveredBloom(float stored, float elapsed, float recoveryRate, float cadence)
         {
             // One cadence is not a full pause. Start recovery between shots,

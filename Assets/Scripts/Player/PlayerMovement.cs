@@ -146,8 +146,11 @@ namespace CS2Prototype.Player
                 // CS2 counter-strafe sweet spot: below 34% of weapon max speed (~85 u/s) = 100% accurate!
                 float maxWepSpeed = runSpeed * _weaponSpeedMultiplier;
                 float accurateThreshold = AccuracySpeedThreshold(maxWepSpeed);
-                if (CurrentHorizontalSpeed <= accurateThreshold) return 0f;
-                float normalized = Mathf.InverseLerp(accurateThreshold, maxWepSpeed, CurrentHorizontalSpeed);
+                // Use the motor sampled after character collision resolution, not
+                // the frame's displacement (which can include contact correction).
+                float simulationSpeed = _horizontalVelocity.magnitude;
+                if (simulationSpeed <= accurateThreshold) return 0f;
+                float normalized = Mathf.InverseLerp(accurateThreshold, maxWepSpeed, simulationSpeed);
                 if (IsCrouching) normalized *= 0.25f;
                 return normalized;
             }
