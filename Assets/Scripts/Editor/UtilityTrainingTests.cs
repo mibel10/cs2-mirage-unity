@@ -15,6 +15,14 @@ public static class UtilityTrainingTests
             if (!valid) throw new InvalidOperationException("[UtilityTrainingTests] " + name);
             checks++;
         }
+        var contactMethod = typeof(GrenadeBehavior).GetMethod("ContactReached",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Check(contactMethod != null, "Runtime contact predicate is present");
+        var reached = (Func<float, float, bool>)contactMethod.CreateDelegate(typeof(Func<float, float, bool>));
+        Check(!reached(.100f, .109f), "Cast skin does not bounce before the current step reaches the surface");
+        Check(reached(.100f, .100f) && reached(.100f, .099f), "At and inside step boundary count as contact");
+        Check(reached(.100f, 0f), "Actual resting contact is still handled");
+        Check(!reached(.100f, -.001f) && !reached(.100f, float.NaN), "Invalid distances do not count as contact");
         var library = UtilityTrainingLibrary.Empty();
         var record = Fixture();
         library.records.Add(record);

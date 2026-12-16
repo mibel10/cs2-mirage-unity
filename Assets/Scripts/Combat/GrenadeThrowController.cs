@@ -245,6 +245,9 @@ namespace CS2Prototype.Combat
             return tangent * .72f - normal * normalSpeed * .47f;
         }
 
+        internal static bool ContactReached(float travel, float distance) =>
+            distance >= 0f && distance <= travel;
+
         private bool Cast(Vector3 origin, Vector3 direction, float length, out RaycastHit nearest)
         {
             nearest = default;
@@ -288,7 +291,7 @@ namespace CS2Prototype.Combat
                 if (speed < .01f) break;
                 Vector3 dir = velocity / speed;
                 float travel = speed * remaining;
-                if (!Cast(transform.position, dir, travel + Skin, out var hit))
+                if (!Cast(transform.position, dir, travel + Skin, out var hit) || !ContactReached(travel, hit.distance))
                 {
                     transform.position += dir * travel;
                     SamplePractice(false);
