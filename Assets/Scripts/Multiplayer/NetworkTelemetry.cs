@@ -18,6 +18,42 @@ namespace CS2Prototype.Multiplayer
         public float UploadKbps { get; private set; }
         public float DownloadKbps { get; private set; }
 
+        private long _dispatchFrames, _dispatchPackets, _dispatchBusyFrames;
+        private int _dispatchPeak;
+        private double _dispatchPeakMs;
+        public DispatchSnapshot Dispatch
+        {
+            get { lock (_lock) return new DispatchSnapshot(_dispatchFrames, _dispatchPackets, _dispatchBusyFrames, _dispatchPeak, _dispatchPeakMs); }
+        }
+
+        public readonly struct DispatchSnapshot
+        {
+            public readonly long Frames, Packets, FramesWithBacklog;
+            public readonly int PeakPacketsPerFrame;
+            public readonly double PeakDispatchMs;
+
+            internal DispatchSnapshot(long frames, long packets, long backlog, int peak, double peakMs)
+            {
+                Frames = frames; Packets = packets; FramesWithBacklog = backlog;
+                PeakPacketsPerFrame = peak; PeakDispatchMs = peakMs;
+            }
+        }
+
+        internal long BeginDispatch() => _timestamp();
+
+        internal void RecordDispatch(long started, int handled, bool backlog)
+        {
+            double ms = Math.Max(0, (_timestamp() - started) * 1000d / Stopwatch.Frequency);
+            lock (_lock)
+            {
+                _dispatchFrames++;
+                _dispatchPackets += handled;
+                if (backlog) _dispatchBusyFrames++;
+                _dispatchPeak = Math.Max(_dispatchPeak, handled);
+                _dispatchPeakMs = Math.Max(_dispatchPeakMs, ms);
+            }
+        }
+
         // Configurable network condition simulator (20/50/100/150ms, 1/3/5% loss)
         public int SimulatedLatencyMs { get; set; }
         public float SimulatedPacketLossPercent { get; set; }
@@ -29,7 +65,7 @@ namespace CS2Prototype.Multiplayer
         private int _lossSamples, _lossCursor, _lostSamples;
         private int _bytesSentWindow;
         private int _bytesRecvWindow;
-        private long _lastBandwidthTickMs = NowMs();
+        private long _lastBandwidthTick;
         private readonly Random _simRng = new Random();
         private readonly object _lock = new object();
         private readonly Func<long> _timestamp;
@@ -39,6 +75,7 @@ namespace CS2Prototype.Multiplayer
         public NetworkTelemetry(Func<long> timestamp)
         {
             _timestamp = timestamp ?? throw new ArgumentNullException(nameof(timestamp));
+            _lastBandwidthTick = _timestamp();
         }
 
         public void Reset()
@@ -56,7 +93,10 @@ namespace CS2Prototype.Multiplayer
                 HasPingSample = HasPacketLossSample = false;
                 _bytesSentWindow = 0;
                 _bytesRecvWindow = 0;
-                _lastBandwidthTickMs = NowMs();
+                _lastBandwidthTick = _timestamp();
+                _dispatchFrames = _dispatchPackets = _dispatchBusyFrames = 0;
+                _dispatchPeak = 0;
+                _dispatchPeakMs = 0;
             }
         }
 
@@ -151,18 +191,17 @@ namespace CS2Prototype.Multiplayer
 
         private void UpdateBandwidthIfNeeded()
         {
-            long now = NowMs();
-            long elapsed = now - _lastBandwidthTickMs;
-            if (elapsed < 1000) return;
+            long now = _timestamp();
+            long elapsed = now - _lastBandwidthTick;
+            if (elapsed < Stopwatch.Frequency) return;
 
-            float secs = elapsed / 1000f;
+            float secs = (float)(elapsed / (double)Stopwatch.Frequency);
             UploadKbps = (_bytesSentWindow / 1024f) / secs;
             DownloadKbps = (_bytesRecvWindow / 1024f) / secs;
             _bytesSentWindow = 0;
             _bytesRecvWindow = 0;
-            _lastBandwidthTickMs = now;
+            _lastBandwidthTick = now;
         }
 
-        private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     }
 }

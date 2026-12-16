@@ -489,14 +489,22 @@ namespace CS2Prototype.Multiplayer
             if (_matchRelay == null) TickProtection();
             if (!_running) return;
 
-            int packetBudget = 256;
-            while (packetBudget-- > 0 && _incomingPackets.TryDequeue(out IncomingPacket pkt))
+            const int packetBudget = 256;
+            long dispatchStarted = Telemetry.BeginDispatch();
+            int drained = 0, handled = 0;
+            int dispatchGeneration = _sessionGeneration;
+            while (drained < packetBudget && _incomingPackets.TryDequeue(out IncomingPacket pkt))
             {
+                drained++;
                 if (pkt.generation != _sessionGeneration) continue;
+                handled++;
                 try { ProcessPacket(pkt.sender, pkt.payload); }
                 catch (Exception ex) { LogDispatchError(ex); }
                 if (!_running) return;
+                if (dispatchGeneration != _sessionGeneration) break;
             }
+            if (dispatchGeneration == _sessionGeneration)
+                Telemetry.RecordDispatch(dispatchStarted, handled, drained == packetBudget && !_incomingPackets.IsEmpty);
 
             // Heartbeat timestamped PING every 1.5s for live RTT/Jitter/Loss telemetry
             _pingTimer -= Time.unscaledDeltaTime;
