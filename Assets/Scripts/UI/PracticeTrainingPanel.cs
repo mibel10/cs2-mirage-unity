@@ -19,6 +19,7 @@ namespace CS2Prototype.UI
         private GameObject ownedEventSystem;
         private UnityEngine.UI.Text clutch, movementComparison, utilityComparison, sprayProgress, sprayComparison;
         private GameObject sprayPage;
+        private UnityEngine.UI.Button mirageRoute;
         private int count = 2, formation;
         private bool siteB, alternate, kit = true;
         private bool wasOpen;
@@ -104,7 +105,8 @@ namespace CS2Prototype.UI
             Button(movementPage.transform, "StartMarker", "INÍCIO AQUI", 390, 102, 210, 40, () => owner.Movement.Mark(0));
             Button(movementPage.transform, "CornerMarker", "QUINA AQUI", 616, 102, 210, 40, () => owner.Movement.Mark(1));
             Button(movementPage.transform, "EndMarker", "CHEGADA AQUI", 842, 102, 208, 40, () => owner.Movement.Mark(2));
-            points = Label(movementPage.transform, "Markers", "", 16, 18, 153, 680, 28);
+            points = Label(movementPage.transform, "Markers", "", 16, 18, 153, 400, 28);
+            mirageRoute = Button(movementPage.transform, "MirageBApps", "B APPS · MIRAGE", 430, 155, 278, 44, () => owner.Movement.LoadMirageApartmentsRoute());
             Button(movementPage.transform, "BeginAttempt", "INICIAR / FECHAR", 738, 155, 312, 44, () => owner.StartMovementAttempt());
             movementStatus = Label(movementPage.transform, "Metrics", "", 17, 18, 213, 1030, 50);
             movementComparison = Label(movementPage.transform, "Comparison", "", 14, 18, 267, 1030, 45);
@@ -185,6 +187,7 @@ namespace CS2Prototype.UI
             classicPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Classic);
             utilityPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Utilities);
             movementPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Movement);
+            mirageRoute.interactable = owner.ActionsAllowed && owner.Game.ActiveMap?.mapId == "mirage";
             if (retakesPage != null) retakesPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Retakes);
             sprayPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Spray);
             if (owner.Workspace == PracticeTrainingWorkspace.Spray)

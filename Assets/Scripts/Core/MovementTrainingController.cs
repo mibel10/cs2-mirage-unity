@@ -68,6 +68,28 @@ namespace CS2Prototype.Core
             return true;
         }
 
+        public bool LoadMirageApartmentsRoute()
+        {
+            if (!CanAct || game.ActiveMap == null || game.ActiveMap.mapId != "mirage") return false;
+            var origin = new PracticePose { feet = new Vector3(-17f, .05f, 25f), yaw = -90f };
+            var destination = new PracticePose { feet = new Vector3(-32f, 2.60f, 25f), yaw = -90f };
+            if (!game.IsPracticePoseSupported(origin) || !game.IsPracticePoseSupported(destination))
+            {
+                Status = "B Apps: percurso indisponível (piso ou passagem bloqueados).";
+                return false;
+            }
+            recent.Reset();
+            Cancel("Percurso alterado");
+            start = origin;
+            corner = default;
+            finish = destination.feet;
+            hasStart = hasFinish = true;
+            hasCorner = false;
+            Drill = MovementTrainingDrill.SpeedRoute;
+            Status = "B Apps: suba a rampa no centro. INICIAR / FECHAR mede tempo e distância reais.";
+            return true;
+        }
+
         public bool Restart()
         {
             if (!CanAct || !hasStart || (Drill != MovementTrainingDrill.CounterStrafe && !hasFinish) ||
