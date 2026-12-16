@@ -1,4 +1,3 @@
-using System.Collections;
 using UnityEngine;
 using CS2Prototype.Audio;
 using CS2Prototype.Combat;
@@ -73,7 +72,7 @@ namespace CS2Prototype.Weapons
         private const float InspectDuration = 1.25f;
         // Fallback wall thickness (m) for non-BoxCollider walls; see MeasureWallThickness.
         private const float NominalWallThicknessMeters = 1f;
-        private float _inspectTimer;
+        private float _inspectUntil;
         private GameManager _presentationGame;
         private string _presentationTeam;
         private float _nextPresentationLookup;
@@ -91,8 +90,8 @@ namespace CS2Prototype.Weapons
         private float _bobTimer;
         private GameObject _muzzleFlashObj;
         private float _muzzleFlashHideTime;
-        private Coroutine _hitStopCoroutine;
-        private float _hitStopPrevTimeScale = 1f;
+        private float _impactPulse;
+        private bool _modelTimelineWasActive;
 
         private Material _matSteel;
         private Material _matChrome;
@@ -261,7 +260,7 @@ namespace CS2Prototype.Weapons
 
         private void OnDestroy()
         {
-            ResetHitStop();
+            _impactPulse = 0f;
             if (_muzzleMaterial != null) Destroy(_muzzleMaterial);
             if (_knifeBladeMesh != null) Destroy(_knifeBladeMesh);
             if (_matSteel != null) Destroy(_matSteel);
@@ -346,6 +345,7 @@ namespace CS2Prototype.Weapons
             if (!CrossPlatformInput.HasGameplayFocus)
             {
                 _burstRemaining = 0;
+                _inspectUntil = _impactPulse = 0f;
                 AdvanceReload();
                 return;
             }
@@ -358,7 +358,7 @@ namespace CS2Prototype.Weapons
             AdvanceReload();
             HandleInspectInput();
             HandleScope();
-            if (_scopeLevel > 0 || CrossPlatformInput.GetFireDown() || CrossPlatformInput.GetFireHeld() || CrossPlatformInput.GetAltFireDown()) _inspectTimer = 0f;
+            if (_scopeLevel > 0 || CrossPlatformInput.GetFireDown() || CrossPlatformInput.GetFireHeld() || CrossPlatformInput.GetAltFireDown()) _inspectUntil = 0f;
             HandleReloadInput(!controllerInteract || (!objectiveOwnsButton && !pickedUp));
             HandleFiring();
             UpdateDynamicCrosshair();
@@ -377,7 +377,7 @@ namespace CS2Prototype.Weapons
             if (!allowed)
             {
                 _burstRemaining = 0;
-                _inspectTimer = 0f;
+                _inspectUntil = 0f;
                 CancelReload();
                 if (_scopeLevel > 0) SetScopeLevel(0);
             }
@@ -462,11 +462,11 @@ namespace CS2Prototype.Weapons
 
             if (_activeSlot != slotIdx) _lastSlot = _activeSlot;
 
-            ResetHitStop();
+            _impactPulse = 0f;
             CancelReload();
             _burstRemaining = 0;
             _viewKick = Vector2.zero;
-            _inspectTimer = 0f;
+            _inspectUntil = 0f;
             _scopedAutoFireArmed = false;
             SetScopeLevel(0);
 
@@ -491,7 +491,7 @@ namespace CS2Prototype.Weapons
             // Signature Karambit equip twirl!
             if (ActiveWeapon.def.id == WeaponId.Knife)
             {
-                _inspectTimer = 0f;
+                _inspectUntil = 0f;
             }
 
             _movement?.SetWeaponSpeedMultiplier(ActiveWeapon.def.moveSpeedMultiplier);
@@ -546,7 +546,7 @@ namespace CS2Prototype.Weapons
             if (CrossPlatformInput.GetInspectDown() && ActiveWeapon != null && !_isReloading && _scopeLevel == 0 &&
                 Time.time >= _equipReadyTime && !CrossPlatformInput.GetFireHeld() && !CrossPlatformInput.GetFireDown())
             {
-                _inspectTimer = InspectDuration;
+                _inspectUntil = Time.time + InspectDuration;
             }
         }
 
@@ -666,7 +666,7 @@ namespace CS2Prototype.Weapons
 
             if (CrossPlatformInput.GetAltFireDown())
             {
-                _inspectTimer = 0f;
+                _inspectUntil = 0f;
                 int nextLevel = (_scopeLevel + 1) % 3;
                 SetScopeLevel(nextLevel);
                 if (nextLevel == 0) _scopedAutoFireArmed = false;
@@ -725,7 +725,7 @@ namespace CS2Prototype.Weapons
             _reloadCommitted = false;
             inst.used = true;
             _burstRemaining = 0;
-            _inspectTimer = 0f;
+            _inspectUntil = 0f;
             _isReloading = true;
             _reloadStarted = Time.time;
             float duration = Mathf.Max(0.10f, inst.def.reloadTime);
@@ -841,7 +841,7 @@ namespace CS2Prototype.Weapons
         private void FireMelee(bool heavyStab)
         {
             WeaponDefinition def = ActiveWeapon.def;
-            _inspectTimer = 0f;
+            _inspectUntil = 0f;
             ActiveWeapon.used = true;
             _nextFireTime = ActiveWeapon.nextFireTime = Time.time + (heavyStab ? 0.85f : 0.42f);
             _audio?.PlaySound(SoundType.KnifeSlash, 0.85f);
@@ -857,17 +857,9 @@ namespace CS2Prototype.Weapons
                 if (hitbox != null)
                 {
                     float dmg = heavyStab ? 100f : def.baseDamage;
-                    string victimName = hitbox.targetHealth != null ? hitbox.targetHealth.gameObject.name : null;
                     KillFlags hitFlags = hitbox.isHead ? KillFlags.Headshot : KillFlags.None;
                     if (IsPointInsideSmoke(hit.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
-                    _hud?.ArmPendingKillFlags(victimName, hitFlags);
-                    hitbox.ApplyHit(dmg, "Você", def.displayName);
-                    bool killed = hitbox.targetHealth != null && hitbox.targetHealth.IsDead;
-                    if (!killed) _hud?.ClearPendingKillFlags(victimName);
-                    BulletImpact.Spawn(hit.point, hit.normal, true);
-                    _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
-                    _hud?.TriggerHitMarker(hitbox.isHead, killed);
-                    TriggerHitFeedback(dmg);
+                    ConfirmLocalImpact(hitbox, hit, dmg, def, hitFlags, .70f, .85f);
                 }
                 else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
                 {
@@ -882,7 +874,6 @@ namespace CS2Prototype.Weapons
                         BulletImpact.Spawn(hit.point, hit.normal, true);
                         _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.85f);
                         _hud?.TriggerHitMarker(remoteHitbox.isHead);
-                        TriggerHitFeedback(dmg);
                     }
                 }
                 else
@@ -897,7 +888,7 @@ namespace CS2Prototype.Weapons
         private void FireWeapon(WeaponFireMode mode)
         {
             WeaponDefinition def = ActiveWeapon.def;
-            _inspectTimer = 0f;
+            _inspectUntil = 0f;
             ActiveWeapon.magAmmo--;
             ActiveWeapon.used = true;
             float cadence = 1f / Mathf.Max(0.1f, def.fireRate);
@@ -980,17 +971,9 @@ namespace CS2Prototype.Weapons
                     }
                     else if (hitbox != null)
                     {
-                        string victimName = hitbox.targetHealth != null ? hitbox.targetHealth.gameObject.name : null;
                         KillFlags hitFlags = shotFlags | (hitbox.isHead ? KillFlags.Headshot : KillFlags.None);
                         if (IsPointInsideSmoke(hit.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
-                        _hud?.ArmPendingKillFlags(victimName, hitFlags);
-                        hitbox.ApplyHit(effectiveBaseDmg, "Você", def.displayName, def.armorPenetration);
-                        bool killed = hitbox.targetHealth != null && hitbox.targetHealth.IsDead;
-                        if (!killed) _hud?.ClearPendingKillFlags(victimName);
-                        BulletImpact.Spawn(hit.point, hit.normal, true);
-                        _audio?.PlaySound(hitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
-                        _hud?.TriggerHitMarker(hitbox.isHead, killed);
-                        TriggerHitFeedback(effectiveBaseDmg);
+                        ConfirmLocalImpact(hitbox, hit, effectiveBaseDmg, def, hitFlags, def.armorPenetration, .8f);
                     }
                     else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
                     {
@@ -1009,7 +992,6 @@ namespace CS2Prototype.Weapons
                             BulletImpact.Spawn(hit.point, hit.normal, true);
                             _audio?.PlaySound(remoteHitbox.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
                             _hud?.TriggerHitMarker(remoteHitbox.isHead);
-                            TriggerHitFeedback(dmg);
                         }
                     }
                     else
@@ -1166,17 +1148,9 @@ namespace CS2Prototype.Weapons
             {
                 if (hitbox2 != null)
                 {
-                    string victimName = hitbox2.targetHealth != null ? hitbox2.targetHealth.gameObject.name : null;
                     KillFlags hitFlags = shotFlags | KillFlags.Wallbang | (hitbox2.isHead ? KillFlags.Headshot : KillFlags.None);
                     if (IsPointInsideSmoke(hit2.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
-                    _hud?.ArmPendingKillFlags(victimName, hitFlags);
-                    hitbox2.ApplyHit(reducedDamage, "Você", def.displayName, def.armorPenetration);
-                    bool killed = hitbox2.targetHealth != null && hitbox2.targetHealth.IsDead;
-                    if (!killed) _hud?.ClearPendingKillFlags(victimName);
-                    BulletImpact.Spawn(hit2.point, hit2.normal, true);
-                    _audio?.PlaySound(hitbox2.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
-                    _hud?.TriggerHitMarker(hitbox2.isHead, killed);
-                    TriggerHitFeedback(reducedDamage);
+                    ConfirmLocalImpact(hitbox2, hit2, reducedDamage, def, hitFlags, def.armorPenetration, .8f);
                 }
                 else if (remoteHitbox2 != null && remoteHitbox2.ownerAvatar != null)
                 {
@@ -1191,7 +1165,6 @@ namespace CS2Prototype.Weapons
                         BulletImpact.Spawn(hit2.point, hit2.normal, true);
                         _audio?.PlaySound(remoteHitbox2.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, 0.8f);
                         _hud?.TriggerHitMarker(remoteHitbox2.isHead);
-                        TriggerHitFeedback(dmg);
                     }
                 }
                 else
@@ -1288,6 +1261,9 @@ namespace CS2Prototype.Weapons
             // draw branch below and dereference ActiveWeapon.def (e.g. EquipSlot
             // early-returning on an empty fallback slot in TryReturnUnused).
             if (ActiveWeapon == null) return;
+            float equip = EquipProgress;
+            float inspect = _inspectUntil > Time.time ? 1f - Mathf.Clamp01((_inspectUntil - Time.time) / InspectDuration) : -1f;
+            bool modelTimelineActive = _isReloading || equip < 1f || inspect >= 0f || _objectiveActive;
 
             Vector3 bobOffset = Vector3.zero;
             if (!_isReloading && _movement != null && _movement.IsGrounded && _movement.CurrentHorizontalSpeed > 0.5f)
@@ -1316,9 +1292,9 @@ namespace CS2Prototype.Weapons
                 targetRot *= Quaternion.Euler((pistol ? 31f : scoped ? 11f : 17f) * dip + latch * 5f,
                     (scoped ? 19f : -14f) * dip, (pistol ? 28f : scoped ? -17f : -9f) * dip);
             }
-            else if (EquipProgress < 1f)
+            else if (equip < 1f)
             {
-                float dip = 1f - Mathf.SmoothStep(0f, 1f, EquipProgress);
+                float dip = 1f - Mathf.SmoothStep(0f, 1f, equip);
                 bool compact = ActiveWeapon.def.slot != WeaponSlot.Primary;
                 targetPos += new Vector3((compact ? -.045f : .025f) * dip, (compact ? -.135f : -.22f) * dip,
                     (compact ? -.025f : -.065f) * dip);
@@ -1332,16 +1308,16 @@ namespace CS2Prototype.Weapons
                 targetRot *= Quaternion.Euler(-_viewKick.x * 1.65f, _viewKick.y * .72f, -_viewKick.y * .28f);
             }
             _viewKick *= Mathf.Exp(-Time.deltaTime * 16f);
+            targetPos.z -= .006f * _impactPulse;
+            _impactPulse *= Mathf.Exp(-Time.deltaTime * 24f);
             if(_objectiveActive)
             {
                 targetPos+=new Vector3(-.025f,-.23f,-.06f);
                 targetRot*=Quaternion.Euler(24,0,-12+Mathf.Sin(_objectivePose*Mathf.PI*14)*2);
             }
-            if (_inspectTimer > 0f && ActiveWeapon != null)
+            if (inspect >= 0f)
             {
-                float progress = 1f - Mathf.Clamp01(_inspectTimer / InspectDuration);
-                _inspectTimer = Mathf.Max(0f, _inspectTimer - Time.deltaTime);
-                float shape = PoseEnvelope(progress, 0f, 0.19f, 0.64f, 1f);
+                float shape = PoseEnvelope(inspect, 0f, 0.19f, 0.64f, 1f);
                 bool knife = ActiveWeapon.def.isMelee;
                 targetPos += new Vector3(-0.074f, 0.045f, 0.027f) * shape;
                 targetRot *= Quaternion.Euler(-11f * shape, (knife ? -32f : -43f) * shape,
@@ -1352,8 +1328,7 @@ namespace CS2Prototype.Weapons
             if (current != null && current.viewModel != null)
             {
                 var knifeRig = current.viewModel.GetComponent<MirageKnifeView>();
-                if (knifeRig != null) knifeRig.ApplyPose(EquipProgress,
-                    _inspectTimer > 0f ? 1f - _inspectTimer / InspectDuration : -1f);
+                if (knifeRig != null) knifeRig.ApplyPose(equip, inspect);
                 if (_visualModel != current.viewModel)
                 {
                     _visualModel = current.viewModel;
@@ -1365,8 +1340,18 @@ namespace CS2Prototype.Weapons
                     _reloadRig.Apply(_isReloading ? ReloadProgress : 0f, seat, current.def.slot == WeaponSlot.Secondary, current.def.hasScope);
                 }
             }
-            weaponHolder.localPosition = Vector3.Lerp(weaponHolder.localPosition, targetPos, 1f - Mathf.Exp(-16f * Time.deltaTime));
-            weaponHolder.localRotation = Quaternion.Slerp(weaponHolder.localRotation, targetRot, 1f - Mathf.Exp(-18f * Time.deltaTime));
+            if (modelTimelineActive || _modelTimelineWasActive)
+            {
+                // Do not make idle filtering delay the visible end of an action.
+                weaponHolder.localPosition = targetPos;
+                weaponHolder.localRotation = targetRot;
+            }
+            else
+            {
+                weaponHolder.localPosition = Vector3.Lerp(weaponHolder.localPosition, targetPos, 1f - Mathf.Exp(-16f * Time.deltaTime));
+                weaponHolder.localRotation = Quaternion.Slerp(weaponHolder.localRotation, targetRot, 1f - Mathf.Exp(-18f * Time.deltaTime));
+            }
+            _modelTimelineWasActive = modelTimelineActive;
         }
 
         private static float PoseEnvelope(float x, float start, float up, float down, float end) =>
@@ -1404,52 +1389,24 @@ namespace CS2Prototype.Weapons
             _muzzleFlashHideTime = Time.time + .045f;
         }
 
-        private void TriggerHitFeedback(float damage)
+        private void ConfirmLocalImpact(Hitbox box, RaycastHit hit, float damage, WeaponDefinition def,
+            KillFlags flags, float penetration, float volume)
         {
-            if (damage <= 0f) return;
-
-            if (_hitStopCoroutine != null)
-            {
-                StopCoroutine(_hitStopCoroutine);
-                if (Time.timeScale > 0f) Time.timeScale = _hitStopPrevTimeScale;
-                _hitStopCoroutine = null;
-            }
-
-            _hitStopCoroutine = StartCoroutine(HitStopRoutine(GameFeel.HitStopDuration(damage)));
-        }
-
-        private IEnumerator HitStopRoutine(float duration)
-        {
-            if (Time.timeScale <= 0f)
-            {
-                _hitStopCoroutine = null;
-                yield break;
-            }
-
-            _hitStopPrevTimeScale = Time.timeScale;
-            Time.timeScale = 0.98f;
-            yield return new WaitForSecondsRealtime(duration);
-
-            if (Time.timeScale > 0f)
-            {
-                Time.timeScale = _hitStopPrevTimeScale;
-            }
-
-            _hitStopCoroutine = null;
-        }
-
-        private void ResetHitStop()
-        {
-            if (_hitStopCoroutine != null)
-            {
-                StopCoroutine(_hitStopCoroutine);
-                _hitStopCoroutine = null;
-            }
-
-            if (Time.timeScale > 0f && Time.timeScale < 1f)
-            {
-                Time.timeScale = _hitStopPrevTimeScale <= 0f ? 1f : _hitStopPrevTimeScale;
-            }
+            var target = box.targetHealth != null ? box.targetHealth : box.GetComponentInParent<HealthSystem>();
+            if (target == null || target.IsDead) return;
+            float beforeHealth = target.CurrentHealth, beforeArmor = target.CurrentArmor;
+            string victimName = target.gameObject.name;
+            _hud?.ArmPendingKillFlags(victimName, flags);
+            box.ApplyHit(damage, "Você", def.displayName, penetration);
+            bool killed = target.IsDead;
+            if (!killed) _hud?.ClearPendingKillFlags(victimName);
+            float removed = Mathf.Max(0f, beforeHealth - target.CurrentHealth) +
+                Mathf.Max(0f, beforeArmor - target.CurrentArmor);
+            if (!(removed > 0f)) return;
+            BulletImpact.Spawn(hit.point, hit.normal, true);
+            _audio?.PlaySound(box.isHead ? SoundType.HeadshotDink : SoundType.BodyHit, volume);
+            _hud?.TriggerHitMarker(box.isHead, killed);
+            _impactPulse = Mathf.Max(_impactPulse, Mathf.Clamp01(removed / 35f));
         }
 
         private void UpdateDynamicCrosshair()
