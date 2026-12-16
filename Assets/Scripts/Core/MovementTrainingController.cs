@@ -10,6 +10,8 @@ namespace CS2Prototype.Core
         private PlayerMovement pawn;
         private HealthSystem health;
         private PracticePose start;
+        private readonly PracticePair recent = new PracticePair();
+        internal string Comparison => recent.Label;
         private Vector3 corner, finish;
         private bool enabledForPractice, hasStart, hasCorner, hasFinish;
         private PracticeWorldLine startRing, cornerRing, finishRing;
@@ -37,6 +39,7 @@ namespace CS2Prototype.Core
 
         public void MapChanged()
         {
+            recent.Reset();
             Cancel("Mapa alterado"); hasStart = hasCorner = hasFinish = false; Hide();
             Status = "Novo mapa: marque início, quina e chegada nas posições reais desejadas.";
         }
@@ -44,6 +47,7 @@ namespace CS2Prototype.Core
         public void CycleDrill()
         {
             if (!CanAct) return;
+            recent.Reset();
             Cancel("Exercício alterado"); Drill = (MovementTrainingDrill)(((int)Drill + 1) % 3);
             Status = Drill == MovementTrainingDrill.CounterStrafe ? "Objetivo: acelerar, contracomandar e recuperar precisão no chão." :
                 Drill == MovementTrainingDrill.CornerEntry ? "Objetivo: cruzar a quina na ordem e frear na chegada." : "Objetivo: percorrer início → chegada; medir distância, tempo e velocidade reais.";
@@ -54,6 +58,7 @@ namespace CS2Prototype.Core
             if (!CanAct || !game.TryCapturePracticePose(out var pose)) return false;
             if (point < 0 || point > 2 || !game.IsPracticePoseSupported(pose))
             { Status = "Marque um ponto apoiado no chão, com espaço para o jogador."; return false; }
+            recent.Reset();
             Cancel("Pontos alterados");
             if (point == 0) { start = pose; hasStart = true; }
             else if (point == 1) { corner = pose.feet; hasCorner = true; }
@@ -111,6 +116,10 @@ namespace CS2Prototype.Core
             Vector3 wish = pawn.transform.right * axes.x + pawn.transform.forward * axes.y;
             Metrics.Sample(pawn.transform.position, pawn.CurrentHorizontalSpeed, pawn.IsPhysicallyGrounded,
                 pawn.MovementInaccuracyFactor, wish, pawn.AimRotation * Vector3.forward, Time.timeAsDouble);
+            if (Metrics.Phase == MovementTrainingPhase.Finished)
+                recent.Record(Metrics.HasBrakeMeasurement ? $"{Metrics.BrakeMilliseconds:F0} ms de freada · pico {Metrics.PeakSpeed:F2} m/s" :
+                    $"{Metrics.Elapsed:F2}s · {Metrics.Distance:F2} m · pico {Metrics.PeakSpeed:F2} m/s" +
+                    (Metrics.ObjectiveMet ? " · objetivo atingido" : " · fora do objetivo"));
             Status = Metrics.Message;
         }
 

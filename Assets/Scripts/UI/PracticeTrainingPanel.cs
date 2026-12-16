@@ -17,7 +17,8 @@ namespace CS2Prototype.UI
         private UnityEngine.UI.Button saveButton;
         private GameObject closeSelection;
         private GameObject ownedEventSystem;
-        private UnityEngine.UI.Text clutch;
+        private UnityEngine.UI.Text clutch, movementComparison, utilityComparison, sprayProgress, sprayComparison;
+        private GameObject sprayPage;
         private int count = 2, formation;
         private bool siteB, alternate, kit = true;
         private bool wasOpen;
@@ -62,10 +63,11 @@ namespace CS2Prototype.UI
             Button(modal.transform, "PreviousMap", "< MAPA", 26, 96, 128, 36, () => owner.CycleMap(-1));
             map = Label(modal.transform, "Map", "", 20, 166, 96, 690, 36);
             Button(modal.transform, "NextMap", "MAPA >", 966, 96, 128, 36, () => owner.CycleMap(1));
-            Button(modal.transform, "Classic", "DESAFIOS ORIGINAIS", 26, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Classic));
-            Button(modal.transform, "Utilities", "UTILITÁRIOS", 294, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Utilities));
-            Button(modal.transform, "Movement", "MOVIMENTO AVANÇADO", 562, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Movement));
-            Button(modal.transform, "Retakes", "RETAKE / CLUTCH", 830, 148, 258, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Retakes));
+            Button(modal.transform, "Classic", "DESAFIOS ORIGINAIS", 26, 148, 202, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Classic));
+            Button(modal.transform, "Utilities", "UTILITÁRIOS", 242, 148, 202, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Utilities));
+            Button(modal.transform, "Movement", "MOVIMENTO", 458, 148, 202, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Movement));
+            Button(modal.transform, "Retakes", "RETAKE / CLUTCH", 674, 148, 202, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Retakes));
+            Button(modal.transform, "Spray", "SPRAY", 890, 148, 204, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Spray));
 
             classicPage = Panel(modal.transform, "ClassicPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
             Label(classicPage.transform, "Help", "Desafios originais e torre com escada no mapa ARENA DE TREINO.\nF6 troca desafio; F7 troca dificuldade; F8 recupera o jogador e reinicia.\nA média exibida é tempo observado até acertar o alvo, não latência de hardware.", 19, 20, 16, 1028, 100);
@@ -92,7 +94,8 @@ namespace CS2Prototype.UI
             Button(utilityPage.transform, "DeleteSaved", "REMOVER SALVO", 804, 144, 246, 36, () => owner.Utilities.DeleteSelected());
             saved = Label(utilityPage.transform, "Selected", "", 16, 18, 188, 750, 28);
             Button(utilityPage.transform, "Replay", "REPETIR REAL / FECHAR", 796, 190, 254, 36, () => owner.RunInWorld(() => owner.Utilities.ReplaySelected()));
-            utilityStatus = Label(utilityPage.transform, "Result", "", 16, 18, 238, 1030, 66);
+            utilityStatus = Label(utilityPage.transform, "Result", "", 16, 18, 224, 1030, 42);
+            utilityComparison = Label(utilityPage.transform, "Comparison", "", 14, 18, 267, 1030, 45);
 
             movementPage = Panel(modal.transform, "MovementPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
             Label(movementPage.transform, "Help", "Monte um percurso no próprio mapa: marque o INÍCIO aqui, caminhe e marque QUINA e CHEGADA.\nCounter-strafe usa só o início; canto exige os três pontos (visão para a saída ≤ 20° e freada na chegada).\nVelocidade usa início/chegada. Métricas reais de movimento; abrir menus cancela a tentativa, sem resultado.", 16, 18, 10, 1030, 78);
@@ -103,7 +106,14 @@ namespace CS2Prototype.UI
             Button(movementPage.transform, "EndMarker", "CHEGADA AQUI", 842, 102, 208, 40, () => owner.Movement.Mark(2));
             points = Label(movementPage.transform, "Markers", "", 16, 18, 153, 680, 28);
             Button(movementPage.transform, "BeginAttempt", "INICIAR / FECHAR", 738, 155, 312, 44, () => owner.StartMovementAttempt());
-            movementStatus = Label(movementPage.transform, "Metrics", "", 17, 18, 213, 1030, 90);
+            movementStatus = Label(movementPage.transform, "Metrics", "", 17, 18, 213, 1030, 50);
+            movementComparison = Label(movementPage.transform, "Comparison", "", 14, 18, 267, 1030, 45);
+
+            sprayPage = Panel(modal.transform, "SprayPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
+            Label(sprayPage.transform, "Help", "Compare duas séries de 10 disparos da mesma arma de projétil único. O desvio é medido em relação ao primeiro disparo, não ao alvo.", 18, 18, 15, 1030, 70);
+            Button(sprayPage.transform, "StartSpray", "INICIAR / FECHAR", 18, 100, 340, 44, owner.StartSprayAttempt);
+            sprayProgress = Label(sprayPage.transform, "Progress", "", 16, 380, 101, 666, 40);
+            sprayComparison = Label(sprayPage.transform, "Comparison", "", 18, 18, 170, 1030, 90);
 
             retakesPage = Panel(modal.transform, "RetakesPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
             Label(retakesPage.transform, "Help", "Retake pós-plant: você + aliado CT contra os T escondidos no bombsite, C4 plantada.\nDesarme com E (ou X). F7 troca a dificuldade; F8/F10 repetem na hora. Placar da sessão no aviso.", 16, 18, 10, 1030, 72);
@@ -176,6 +186,14 @@ namespace CS2Prototype.UI
             utilityPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Utilities);
             movementPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Movement);
             if (retakesPage != null) retakesPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Retakes);
+            sprayPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Spray);
+            if (owner.Workspace == PracticeTrainingWorkspace.Spray)
+            {
+                sprayProgress.text = PracticeSprayObserver.Live;
+                sprayComparison.text = PracticeSprayObserver.Summary;
+            }
+            if (owner.Workspace == PracticeTrainingWorkspace.Movement) movementComparison.text = owner.Movement.Comparison;
+            if (owner.Workspace == PracticeTrainingWorkspace.Utilities) utilityComparison.text = owner.Utilities.Comparison;
             var u = owner.Utilities;
             kind.text = "TIPO: " + u.SelectedType;
             strength.text = "FORÇA: " + new[] { "CURTA", "MÉDIA", "LONGA" }[u.Intensity];
@@ -190,6 +208,7 @@ namespace CS2Prototype.UI
             var metrics = m.Metrics;
             movementStatus.text = m.Status + $"\n{metrics.Elapsed:F2}s · {metrics.Distance:F2} m · pico {metrics.PeakSpeed:F2} m/s";
             live.text = dead ? "TREINO · VOCÊ MORREU\nF8 / REINICIAR para recuperar" :
+                owner.Workspace == PracticeTrainingWorkspace.Spray ? "SPRAY · " + PracticeSprayObserver.Live :
                 owner.Workspace == PracticeTrainingWorkspace.Utilities ? "UTILITÁRIOS · " + u.Status :
                 owner.Workspace == PracticeTrainingWorkspace.Movement ? drillName + "\n" + m.Status :
                 "PRÁTICA OFFLINE\nF6 modo · F7 dificuldade · F8 reiniciar\nF9 controles / mapas / dois treinos";

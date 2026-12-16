@@ -9,6 +9,11 @@ namespace CS2Prototype.Core
 {
     public sealed class UtilityTrainingController : MonoBehaviour
     {
+        private readonly PracticePair recent = new PracticePair();
+        private UtilityTrainingRecord comparisonContext;
+        internal string Comparison => recent.Label;
+        internal void ResetComparison() { comparisonContext = null; recent.Reset(); }
+
         private GameManager game;
         private PlayerMovement pawn;
         private GrenadeThrowController thrower;
@@ -118,6 +123,20 @@ namespace CS2Prototype.Core
             record.points = points.ToArray(); record.burst = local;
             record.flightSeconds = (float)(Time.timeAsDouble - launchedAt);
             completed = supportedPose && UtilityTrainingLibrary.Valid(record);
+            if (completed)
+            {
+                if (comparisonContext == null || comparisonContext.mapId != record.mapId ||
+                    comparisonContext.utility != record.utility || comparisonContext.intensity != record.intensity ||
+                    comparisonContext.hasTarget != record.hasTarget ||
+                    (comparisonContext.origin - record.origin).sqrMagnitude > .0625f ||
+                    record.hasTarget && (comparisonContext.target - record.target).sqrMagnitude > .0001f)
+                    recent.Reset();
+                comparisonContext = record;
+                recent.Record(record.hasTarget
+                    ? $"{record.flightSeconds:F2}s de voo · {Vector3.Distance(record.burst, record.target):F2} m do alvo"
+                    : $"{record.flightSeconds:F2}s de voo · sem alvo");
+            }
+
             string goal = record.hasTarget ? $" · alvo a {Vector3.Distance(local, record.target):F2} m" +
                 (Vector3.Distance(local, record.target) <= 2.5f ? " (objetivo atingido)" : " (tente ajustar)") : " · marque um alvo para avaliar distância";
             Status = $"Detonação observada em {record.flightSeconds:F2}s · {points.Count} pontos" + goal +

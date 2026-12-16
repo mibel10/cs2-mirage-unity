@@ -944,6 +944,8 @@ namespace CS2Prototype.Weapons
                 Ray ray = new Ray(playerCamera.transform.position, shotDir);
                 if (pellet == 0)
                 {
+                    if (pelletCount == 1 && PracticeSprayObserver.Armed)
+                        PracticeSprayObserver.Observe((int)def.id, def.displayName, ray.direction, Time.timeAsDouble);
                     var smokeNetwork = OnlineMultiplayerManager.Instance;
                     if (smokeNetwork != null && smokeNetwork.IsOnlineActive)
                     {

@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace CS2Prototype.Core
 {
-    public enum PracticeTrainingWorkspace { Classic, Utilities, Movement, Retakes }
+    public enum PracticeTrainingWorkspace { Classic, Utilities, Movement, Retakes, Spray }
 
     /// <summary>Installed by GameManager. Owns only practice UI/input and the two offline training observers.</summary>
     [DefaultExecutionOrder(100)]
@@ -25,6 +25,22 @@ namespace CS2Prototype.Core
         public MovementTrainingController Movement { get; private set; }
         public GameManager Game => game;
         public bool ActionsAllowed => entered && game != null && game.CanUsePracticeTools;
+        internal bool CanRecordSpray => entered && !PanelOpen && Workspace == PracticeTrainingWorkspace.Spray &&
+            game != null && game.CanSamplePractice && health != null && !health.IsDead;
+        internal void ShowSprayStatus(string status) => Notice = status;
+
+        public void StartSprayAttempt()
+        {
+            if (!ActionsAllowed || Workspace != PracticeTrainingWorkspace.Spray) return;
+            RunInWorld(() =>
+            {
+                if (health != null && health.IsDead && !game.TryResetPracticePlayer())
+                { Notice = "Spawn bloqueado; escolha outro mapa."; return; }
+                PracticeSprayObserver.Begin(this, Time.timeAsDouble);
+                Notice = "Use a mesma arma durante 10 disparos. F8 reinicia a tentativa.";
+            });
+        }
+
         public string Notice { get; private set; } = "F9 abre os controles. F8 reinicia a tentativa. F10 inicia o Retake (pós-plant).";
 
         public void Bind(GameManager owner, PlayerMovement player, HealthSystem vitality, GrenadeThrowController thrower)
@@ -39,6 +55,8 @@ namespace CS2Prototype.Core
         public void Enter()
         {
             if (game == null || !game.IsOfflinePractice) return;
+            PracticeSprayObserver.Stop(this, clearHistory: true);
+            Utilities?.ResetComparison();
             entered = true; PanelOpen = false; Workspace = PracticeTrainingWorkspace.Classic;
             pendingWorldAction = null;
             Utilities.Activate(false); Movement.Activate(false); Movement.MapChanged();
@@ -55,6 +73,8 @@ namespace CS2Prototype.Core
 
         public void Exit()
         {
+            PracticeSprayObserver.Stop(this, clearHistory: true);
+            Utilities?.ResetComparison();
             bool ownedInput = entered && PanelOpen;
             entered = false; PanelOpen = false; pendingWorldAction = null;
             if (game != null) game.StopRetakes();
@@ -70,6 +90,7 @@ namespace CS2Prototype.Core
             if (open)
             {
                 pendingWorldAction = null;
+                PracticeSprayObserver.Stop(this);
                 Movement.Cancel("Painel aberto");
             }
             game.SetPracticeInputBlocked(open);
@@ -87,8 +108,9 @@ namespace CS2Prototype.Core
 
         public void ChooseWorkspace(PracticeTrainingWorkspace workspace)
         {
-            if (!ActionsAllowed || (int)workspace < 0 || workspace > PracticeTrainingWorkspace.Retakes) return;
+            if (!ActionsAllowed || (int)workspace < 0 || workspace > PracticeTrainingWorkspace.Spray) return;
             pendingWorldAction = null;
+            PracticeSprayObserver.Stop(this);
             game.StopClassicPractice();
             game.ClearPracticeUtilities();
             if (Workspace == PracticeTrainingWorkspace.Retakes && workspace != Workspace) game.StopRetakes();
@@ -106,6 +128,8 @@ namespace CS2Prototype.Core
                 if (!PanelOpen) RunInWorld(TryStartRetakeNow);
                 Notice = "RETAKE pós-plant: você + aliado CT vs T no bombsite, C4 plantada. F7 dificuldade, F8/F10 retry instantâneo.";
             }
+            else if (workspace == PracticeTrainingWorkspace.Spray)
+                Notice = "Inicie o treino e compare duas sequências de 10 disparos com a mesma arma.";
             else Notice = workspace == PracticeTrainingWorkspace.Utilities
                 ? "Aponte no mundo e marque um alvo. O traço azul vem do projétil real; o dourado é um registro salvo."
                 : "Marque os pontos nas suas posições reais. Abra o painel para escolher exercício; INICIAR fecha o painel.";
@@ -131,6 +155,8 @@ namespace CS2Prototype.Core
             if (game == null || !game.IsOfflinePractice) return;
             pendingWorldAction = null;
             game.StopRetakes();
+            PracticeSprayObserver.Stop(this, clearHistory: true);
+            Utilities?.ResetComparison();
             Utilities?.ClearObservation(); Movement?.MapChanged();
         }
 
@@ -153,6 +179,7 @@ namespace CS2Prototype.Core
                     arena != null ? arena.Difficulty : 1);
             }
             else if (Workspace == PracticeTrainingWorkspace.Retakes) RetryRetake();
+            else if (Workspace == PracticeTrainingWorkspace.Spray) StartSprayAttempt();
             else if (Workspace == PracticeTrainingWorkspace.Movement && Movement.HasStart) Movement.Restart();
             else
             {
@@ -222,6 +249,7 @@ namespace CS2Prototype.Core
         {
             if (!entered || game == null || !game.IsOfflinePractice) return;
             pendingWorldAction = null;
+            PracticeSprayObserver.Stop(this);
             Movement.Cancel("Morte");
             Utilities.ClearObservation();
             Notice = Workspace == PracticeTrainingWorkspace.Retakes ?
@@ -236,6 +264,7 @@ namespace CS2Prototype.Core
             if (!game.CanUsePracticeTools)
             {
                 pendingWorldAction = null;
+                PracticeSprayObserver.Stop(this);
                 panel?.Show(false, false);
                 return;
             }
@@ -268,6 +297,8 @@ namespace CS2Prototype.Core
                 // Buy/pause controllers may have changed input after our Update; our own modal retains ownership.
                 game.SetPracticeInputBlocked(true);
             }
+            if (CanRecordSpray) PracticeSprayObserver.Tick(this, Time.timeAsDouble);
+            else PracticeSprayObserver.Stop(this);
             panel?.Refresh(Notice, health != null && health.IsDead);
         }
 
