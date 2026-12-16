@@ -326,6 +326,7 @@ namespace CS2Prototype.Multiplayer
                 avatar.gameObject.SetActive(value.connected);
             }
             if (_roomGameplayReady) RoomGame?.ApplyCustomRoomActor(value);
+            if (value.peer == LocalPeerId) TryFinishOpenRoomResume();
             RoomChanged?.Invoke();
         }
 
@@ -372,6 +373,7 @@ namespace CS2Prototype.Multiplayer
                     if (_roomSession != null && _roomSession != p[2] || revision < _rulesRevision) return true;
                     _roomSession = p[2]; _roomRules = rules; _rulesRevision = revision; CurrentMapId = rules.map;
                     if (_roomGameplayReady) RoomGame?.ApplyCustomRoomRules(rules);
+                    else if (_openRoundSyncDeadline > 0 && RoomGame != null) NotifyRoomGameplayReady();
                     RoomChanged?.Invoke();
                 }
                 else if (command == "ROOM_OFFER" && p.Length == 3 && _roomRules != null && p[2] == _roomRules.Fingerprint())
@@ -387,7 +389,7 @@ namespace CS2Prototype.Multiplayer
                     if (!ValidRoomSnapshot(state) || _roomMatch != null && state.revision <= _roomMatch.revision) return true;
                     _roomMatch = state; if (_roomGameplayReady) RoomGame?.ApplyCustomRoomSnapshot(state);
                     DeliverReview();
-                    FinishOpenResumeRoundSync(); FinishProtectedResumeSync();
+                    TryFinishOpenRoomResume(); FinishProtectedResumeSync();
                     HostConfirmedMatch?.Invoke(state.Copy()); RoomChanged?.Invoke();
                 }
                 else if (command == "ROOM_SEAT" && p.Length == 3 && (p[1] == "CT" || p[1] == "T")) LocalTeam = p[1];

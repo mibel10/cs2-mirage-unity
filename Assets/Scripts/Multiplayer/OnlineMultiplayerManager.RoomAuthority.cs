@@ -677,6 +677,7 @@ namespace CS2Prototype.Multiplayer
 
         internal void ResetRoomMatchEconomy()
         {
+            ++_openMatchEpoch;
             journal.Clear();
             journalTruncated = false;
             _roomCtLoss.Reset();

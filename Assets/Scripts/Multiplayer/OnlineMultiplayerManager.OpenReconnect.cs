@@ -26,7 +26,8 @@ namespace CS2Prototype.Multiplayer
         {
             internal PeerInfo Peer;
             internal double Deadline;
-            internal int Round, Ct, T;
+            internal int Round, Ct, T, MatchEpoch, RulesRevision;
+            internal string RoomSession;
             internal GameManager.LocalRoundPhase Phase;
         }
 
@@ -35,6 +36,7 @@ namespace CS2Prototype.Multiplayer
             new Dictionary<string,OpenResumeReservation>(StringComparer.Ordinal);
         private OpenGuestTicket _openGuestTicket, _openRetryTicket, _openPresentedTicket;
         private double _openRoundSyncDeadline;
+        private int _openMatchEpoch;
         internal bool HoldsOpenClientForReconnect => _openRetryTicket != null || _openPresentedTicket != null || _openRoundSyncDeadline > 0d;
         internal bool HasVerifiedOpenRoundReservation => _openRoundSyncDeadline > 0d;
 
@@ -73,12 +75,13 @@ namespace CS2Prototype.Multiplayer
                 return false;
             var game = FindFirstObjectByType<GameManager>();
             if (game == null || !game.IsOnlineMatch || game.RoundNumber <= 0 ||
-                !(game.CurrentRoundPhase is GameManager.LocalRoundPhase.Live or GameManager.LocalRoundPhase.BuyFreeze))
+                !(HasRoomRuntime ? OpenRoomRoundInProgress() : game.CurrentRoundPhase is GameManager.LocalRoundPhase.Live or GameManager.LocalRoundPhase.BuyFreeze))
                 return false;
             _openReservations[credential] = new OpenResumeReservation
             {
                 Peer = peer, Deadline = Time.realtimeSinceStartupAsDouble + OpenReservationSeconds,
-                Round = game.RoundNumber, Ct = game.CtScore, T = game.TScore, Phase = game.CurrentRoundPhase
+                Round = game.RoundNumber, Ct = game.CtScore, T = game.TScore, Phase = game.CurrentRoundPhase,
+                RoomSession = HasRoomRuntime ? _roomSession : null, MatchEpoch = _openMatchEpoch, RulesRevision = _rulesRevision
             };
             // Keep the authoritative roster identity reserved but remove the
             // disconnected object from play. Do not freeze the open match.
@@ -96,15 +99,32 @@ namespace CS2Prototype.Multiplayer
                 return false;
             }
             var game = FindFirstObjectByType<GameManager>();
-            if (reserved.Deadline <= Time.realtimeSinceStartupAsDouble || game == null || !game.IsOnlineMatch ||
-                reserved.Round != game.RoundNumber || reserved.Ct != game.CtScore || reserved.T != game.TScore ||
-                reserved.Phase != game.CurrentRoundPhase)
+            bool hasGame = game != null && game.IsOnlineMatch;
+            _roomActors.TryGetValue(reserved.Peer.peerId, out var actor);
+            bool room = reserved.RoomSession != null;
+            double now = Time.realtimeSinceStartupAsDouble;
+            bool valid = hasGame && (room
+                ? OpenRoomResumeWindow(now, reserved.Deadline, reserved.RoomSession == _roomSession && HasRoomRuntime,
+                    reserved.MatchEpoch == _openMatchEpoch && reserved.RulesRevision == _rulesRevision,
+                    OpenRoomRoundInProgress(), reserved.Round, game.RoundNumber, actor != null && !actor.State.connected)
+                : !HasRoomRuntime && now < reserved.Deadline && reserved.Round == game.RoundNumber &&
+                    reserved.Ct == game.CtScore && reserved.T == game.TScore && reserved.Phase == game.CurrentRoundPhase);
+            if (!valid)
             {
                 SetRoomPeerConnected(reserved.Peer.peerId, false, remove: true);
                 SendReliableToEndpoint(sender, "REJECT|A rodada mudou durante a reconexão. Entre novamente.");
                 return false;
             }
 
+            if (room)
+            {
+                reserved.Peer.team = actor.State.team;
+                if (actor.State.round != game.RoundNumber)
+                {
+                    actor.State.round = game.RoundNumber;
+                    actor.State.health = 0f;
+                }
+            }
             // Bound repeated holding by the same admitted peer.
             reserved.Peer.openResumeUsed = true;
             if (!AdmitPeer(sender, reserved.Peer.name, reserved.Peer.team, openTicket: true, reservedOpenPeer: reserved.Peer))
@@ -113,6 +133,22 @@ namespace CS2Prototype.Multiplayer
                 return false;
             }
             return true;
+        }
+
+        private bool OpenRoomRoundInProgress() => _roomMatch != null &&
+            _roomMatch.phase is RoomMatchPhase.Freeze or RoomMatchPhase.Live or RoomMatchPhase.PostRound;
+
+        internal static bool OpenRoomResumeWindow(double now, double until, bool sameRoom, bool sameMatch,
+            bool playingRound, int beforeRound, int round, bool reservedActor) =>
+            now < until && sameRoom && sameMatch && playingRound && reservedActor &&
+            beforeRound > 0 && round >= beforeRound && round - beforeRound <= 1;
+
+        private void TryFinishOpenRoomResume()
+        {
+            if (_openRoundSyncDeadline <= 0 || !_roomGameplayReady || _roomMatch == null ||
+                !_roomViews.TryGetValue(LocalPeerId, out var local) || !local.connected || !local.loaded ||
+                local.round != _roomMatch.round) return;
+            FinishOpenResumeRoundSync();
         }
 
         private bool ReadOpenWelcome(string[] fields)
