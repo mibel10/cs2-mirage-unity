@@ -7,7 +7,7 @@ namespace CS2Prototype.UI
     /// <summary>
     /// Multi-touch safe right-side camera aim pad (tracks its own pointerId so simultaneous thumb touches never cause view jumps).
     /// </summary>
-    public class TouchLookPad : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IPointerCancelHandler
+    public class TouchLookPad : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
     {
         private int _activePointerId = -1;
 

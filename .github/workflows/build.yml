@@ -94,7 +94,13 @@ jobs:
         run: |
           case "$PLATFORM" in
             Android) echo "path=Builds/Android/CS2Tactical.apk" >> "$GITHUB_OUTPUT" ;;
-            Windows) echo "path=Builds/Windows" >> "$GITHUB_OUTPUT" ;;
+            Windows)
+              test -s Builds/Windows/CS2Tactical.exe
+              test -s Builds/Windows/CS2Tactical_Data/Managed/Assembly-CSharp.dll
+              test -d Builds/Windows/MonoBleedingEdge
+              test ! -e Builds/Windows/GameAssembly.dll
+              echo "path=Builds/Windows" >> "$GITHUB_OUTPUT"
+              ;;
             Xbox)    echo "path=Builds/XboxOne_UWP/AppPackagesAppx" >> "$GITHUB_OUTPUT" ;;
             Linux)
               tar -czf Builds/CS2Tactical-Linux.tar.gz -C Builds/Linux .

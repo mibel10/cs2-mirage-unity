@@ -2562,6 +2562,9 @@ public static class AutoSceneBuilder
 
         if (!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64))
             throw new System.Exception("SwitchActiveBuildTarget failed for StandaloneWindows64 (build module not installed?).");
+        PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
+        if (PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone) != ScriptingImplementation.Mono2x)
+            throw new System.InvalidOperationException("Windows x64 requer o backend Mono.");
         PlayerSettings.productName = "CS2 Tactical";
         PlayerSettings.companyName = "CS2Prototype";
 
