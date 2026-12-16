@@ -18,7 +18,20 @@ namespace CS2Prototype.Core
         public float DefuseProgress { get; private set; }
         public bool IsDefusing { get; private set; }
         public bool IsFinished { get; private set; }
-        internal bool IsPausedForReconnect { get; set; }
+        private bool _pausedForReconnect;
+        private double _fuseDeadline, _pausedAt;
+        internal bool IsPausedForReconnect
+        {
+            get => _pausedForReconnect;
+            set
+            {
+                if (value == _pausedForReconnect) return;
+                double now = Time.timeAsDouble;
+                if (value) _pausedAt = now;
+                else _fuseDeadline += Math.Max(0d, now - _pausedAt);
+                _pausedForReconnect = value;
+            }
+        }
 
         public event Action OnExploded;
         public event Action OnDefused;
@@ -60,6 +73,7 @@ namespace CS2Prototype.Core
             bomb.isAuthoritative = authoritative;
             if (initialRemaining >= 0f && float.IsFinite(initialRemaining))
                 bomb.TimeRemaining = Mathf.Clamp(initialRemaining, 0f, bomb.fuseDuration);
+            bomb._fuseDeadline = Time.timeAsDouble + bomb.TimeRemaining;
             bomb._bodyMat = bodyMat;
             bomb._ledRenderer = led.GetComponent<Renderer>();
             bomb._ledMat = new Material(shader);
@@ -96,6 +110,7 @@ namespace CS2Prototype.Core
         {
             _audio = FindFirstObjectByType<ProceduralAudio>();
             TimeRemaining = fuseDuration;
+            _fuseDeadline = Time.timeAsDouble + TimeRemaining;
             _bipController = new C4BipController { isLastTenSeconds = true };
         }
 
@@ -103,7 +118,9 @@ namespace CS2Prototype.Core
         {
             if (IsFinished || IsPausedForReconnect) return;
 
-            TimeRemaining = Mathf.Max(0f, TimeRemaining - Time.deltaTime);
+            TimeRemaining = isAuthoritative
+                ? (float)Math.Max(0d, _fuseDeadline - Time.timeAsDouble)
+                : Mathf.Max(0f, TimeRemaining - Time.deltaTime);
             if (TimeRemaining <= 0f)
             {
                 if (isAuthoritative)
@@ -142,7 +159,8 @@ namespace CS2Prototype.Core
 
         public void UpdateDefuse(bool holdingDefuseKey, float dt, int defuserToken = 0)
         {
-            if (IsFinished || !isAuthoritative || IsPausedForReconnect || !BombInteractionRules.Finite(dt) || dt < 0) return;
+            if (IsFinished || !isAuthoritative || IsPausedForReconnect || Time.timeAsDouble >= _fuseDeadline ||
+                !BombInteractionRules.Finite(dt) || dt < 0) return;
             if(IsDefusing && _defuserToken != defuserToken)return;
             if(holdingDefuseKey)_defuserToken=defuserToken;
 
@@ -181,7 +199,7 @@ namespace CS2Prototype.Core
 
         internal void SetAuthoritativeDefuse(float progress,bool holding)
         {
-            if(!isAuthoritative||IsFinished||IsPausedForReconnect||TimeRemaining<=0)return;
+            if (!isAuthoritative || IsFinished || IsPausedForReconnect || Time.timeAsDouble >= _fuseDeadline) return;
             ApplyDefusePresentation(progress,holding);
             if(holding&&DefuseProgress>=1)
             {

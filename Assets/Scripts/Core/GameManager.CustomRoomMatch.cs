@@ -211,7 +211,8 @@ namespace CS2Prototype.Core
                     if (!planted) _customMatch.roundRemaining = Mathf.Max(0, _customMatch.roundRemaining - dt);
                     _roundTimer = _customMatch.roundRemaining;
                     TickHostOnlineC4(_customNetwork);
-                    TickHostObjectiveHolds();
+                    if (planted || _roundTimer > 0f)
+                        TickHostObjectiveHolds();
                     // A hold may have just planted/resolved this tick; do not reuse the stale flag.
                     planted = _plantedBomb != null && !_plantedBomb.IsFinished;
                     _customNetwork.CountRoomAlive(out int ct, out int t);
