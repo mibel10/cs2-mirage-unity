@@ -139,7 +139,8 @@ namespace CS2Prototype.UI.UGS
                 UpdateTimeLabels();
                 if (searchTimeoutSeconds > 0f && _searchElapsedSeconds >= searchTimeoutSeconds)
                 {
-                    SetFailed("Matchmaking timed out. Please try again.");
+                    SetFailed("Tempo de busca esgotado. Tente novamente.");
+                    QueueCancelRequested?.Invoke(GetSelectedQueueId());
                 }
             }
             else if (_state == SearchState.Connecting)
@@ -266,8 +267,7 @@ namespace CS2Prototype.UI.UGS
             _connectingElapsedSeconds = 0f;
             _matchFoundTimer = 0f;
             _matchFoundAutoHidden = false;
-            if (_estimatedWaitSeconds < 0f)
-                _estimatedWaitSeconds = 30f;
+            _estimatedWaitSeconds = -1f;
 
             RefreshStateUI();
             SearchStateChanged?.Invoke(_state);

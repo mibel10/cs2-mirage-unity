@@ -39,6 +39,7 @@ namespace CS2Prototype.Network.UGS.Sessions
 
         private CancellationTokenSource _pollCts;
         private bool _pollLoopRunning;
+        private bool _ticketCreationRunning;
         private int _joinGeneration;
         private readonly Dictionary<string, string> _sessionCodesById = new Dictionary<string, string>(StringComparer.Ordinal);
         private UgsMatchmakerAssignment _pendingAssignment;
@@ -272,11 +273,21 @@ namespace CS2Prototype.Network.UGS.Sessions
                 matchmakingPanelController?.SetFailed("No modo EAC, use uma sala protegida por código Relay.");
                 return;
             }
-            if (_pollLoopRunning || _pendingAssignment != null || _matchmakerService.HasActiveTicket) return;
+            if (_pollCts != null || _pollLoopRunning || _pendingAssignment != null || _matchmakerService.HasActiveTicket) return;
+            if (_ticketCreationRunning)
+            {
+                matchmakingPanelController?.SetFailed("Encerrando a tentativa anterior. Tente novamente em instantes.");
+                return;
+            }
+            if (!UgsQueueCatalog.TryGet(string.IsNullOrWhiteSpace(queueId) ? UgsQueueIds.Competitive5v5 : queueId, out var queue))
+            {
+                matchmakingPanelController?.SetFailed("Esta fila não está disponível.");
+                return;
+            }
             int epoch = ++_searchEpoch;
             _pollCts = new CancellationTokenSource();
             var token = _pollCts.Token;
-            _activeQueueId = string.IsNullOrWhiteSpace(queueId) ? UgsQueueIds.Competitive5v5 : queueId.Trim();
+            _activeQueueId = queue.QueueId;
 
             if (!UgsBootstrap.IsInitialized)
                 await UgsBootstrap.InitializeAsync();
@@ -298,26 +309,35 @@ namespace CS2Prototype.Network.UGS.Sessions
             var quality = await _qosService.MeasureAsync();
             if (epoch != _searchEpoch) return;
             var best = quality?.Success == true ? quality.Regions.Find(x => x.RegionId == quality.SelectedRegionId) : null;
-            if (best != null)
-                matchmakingPanelController?.SetStatusMessage($"Busca aberta • Relay {best.RegionId}: {best.AverageLatencyMs} ms medidos");
-            else
-                matchmakingPanelController?.SetStatusMessage("Busca aberta • latência de região indisponível");
-            matchmakingBridge?.StartMatchmaking("CT", "mirage");
-            UgsMatchmakerTicketResult ticket = await _matchmakerService.CreateTicketAsync(_activeQueueId, _authService.PlayerId, attributes);
-            if (epoch != _searchEpoch)
+            if (maxPing >= 0 && quality?.Success == true && quality.Regions.Exists(x => x.AverageLatencyMs >= 0) && best == null)
             {
-                if (ticket?.Success == true) await _matchmakerService.CancelTicketAsync(ticket.TicketId);
+                matchmakingPanelController?.SetFailed($"Nenhuma região medida atende ao limite de {maxPing} ms.");
+                CancelPolling();
                 return;
             }
+            matchmakingPanelController?.SetStatusMessage($"Enviando pedido para {queue.DisplayName}…");
+            _ticketCreationRunning = true;
+            UgsMatchmakerTicketResult ticket;
+            try
+            {
+                ticket = await _matchmakerService.CreateTicketAsync(queue.QueueId, _authService.PlayerId, attributes);
+                if (epoch != _searchEpoch)
+                {
+                    if (ticket?.Success == true) await _matchmakerService.CancelTicketAsync(ticket.TicketId);
+                    return;
+                }
+            }
+            finally { _ticketCreationRunning = false; }
             if (ticket == null || !ticket.Success)
             {
                 const string error = "Não foi possível iniciar a busca. Confira a conexão e a disponibilidade da fila.";
                 matchmakingPanelController?.SetFailed(error);
-                matchmakingBridge?.CancelMatchmaking(error);
                 CancelPolling();
                 return;
             }
-
+            string qualityLabel = best != null ? $"QoS: {best.RegionId}, {best.AverageLatencyMs} ms medidos" : "latência de região indisponível";
+            matchmakingPanelController?.SetSearching($"{queue.DisplayName} • na fila • {qualityLabel}");
+            matchmakingBridge?.StartMatchmaking("CT", queue.MapPool.Count > 0 ? queue.MapPool[0] : "mirage");
             _ = PollTicketLoopAsync(ticket.TicketId, token);
         }
 
@@ -358,6 +378,7 @@ namespace CS2Prototype.Network.UGS.Sessions
                         matchmakingPanelController?.SetFailed(message);
                         matchmakingBridge?.CancelMatchmaking(message);
                         CancelPolling();
+                        await _matchmakerService.CancelTicketAsync(ticketId);
                         break;
                     }
 
