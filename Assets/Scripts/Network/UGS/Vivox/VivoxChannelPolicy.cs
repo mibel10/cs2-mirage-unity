@@ -113,7 +113,7 @@ namespace CS2Prototype.Network.UGS.Vivox
                 return string.Empty;
 
             using var sha = SHA256.Create();
-            string hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(roomId.Trim().ToUpperInvariant()))).Replace("-", "");
+            string hash = System.BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(roomId.Trim().ToUpperInvariant()))).Replace("-", "");
             return $"mirage_open_{hash.Substring(0, 24)}_{suffix.Trim().ToLowerInvariant()}";
         }
 

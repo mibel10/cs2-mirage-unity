@@ -287,7 +287,7 @@ namespace CS2Prototype.Network.UGS.Auth
                     }
 
                     // Never blind-success on an anonymous session: link the credentials to it.
-                    await auth.LinkWithUsernamePasswordAsync(username.Trim(), password);
+                    await auth.AddUsernamePasswordAsync(username.Trim(), password);
                     Debug.Log("[UgsAuthService] Linked username/password to the anonymous account.");
                     SignedIn?.Invoke();
                     return true;
