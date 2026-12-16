@@ -1,4 +1,5 @@
 using System;
+using CS2Prototype.Audio;
 using CS2Prototype.Combat;
 using CS2Prototype.Multiplayer;
 using CS2Prototype.Weapons;
@@ -275,7 +276,14 @@ namespace CS2Prototype.Core
                 receipt.map != _customNetwork.CurrentMapId || receipt.round != RoundNumber) return;
             _customReview?.BindHostSession(_customNetwork.RoomSessionId, _customNetwork.LocalPeerId, _customNetwork.CurrentMapId);
             if (receipt.sourcePeer == _customNetwork.LocalPeerId)
+            {
                 MirageOnlineDamageRecap.Report(receipt.healthRemoved, receipt.round);
+                if (receipt.targetPeer != receipt.sourcePeer && (receipt.healthRemoved > 0f || receipt.armorRemoved > 0f))
+                {
+                    _hud?.TriggerHitMarker(receipt.headshot, receipt.lethal);
+                    _audio?.PlaySound(receipt.headshot ? SoundType.HeadshotDink : SoundType.BodyHit, .8f);
+                }
+            }
         }
 
         internal void CustomRoomBombPlanted(Vector3 position, string site, int peer)

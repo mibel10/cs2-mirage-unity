@@ -851,6 +851,11 @@ namespace CS2Prototype.Weapons
                 weaponHolder.localPosition = _holderBasePos + new Vector3(-0.08f, -0.02f, 0.16f);
             }
 
+            if (OnlineMultiplayerManager.Instance is { HasRoomRuntime: true } room)
+            {
+                room.SubmitRoomMeleeIntent(heavyStab);
+                return;
+            }
             Ray ray = new Ray(playerCamera.transform.position, AimRotation * Vector3.forward);
             if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox, out RemoteHitbox remoteHitbox))
             {
@@ -932,6 +937,7 @@ namespace CS2Prototype.Weapons
             // the 12-slot tracer pool per trigger. Cadence and recoil below remain
             // once per trigger.
             int pelletCount = Mathf.Max(1, def.pelletCount);
+            bool roomAuthoritative = OnlineMultiplayerManager.Instance?.HasRoomRuntime == true;
             for (int pellet = 0; pellet < pelletCount; pellet++)
             {
                 Vector3 shotDir = CalculateSpreadDirection(AimRotation, totalSpreadDeg, sprayAngle);
@@ -963,19 +969,19 @@ namespace CS2Prototype.Weapons
                     // Real entry->exit thickness (m) when measurable; Ballistics'
                     // capacity is the max meters this penetration ratio can punch
                     // through (PenetrationCostPerMeter per meter), so gate on it.
-                    float wallThicknessMeters = wallHit ? MeasureWallThickness(ray, hit) : 0f;
+                    float wallThicknessMeters = !roomAuthoritative && wallHit ? MeasureWallThickness(ray, hit) : 0f;
 
-                    if (wallHit && Ballistics.PenetrationCapacityMeters(def.armorPenetration) > wallThicknessMeters)
+                    if (!roomAuthoritative && wallHit && Ballistics.PenetrationCapacityMeters(def.armorPenetration) > wallThicknessMeters)
                     {
                         tracerEnd = ApplyWallbang(def, ray, hit, wallThicknessMeters, effectiveBaseDmg, shotFlags);
                     }
-                    else if (hitbox != null)
+                    else if (!roomAuthoritative && hitbox != null)
                     {
                         KillFlags hitFlags = shotFlags | (hitbox.isHead ? KillFlags.Headshot : KillFlags.None);
                         if (IsPointInsideSmoke(hit.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
                         ConfirmLocalImpact(hitbox, hit, effectiveBaseDmg, def, hitFlags, def.armorPenetration, .8f);
                     }
-                    else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
+                    else if (!roomAuthoritative && remoteHitbox != null && remoteHitbox.ownerAvatar != null)
                     {
                         OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
                         if (net != null && remoteHitbox.ownerAvatar.team != net.LocalTeam)
@@ -994,7 +1000,7 @@ namespace CS2Prototype.Weapons
                             _hud?.TriggerHitMarker(remoteHitbox.isHead);
                         }
                     }
-                    else
+                    else if (hitbox == null && remoteHitbox == null)
                     {
                         BreakableGlass glass = hit.collider != null ? hit.collider.GetComponent<BreakableGlass>() : null;
                         if (glass == null && hit.collider != null) glass = hit.collider.GetComponentInParent<BreakableGlass>();

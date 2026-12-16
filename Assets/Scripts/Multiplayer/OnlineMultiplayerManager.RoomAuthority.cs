@@ -477,7 +477,7 @@ namespace CS2Prototype.Multiplayer
             PublishActor(actor); return true;
         }
 
-        private void SubmitRoomMeleeIntent(bool heavy)
+        internal void SubmitRoomMeleeIntent(bool heavy)
         {
             if (_playerMovement == null || !RoomRuntimeWeaponAdapter.TryActive(_playerMovement.GetComponent<WeaponController>(), out var id) || id != WeaponId.Knife) return;
             SubmitRoomShotIntent(true, heavy);
