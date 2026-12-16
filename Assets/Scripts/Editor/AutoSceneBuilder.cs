@@ -690,9 +690,9 @@ public static class AutoSceneBuilder
 
         // B Apartments (Elevated Y = 2.6m)
         CreateBox("BApps_Floor", new Vector3(-33f, 2.4f, 18f), new Vector3(10f, 0.4f, 18f), matWall, parent);
-        CreateBox("BApps_EastWall", new Vector3(-28f, 4.5f, 18f), new Vector3(1f, 4.2f, 18f), matWall, parent);
+        CreateBox("BApps_EastWall", new Vector3(-28f, 4.5f, 15.75f), new Vector3(1f, 4.2f, 13.5f), matWall, parent);
         CreateBox("BApps_BalconyLedge", new Vector3(-33f, 3.0f, 9.2f), new Vector3(10f, 0.8f, 0.6f), matTrim, parent);
-        CreateRamp("BApps_TRamp", new Vector3(-23f, 1.3f, 25f), new Vector3(11f, 0.4f, 5f), Quaternion.Euler(0f, 0f, 14f), matTrim, parent);
+        CreateRamp("BApps_TRamp", new Vector3(-23f, 1.1f, 25f), new Vector3(11f, 0.4f, 5f), Quaternion.Euler(0f, 0f, -14f), matTrim, parent);
 
         // B Site Cover: Van, Pillar, Default Boxes, Bench
         CreateBox("Trim_BSite", new Vector3(-28f, 0.02f, -4f), new Vector3(14f, 0.04f, 16f), matTrim, parent);
