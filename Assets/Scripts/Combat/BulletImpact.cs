@@ -158,7 +158,7 @@ namespace CS2Prototype.Combat
             var renderer = collider.GetComponent<Renderer>();
             var visual = renderer != null ? renderer.sharedMaterial : null;
             string name = collider.name, material = visual != null ? visual.name : "";
-            if (Matches(name,"glass","vidro","window","janela") || Matches(material,"glass","vidro")) return Surface.Glass;
+            if (Matches(name,"glass","vidro","window","janela") || Matches(material,"glass","vidro","window")) return Surface.Glass;
             if (Matches(name,"sand","dirt","soil","areia","terra","mud") || Matches(material,"sand","dirt","soil","areia")) return Surface.Sand;
             if (Matches(name,"metal","steel","aco","trilho","grade","container") || Matches(material,"metal","steel","aco","iron")) return Surface.Metal;
             if (Matches(name,"wood","crate","plank","madeira","caixote") || Matches(material,"wood","timber","madeira")) return Surface.Wood;

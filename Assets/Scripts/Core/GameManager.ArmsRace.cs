@@ -32,7 +32,6 @@ namespace CS2Prototype.Core
             ActiveModeRules = GameModeRules.ForMode(GameMode.ArmsRace);
             _armsRaceLevel = 0;
             _roundActive = true;
-            CurrentRoundPhase = LocalRoundPhase.Live;
             _matchSessionRunning = true;
             _playerTeam = "CT";
             _hud?.ShowWarningToast("ARMS RACE: progrida a cada kill", new Color(1f, 0.78f, 0.28f), 3f);

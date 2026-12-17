@@ -151,7 +151,7 @@ namespace CS2Prototype.Audio
                 SoundType.HeadshotDink => CreateDinkClip("SFX_HeadshotDink"),
                 SoundType.BodyHit => CreateToneClip("SFX_BodyHit", 0.08f, 110f, 60f, 0.4f, true),
                 SoundType.DryFire => CreateToneClip("SFX_DryFire", 0.04f, 950f, 600f, 0.25f, true),
-                SoundType.BulletWhiz => CreateNoiseClip("SFX_BulletWhiz", 0.09f, 0.55f, 0.018f),
+                SoundType.BulletWhiz => CreateToneClip("SFX_BulletWhiz", 0.09f, 2200f, 900f, 0.35f, true),
                 SoundType.LowAmmoClick => CreateToneClip("SFX_LowAmmo", 0.035f, 1400f, 900f, 0.18f, true),
                 SoundType.Reload => CreateToneClip("SFX_Reload", 0.14f, 420f, 640f, 0.22f, false),
                 SoundType.BuySuccess => CreateToneClip("SFX_Buy", 0.12f, 587.33f, 880f, 0.25f, false),

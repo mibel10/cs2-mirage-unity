@@ -397,12 +397,12 @@ namespace CS2Prototype.Combat
                 smoke.SetHole(1, position, Vector3.zero, 3.8f, 1.8f);
                 if (sqr < 10f)
                 {
-                    float remaining = (smoke.start + SmokeSeconds) - Time.time;
-                    if (remaining > 2.5f) smoke.start = Time.time - (SmokeSeconds - 2.5f);
+                    float remaining = (smoke.start + Duration) - Time.time;
+                    if (remaining > 2.5f) smoke.start = Time.time - (Duration - 2.5f);
                 }
                 if (sqr < 4f)
                 {
-                    smoke.start = Time.time - SmokeSeconds + 0.2f;
+                    smoke.start = Time.time - Duration + 0.2f;
                 }
             }
         }
