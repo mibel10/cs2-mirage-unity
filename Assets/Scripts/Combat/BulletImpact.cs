@@ -8,7 +8,7 @@ namespace CS2Prototype.Combat
     /// <summary>Surface-specific impressions and short-lived fragments with a bounded scene pool.</summary>
     public sealed class BulletImpact : MonoBehaviour
     {
-        private enum Surface { Concrete, Metal, Wood, Flesh }
+        private enum Surface { Concrete, Metal, Wood, Flesh, Glass, Sand }
         private const int Capacity = 56;
         private const int Pieces = 3;
         private static readonly List<BulletImpact> Pool = new List<BulletImpact>(Capacity);
@@ -60,10 +60,12 @@ namespace CS2Prototype.Combat
             if (shader == null) return false;
             scars = MakeMaterials(shader, new[] {
                 new Color32(55, 49, 45, 255), new Color32(89, 91, 98, 255),
-                new Color32(65, 37, 22, 255), new Color32(144, 41, 37, 255) }, "Mirage impact mark");
+                new Color32(65, 37, 22, 255), new Color32(144, 41, 37, 255),
+                new Color32(190, 220, 235, 180), new Color32(120, 108, 86, 255) }, "Mirage impact mark");
             flakes = MakeMaterials(shader, new[] {
                 new Color32(181, 165, 148, 255), new Color32(255, 202, 97, 255),
-                new Color32(175, 123, 76, 255), new Color32(140, 51, 49, 255) }, "Mirage impact chip");
+                new Color32(175, 123, 76, 255), new Color32(140, 51, 49, 255),
+                new Color32(220, 245, 255, 220), new Color32(210, 190, 140, 255) }, "Mirage impact chip");
             scarMesh = Fan("Chipped surface outline", 11, false);
             splinterMesh = Fan("Split fiber outline", 4, true);
             chipMesh = Fan("Small impact chip", 6, false);
@@ -150,16 +152,16 @@ namespace CS2Prototype.Combat
             return nearest < 0 ? null : Query[nearest].collider;
         }
 
-        private static Surface Classify(Collider collider)
+                private static Surface Classify(Collider collider)
         {
             if (collider == null) return Surface.Concrete;
             var renderer = collider.GetComponent<Renderer>();
             var visual = renderer != null ? renderer.sharedMaterial : null;
             string name = collider.name, material = visual != null ? visual.name : "";
-            if (Matches(name,"metal","steel","aço","trilho","grade","container","contêiner") ||
-                Matches(material,"metal","steel","aço","iron")) return Surface.Metal;
-            if (Matches(name,"wood","crate","plank","madeira","caixote") ||
-                Matches(material,"wood","timber","madeira")) return Surface.Wood;
+            if (Matches(name,"glass","vidro","window","janela") || Matches(material,"glass","vidro")) return Surface.Glass;
+            if (Matches(name,"sand","dirt","soil","areia","terra","mud") || Matches(material,"sand","dirt","soil","areia")) return Surface.Sand;
+            if (Matches(name,"metal","steel","aco","trilho","grade","container") || Matches(material,"metal","steel","aco","iron")) return Surface.Metal;
+            if (Matches(name,"wood","crate","plank","madeira","caixote") || Matches(material,"wood","timber","madeira")) return Surface.Wood;
             return Surface.Concrete;
         }
 
@@ -203,9 +205,9 @@ namespace CS2Prototype.Combat
             Vector3 up=Mathf.Abs(normal.y)>.92f?Vector3.right:Vector3.up;
             fixedRotation=Quaternion.LookRotation(-normal,up);
             begin=Time.time;
-            fragmentLife=type==Surface.Metal?.145f:type==Surface.Wood?.26f:.21f;
-            markLife=type==Surface.Flesh?.24f:7f;
-            markSize=type==Surface.Metal?.076f:type==Surface.Wood?.105f:.092f;
+            fragmentLife = type == Surface.Metal ? .145f : type == Surface.Wood ? .26f : type == Surface.Glass ? .18f : type == Surface.Sand ? .12f : .21f;
+            markLife = type == Surface.Flesh ? .24f : type == Surface.Sand ? 4.5f : 7f;
+            markSize = type == Surface.Metal ? .076f : type == Surface.Wood ? .105f : type == Surface.Glass ? .07f : type == Surface.Sand ? .11f : .092f;
             scar.sharedMaterial=scars[(int)type];
             scar.transform.SetPositionAndRotation(point+normal*.004f,fixedRotation);
             scar.transform.localScale=new Vector3(markSize,markSize,1f);
@@ -217,10 +219,12 @@ namespace CS2Prototype.Combat
                 piece.GetComponent<MeshRenderer>().sharedMaterial = flakes[(int)type];
                 float direction = i * 2.094395f + UnityEngine.Random.Range(-.32f,.32f);
                 Vector3 lateral=fixedRotation*new Vector3(Mathf.Cos(direction),Mathf.Sin(direction),0f);
-                velocities[i]=normal*(type==Surface.Metal?1.38f:.76f)+lateral*(.45f+i*.20f);
+                float burst = type==Surface.Metal ? 1.55f : type==Surface.Glass ? 1.1f : type==Surface.Sand ? 0.45f : .76f;
+                velocities[i]=normal*burst+lateral*(.45f+i*.20f);
                 angles[i]=fixedRotation * Quaternion.Euler(0f,0f,direction*Mathf.Rad2Deg);
                 piece.SetPositionAndRotation(point+normal*.014f,angles[i]);
-                piece.localScale=Vector3.one*.035f;
+                float pieceScale = type==Surface.Glass ? .028f : type==Surface.Sand ? .045f : .035f;
+                piece.localScale=Vector3.one*pieceScale;
                 piece.gameObject.SetActive(true);
             }
             gameObject.SetActive(true);
@@ -249,7 +253,7 @@ namespace CS2Prototype.Combat
                     if (piece.gameObject.activeSelf) piece.gameObject.SetActive(false);
                     continue;
                 }
-                float size=surface==Surface.Metal?.066f:surface==Surface.Wood?.058f:.052f;
+                float size=surface==Surface.Metal?.066f:surface==Surface.Wood?.058f:surface==Surface.Glass?.04f:surface==Surface.Sand?.05f:.052f;
                 float fade=1f-elapsed/fragmentLife;
                 piece.position=hitPosition+hitNormal*.014f+velocities[i]*elapsed+Vector3.down*(1.35f*elapsed*elapsed);
                 piece.rotation=angles[i]*Quaternion.Euler(0f,0f,elapsed*(80+i*130));

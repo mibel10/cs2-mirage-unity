@@ -468,6 +468,39 @@ namespace CS2Prototype.Combat
                 rim.startWidth = rim.endWidth = .085f;
                 rim.startColor = rim.endColor = new Color(1f, .38f, .075f, .93f);
             }
+            // Graphics 9: simple incendiary visual pass (glow + flame quads).
+            if (QualitySettings.GetQualityLevel() >= 1)
+            {
+                var lightGo = new GameObject("FireGlow");
+                lightGo.transform.SetParent(transform, false);
+                lightGo.transform.localPosition = Vector3.up * 0.6f;
+                var l = lightGo.AddComponent<Light>();
+                l.type = LightType.Point; l.range = 7f; l.intensity = 1.8f;
+                l.color = new Color(1f, 0.55f, 0.18f); l.shadows = LightShadows.None;
+            }
+            Shader flameShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Sprites/Default");
+            for (int f = 0; f < 10; f++)
+            {
+                var flame = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                flame.name = "Flame";
+                var col = flame.GetComponent<Collider>(); if (col != null) { col.enabled = false; Destroy(col); }
+                flame.transform.SetParent(transform, false);
+                float a0 = (f / 10f) * Mathf.PI * 2f;
+                float r = 0.6f + (f % 3) * 0.9f;
+                flame.transform.localPosition = new Vector3(Mathf.Cos(a0) * r, 0.35f + (f % 2) * 0.25f, Mathf.Sin(a0) * r);
+                flame.transform.localRotation = Quaternion.Euler(0f, UnityEngine.Random.Range(0f, 360f), 0f);
+                flame.transform.localScale = new Vector3(0.8f, 1.2f + (f % 3) * 0.35f, 1f);
+                var mr = flame.GetComponent<MeshRenderer>();
+                if (flameShader != null)
+                {
+                    var mat = new Material(flameShader);
+                    mat.color = new Color(1f, 0.45f + (f % 3) * 0.08f, 0.08f, 0.75f);
+                    mr.sharedMaterial = mat;
+                }
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
+
             for (int i = 0; i < Sectors; ++i)
             {
                 float a = i * Mathf.PI * 2f / Sectors;

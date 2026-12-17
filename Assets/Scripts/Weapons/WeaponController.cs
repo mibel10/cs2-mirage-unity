@@ -88,7 +88,11 @@ namespace CS2Prototype.Weapons
         private Vector3 _holderBasePos, authoredPosition, authoredScale;
         private Quaternion _holderBaseRot;
         private float _bobTimer;
+        private Vector3 _swayPos;
+        private Vector2 _swayAngles;
+        private Vector2 _lastLook;
         private GameObject _muzzleFlashObj;
+        private Light _muzzleLight;
         private float _muzzleFlashHideTime;
         private float _impactPulse;
         private bool _modelTimelineWasActive;
@@ -338,6 +342,7 @@ namespace CS2Prototype.Weapons
 
             if (_muzzleFlashObj != null && _muzzleFlashObj.activeSelf && Time.time >= _muzzleFlashHideTime)
             {
+                if (_muzzleLight != null) _muzzleLight.enabled = false;
                 _muzzleFlashObj.SetActive(false);
             }
 
@@ -958,6 +963,7 @@ namespace CS2Prototype.Weapons
                     else
                         GrenadeSmoke.DisplaceShot(ray.origin, ray.direction, def.range);
                 }
+                PlayNearMissCue(ray, def.range);
                 Vector3 tracerEnd = ray.origin + ray.direction * 70f;
 
                 if (TryHitscanRaycast(ray, def.range, out RaycastHit hit, out Hitbox hitbox, out RemoteHitbox remoteHitbox))
@@ -1043,6 +1049,12 @@ namespace CS2Prototype.Weapons
                 SetScopeLevel(0);
             }
 
+            if (ActiveWeapon.magAmmo > 0 && ActiveWeapon.magAmmo <= Mathf.Max(3, Mathf.CeilToInt(ActiveWeapon.def.magazineSize * 0.2f)))
+            {
+                _audio?.PlaySound(SoundType.LowAmmoClick, 0.35f);
+                _hud?.ShowWarningToast($"LOW AMMO {ActiveWeapon.magAmmo}/{ActiveWeapon.def.magazineSize}", new Color(1f, 0.78f, 0.28f));
+            }
+
             UpdateHUD();
         }
 
@@ -1107,8 +1119,9 @@ namespace CS2Prototype.Weapons
         // the entry face, so BoxCollider walls (the map's wall colliders) are measured
         // by slab-testing the ray against the collider's local box (the ray parameter
         // t is identical in world and local space, hence world dir unit => meters).
-        // Any other collider has no measurable exit face here and falls back to
-        // NominalWallThicknessMeters, which Ballistics treats as exactly 1 m.
+        // For generic colliders we probe the exit face with a reverse raycast and use
+        // the real entry->exit distance. This keeps Ballistics meter-based and makes
+        // thin props/walls penetrable when the weapon has enough penetration capacity.
         private static float MeasureWallThickness(Ray ray, RaycastHit hit)
         {
             if (hit.collider is BoxCollider box)
@@ -1136,7 +1149,42 @@ namespace CS2Prototype.Weapons
                 float thickness = tFar - hit.distance;
                 if (thickness > 0f && float.IsFinite(thickness)) return thickness;
             }
+
+            // Generic fallback: find exit face of the same collider.
+            if (hit.collider != null)
+            {
+                float probe = Mathf.Max(0.25f, hit.distance + 2.5f);
+                Vector3 backOrigin = ray.origin + ray.direction * probe;
+                Ray backRay = new Ray(backOrigin, -ray.direction);
+                RaycastHit[] hits = Physics.RaycastAll(backRay, probe, ~0, QueryTriggerInteraction.Ignore);
+                float best = float.PositiveInfinity;
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    if (hits[i].collider != hit.collider) continue;
+                    float exitDistance = probe - hits[i].distance;
+                    float thickness = exitDistance - hit.distance;
+                    if (thickness > 0.001f && thickness < best) best = thickness;
+                }
+                if (float.IsFinite(best)) return Mathf.Clamp(best, 0.01f, 3.5f);
+            }
+
             return NominalWallThicknessMeters;
+        }
+
+        private void PlayNearMissCue(Ray ray, float maxDistance)
+        {
+            if (_audio == null || playerCamera == null) return;
+            Vector3 ear = playerCamera.transform.position;
+            Vector3 toEar = ear - ray.origin;
+            float t = Mathf.Clamp(Vector3.Dot(toEar, ray.direction), 0f, maxDistance);
+            if (t < 2f) return;
+            Vector3 closest = ray.origin + ray.direction * t;
+            float dist = Vector3.Distance(ear, closest);
+            if (dist < 1.4f)
+            {
+                float vol = Mathf.Lerp(0.75f, 0.2f, dist / 1.4f);
+                _audio.PlaySound(SoundType.BulletWhiz, vol);
+            }
         }
 
         private Vector3 ApplyWallbang(WeaponDefinition def, Ray ray, RaycastHit wallHit, float wallThicknessMeters, float baseDamage, KillFlags shotFlags)
@@ -1221,10 +1269,19 @@ namespace CS2Prototype.Weapons
             int idx = _tracerCursor;
             _tracerCursor = (_tracerCursor + 1) % _tracerPool.Length;
             LineRenderer lr = EnsureTracer(idx);
+            if (ActiveWeapon != null)
+            {
+                bool heavy = ActiveWeapon.def.id == WeaponId.AWP || ActiveWeapon.def.id == WeaponId.Scout || ActiveWeapon.def.id == WeaponId.Negev;
+                float width = heavy ? 0.028f : 0.018f;
+                lr.startWidth = width;
+                lr.endWidth = width * 0.35f;
+                Color c = heavy ? new Color(1f, 0.92f, 0.55f, 0.95f) : new Color(1f, 0.86f, 0.42f, 0.85f);
+                if (_matTracer != null) _matTracer.color = c;
+            }
             lr.SetPosition(0, start);
             lr.SetPosition(1, end);
             lr.enabled = true;
-            _tracerHideTimes[idx] = Time.time + 0.045f;
+            _tracerHideTimes[idx] = Time.time + 0.055f;
         }
 
         private void UpdateTracerPool()
@@ -1285,8 +1342,20 @@ namespace CS2Prototype.Weapons
                 );
             }
 
-            Vector3 targetPos = _holderBasePos + bobOffset;
-            Quaternion targetRot = _holderBaseRot;
+            // Graphics 6: viewmodel inertia/sway (look lag + strafe tilt + landing dip).
+            Vector2 look = CrossPlatformInput.GetLookDelta(1f, 1f);
+            Vector2 lookDelta = look - _lastLook;
+            _lastLook = Vector2.Lerp(_lastLook, look, Time.deltaTime * 8f);
+            float swayMax = _scopeLevel > 0 ? 1.2f : 3.5f;
+            _swayAngles.x = Mathf.Lerp(_swayAngles.x, Mathf.Clamp(-lookDelta.y * 0.8f, -swayMax, swayMax), Time.deltaTime * 10f);
+            _swayAngles.y = Mathf.Lerp(_swayAngles.y, Mathf.Clamp(-lookDelta.x * 0.8f, -swayMax, swayMax), Time.deltaTime * 10f);
+            float strafe = CrossPlatformInput.GetMoveAxis().x;
+            float strafeTilt = Mathf.Clamp(-strafe * 2.2f, -3.5f, 3.5f);
+            Vector3 inertiaPos = new Vector3(-_swayAngles.y * 0.0012f, -_swayAngles.x * 0.0008f, 0f);
+            if (_movement != null && !_movement.IsGrounded) inertiaPos += new Vector3(0f, -0.01f, -0.01f);
+
+            Vector3 targetPos = _holderBasePos + bobOffset + inertiaPos;
+            Quaternion targetRot = _holderBaseRot * Quaternion.Euler(_swayAngles.x, _swayAngles.y, strafeTilt);
             if (_isReloading && _reloadOwner != null)
             {
                 float progress = ReloadProgress;
@@ -1384,6 +1453,13 @@ namespace CS2Prototype.Weapons
             _muzzleFlashObj.transform.localScale = new Vector3(.11f, .11f, .16f);
             _muzzleMaterial = new Material(shader) { color = new Color(1f, .78f, .25f) };
             _muzzleFlashObj.GetComponent<Renderer>().sharedMaterial = _muzzleMaterial;
+            _muzzleLight = _muzzleFlashObj.AddComponent<Light>();
+            _muzzleLight.type = LightType.Point;
+            _muzzleLight.range = 3.2f;
+            _muzzleLight.intensity = 0f;
+            _muzzleLight.color = new Color(1f, 0.78f, 0.35f);
+            _muzzleLight.shadows = LightShadows.None;
+            _muzzleLight.enabled = false;
             _muzzleFlashObj.SetActive(false);
         }
 
@@ -1393,8 +1469,17 @@ namespace CS2Prototype.Weapons
             if (_muzzleFlashObj == null) return;
             _muzzleFlashObj.transform.localPosition = new Vector3(0f, .03f, forwardOffset);
             _muzzleFlashObj.transform.localRotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+            float scale = ActiveWeapon != null && (ActiveWeapon.def.id == WeaponId.AWP || ActiveWeapon.def.id == WeaponId.Scout) ? 1.35f : 1f;
+            _muzzleFlashObj.transform.localScale = new Vector3(.11f, .11f, .16f) * scale;
             _muzzleFlashObj.SetActive(true);
             _muzzleFlashHideTime = Time.time + .045f;
+            if (_muzzleLight != null)
+            {
+                int q = QualitySettings.GetQualityLevel();
+                _muzzleLight.enabled = q > 0;
+                _muzzleLight.intensity = q >= 3 ? 2.2f * scale : 1.2f * scale;
+                _muzzleLight.range = q >= 3 ? 3.6f : 2.2f;
+            }
         }
 
         private void ConfirmLocalImpact(Hitbox box, RaycastHit hit, float damage, WeaponDefinition def,

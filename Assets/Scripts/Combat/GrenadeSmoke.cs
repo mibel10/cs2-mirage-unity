@@ -104,6 +104,16 @@ namespace CS2Prototype.Combat
             volume.ApplyProperties(Time.time);
             volume.enabled = true;
             if (volume.visual != null) volume.visual.enabled = true;
+            // Graphics 8: subtle light bloom cue (quality-gated) for smoke presence.
+            if (QualitySettings.GetQualityLevel() >= 2)
+            {
+                var light = node.AddComponent<Light>();
+                light.type = LightType.Point;
+                light.range = Radius * 1.2f;
+                light.intensity = 0.35f;
+                light.color = new Color(0.72f, 0.78f, 0.82f);
+                light.shadows = LightShadows.None;
+            }
             active.Add(volume);
         }
 
@@ -378,8 +388,23 @@ namespace CS2Prototype.Combat
         internal static void DisplaceBlast(Vector3 position)
         {
             foreach (var smoke in active)
-                if (smoke != null && smoke.enabled && (smoke.transform.position - position).sqrMagnitude < 14f)
-                    smoke.SetHole(1, position, Vector3.zero, 3.45f, 1.15f);
+            {
+                if (smoke == null || !smoke.enabled) continue;
+                float sqr = (smoke.transform.position - position).sqrMagnitude;
+                if (sqr > 36f) continue;
+                // HE clears smoke tactically: close blasts punch a big hole and shorten
+                // remaining smoke life; very close blasts dissipate the cloud.
+                smoke.SetHole(1, position, Vector3.zero, 3.8f, 1.8f);
+                if (sqr < 10f)
+                {
+                    float remaining = (smoke.start + SmokeSeconds) - Time.time;
+                    if (remaining > 2.5f) smoke.start = Time.time - (SmokeSeconds - 2.5f);
+                }
+                if (sqr < 4f)
+                {
+                    smoke.start = Time.time - SmokeSeconds + 0.2f;
+                }
+            }
         }
 
         private void SetHole(int mode, Vector3 position, Vector3 direction, float extent, float duration)

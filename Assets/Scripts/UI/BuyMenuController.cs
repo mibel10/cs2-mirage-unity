@@ -110,6 +110,7 @@ namespace CS2Prototype.UI
                 else if (Input.GetKeyDown(KeyCode.I)) TryBuyWeapon(WeaponId.SilencedSMG);
                 else if (Input.GetKeyDown(KeyCode.O)) TryBuyWeapon(WeaponId.Shotgun);
                 else if (Input.GetKeyDown(KeyCode.P)) TryBuyWeapon(WeaponId.LMG);
+                else if (Input.GetKeyDown(KeyCode.K)) TryBuyDefuseKit();
             }
         }
 
@@ -186,7 +187,8 @@ namespace CS2Prototype.UI
                 {
                     armorStatus = $"COLETE: {Mathf.RoundToInt(_playerHealth.CurrentArmor)}%";
                 }
-                loadoutSummaryText.text = $"EQUIPADO: {activeWep}   |   {armorStatus}";
+                string kit = _gameManager.HasDefuseKit ? "   |   KIT DEFUSE" : "";
+                loadoutSummaryText.text = $"EQUIPADO: {activeWep}   |   {armorStatus}{kit}";
             }
 
             SetWeaponCardState(buyDeagleBtn, WeaponId.Deagle, canBuy, money);
@@ -404,18 +406,24 @@ namespace CS2Prototype.UI
             _previewWeapon=WeaponDatabase.GetDefinition(id);
             RefreshWeaponDetail();
         }
-        private void RefreshWeaponDetail()
+                private void RefreshWeaponDetail()
         {
             if(_previewWeapon==null||_detailTitle==null)return;
             var d=_previewWeapon;
             _detailTitle.text=d.displayName;
             _detailPrice.text="$"+d.price;
-            _detailDescription.text=$"{(d.hasScope?"PRECISÃO":d.isAutomatic?"AUTOMÁTICA":"SEMIAUTOMÁTICA")}\n{d.magazineSize} / {d.maxReserveAmmo} munições\n{d.range:0}m alcance · {d.reloadTime:0.0}s recarga";
+            string mode = d.hasScope ? "SCOPED" : d.isAutomatic ? "AUTOMATICA" : "SEMIAUTO";
+            string kill = d.baseDamage >= 100 ? "1 tiro letal" : d.baseDamage >= 60 ? "alto impacto" : "controle";
+            _detailDescription.text =
+                $"{mode}  |  {kill}\n" +
+                $"Dano {d.baseDamage:0}  Pen {Mathf.RoundToInt(d.armorPenetration*100f)}%  Cad {d.fireRate:0.0}/s\n" +
+                $"Pente {d.magazineSize}/{d.maxReserveAmmo}  Rec {d.reloadTime:0.0}s  Alc {d.range:0}m\n" +
+                $"Mobilidade {Mathf.RoundToInt(d.moveSpeedMultiplier*100f)}%";
             float[] values={d.baseDamage/115f,d.fireRate/16f,d.moveSpeedMultiplier/1.14f,d.armorPenetration};
             for(int i=0;i<_statBars.Length;i++)
                 if(_statBars[i]!=null)_statBars[i].rectTransform.sizeDelta=new Vector2(236*Mathf.Clamp01(values[i]),5);
             int remaining=(_gameManager!=null?_gameManager.PlayerMoney:0)-d.price;
-            _budgetAfter.text=remaining>=0?$"SALDO APÓS COMPRA: ${remaining}":$"FALTAM ${-remaining}";
+            _budgetAfter.text=remaining>=0?$"SALDO APOS COMPRA: ${remaining}":$"FALTAM ${-remaining}";
             _budgetAfter.color=remaining>=0?MirageMenuPalette.Teal:MirageMenuPalette.Danger;
         }
 
@@ -583,6 +591,15 @@ namespace CS2Prototype.UI
                 _audio?.PlaySound(SoundType.DryFire, 0.6f);
                 if (statusText != null) statusText.text = $"Saldo insuficiente para Colete + Capacete (${cost})!";
             }
+        }
+
+        private void TryBuyDefuseKit()
+        {
+            if (!ValidateBuyWindow() || _gameManager == null) return;
+            bool bought = _gameManager.TryBuyDefuseKit();
+            RefreshUI();
+            if (statusText != null)
+                statusText.text = bought ? "Kit de defuse comprado! (-)" : (_gameManager.HasDefuseKit ? "Voce ja tem kit!" : "Kit indisponivel (CT, ).");
         }
 
     }

@@ -111,6 +111,7 @@ namespace CS2Prototype.Core
         private float _botFireInterval = 0.52f;
 
         public int PlayerMoney { get; private set; }
+        public bool HasDefuseKit { get; private set; }
         public ArmorSystem PlayerArmor => _playerHealth?.EquippedArmor;
         private bool _resolvingBombBlast;
         private bool _localDefuseHeld;
@@ -354,7 +355,7 @@ namespace CS2Prototype.Core
             RenderSettings.ambientSkyColor = MapDefinition.AmbientReadability(map.ambientSky, .35f);
             RenderSettings.ambientEquatorColor = MapDefinition.AmbientReadability(map.ambientEquator, .34f);
             RenderSettings.ambientGroundColor = MapDefinition.AmbientReadability(map.ambientGround, .235f);
-            RenderSettings.fog = GameSettingsManager.QualityLevel >= 2;
+            RenderSettings.fog = GameSettingsManager.QualityLevel >= 1;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogColor = map.fogColor;
             RenderSettings.fogDensity = map.fogDensity;
@@ -364,6 +365,9 @@ namespace CS2Prototype.Core
                 cam.clearFlags = CameraClearFlags.SolidColor;
                 cam.backgroundColor = map.skyColor;
             }
+
+            // Graphics 1/2: apply runtime profile + per-map color grading/post-fx.
+            GraphicsPostFxController.ApplyForMap(map);
         }
 
         public void StartTrainingMode()
@@ -382,6 +386,7 @@ namespace CS2Prototype.Core
             SelectMapById("training");
             _playerTeam = "CT";
             PlayerMoney = 16000;
+            HasDefuseKit = false;
             _hud?.UpdateMoney(PlayerMoney);
 
             if (_playerMovement != null && playerSpawnPoint != null)
@@ -1375,6 +1380,7 @@ namespace CS2Prototype.Core
             _playerDeaths = 0;
             _playerHeadshots = 0;
             PlayerMoney = 16000;
+            HasDefuseKit = false;
             _hud?.UpdateMoney(PlayerMoney);
             RespawnLocalOnlinePlayer(true, true);
             SpawnBots();
@@ -1674,6 +1680,8 @@ namespace CS2Prototype.Core
                 if (isHeadshot) _playerHeadshots++;
                 MatchRules.RecordKill(attacker, isHeadshot);
                 AddMoney(killReward);
+                if (CurrentGameMode == GameMode.ArmsRace)
+                    AdvanceArmsRaceWeapon();
                 _audio?.PlaySound(SoundType.KillChime, 0.75f);
                 _hud?.UpdateRoundKills(_killsThisRound);
             }

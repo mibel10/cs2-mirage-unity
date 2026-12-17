@@ -1,6 +1,7 @@
 using UnityEngine;
 using CS2Prototype.Audio;
 using CS2Prototype.Core;
+using CS2Prototype.UI;
 
 namespace CS2Prototype.Player
 {
@@ -92,6 +93,7 @@ namespace CS2Prototype.Player
         private SurfaceType _currentSurface = SurfaceType.Concrete;
         private float _surfaceFrictionMultiplier = 1f;
         private ProceduralAudio _audio;
+        private HUDController _hud;
 
         public float CurrentHorizontalSpeed => _currentPlanarSpeed;
         public float SourceUnitsSpeed => CurrentHorizontalSpeed * (250f / Mathf.Max(0.01f, runSpeed));
@@ -392,7 +394,7 @@ namespace CS2Prototype.Player
             if (walking != IsWalking) _strideDistance = 0f;
             IsWalking = walking;
             bool jump = CrossPlatformInput.GetJumpDown();
-            Vector2 move = CrossPlatformInput.GetMoveAxis();
+            Vector2 move = ApplyGamepadMoveCurve(CrossPlatformInput.GetMoveAxis());
             if (MoveOnLadder(move, jump)) return;
             // Tolerant bhop: a fresh press/scroll tick arms the buffer, and
             // holding jump while falling at speed keeps it armed, so landing
@@ -435,6 +437,20 @@ namespace CS2Prototype.Player
             _ladderRungTravel = 0f;
         }
 
+        private static Vector2 ApplyGamepadMoveCurve(Vector2 move)
+        {
+            // Keep keyboard/mouse-like digital input responsive, but soften analog stick
+            // starts for cleaner counter-strafes and smoother diagonal movement on gamepads.
+            float mag = move.magnitude;
+            if (mag <= 0.001f) return Vector2.zero;
+            if (mag > 1.05f) return move.normalized; // already digital/normalized
+            float deadzone = 0.16f;
+            if (mag < deadzone) return Vector2.zero;
+            float normalized = Mathf.InverseLerp(deadzone, 1f, mag);
+            float curved = Mathf.Pow(normalized, 1.35f);
+            return move.normalized * Mathf.Clamp01(curved);
+        }
+
         private bool MoveOnLadder(Vector2 axes, bool jump)
         {
             if (!LadderAvailable)
@@ -458,10 +474,11 @@ namespace CS2Prototype.Player
 
             float dt = Mathf.Clamp(Time.deltaTime, 0f, .06f);
             if (dt <= 0f) return true;
-            if (jump || Mathf.Abs(axes.x) > .78f)
+            bool wantsDrop = CrossPlatformInput.GetCrouchHeld() && !_mountFromFloor && !_mountFromDeck && !_ladderExitTop;
+            if (jump || wantsDrop || Mathf.Abs(axes.x) > .78f)
             {
-                _horizontalVelocity = jump ? -frame.forward * 2f : frame.right * Mathf.Sign(axes.x) * 2f;
-                _verticalVelocity = jump ? 2.2f : 0f;
+                _horizontalVelocity = jump ? -frame.forward * 2.2f : wantsDrop ? -frame.forward * 1.2f : frame.right * Mathf.Sign(axes.x) * 2f;
+                _verticalVelocity = jump ? 2.4f : 0f;
                 LeaveLadder();
                 return true;
             }
@@ -488,9 +505,13 @@ namespace CS2Prototype.Player
                 float vertical = axes.y * (_ladderStartedAtTop ? -1f : 1f);
                 float h = TrainingLadder.ClimbHeight(local.y, vertical, dt * TagMovementMultiplier);
                 target = new Vector3(0f, h, laneZ);
-                if (local.y >= TrainingLadder.Height - .025f && vertical > .14f)
+                bool nearTop = local.y >= TrainingLadder.Height - .05f;
+                bool nearBottom = h <= .06f;
+                if (nearTop && vertical > .14f)
                     _ladderExitTop = true;
-                else if (h <= .041f && vertical < -.14f)
+                else if (nearTop && _ladderStartedAtTop && axes.y < -.35f)
+                    _ladderExitTop = true; // S at top (mounted from deck) steps onto platform
+                else if (nearBottom && vertical < -.14f)
                 {
                     LeaveLadder();
                     return true;
@@ -624,6 +645,8 @@ namespace CS2Prototype.Player
             {
                 _strideDistance = 0f;
                 _audio?.PlaySound(SoundType.ScopeClick, 0.55f);
+                var hud = _hud ?? (_hud = FindFirstObjectByType<HUDController>());
+                hud?.ShowWarningToast("EDGEBUG!", new Color(0.45f, 0.95f, 1f));
                 return;
             }
             float strength = LandingStrength(speed);

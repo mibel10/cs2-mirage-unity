@@ -9,7 +9,8 @@ namespace CS2Prototype.Core
         Casual = 4,
         // Offline practice scenario only (see GameManager.TryStartRetakes): it never
         // goes through StartMatch/StartRound, so this preset is declarative data.
-        Retakes = 5
+        Retakes = 5,
+        ArmsRace = 6
     }
 
     public class GameModeRules
@@ -41,6 +42,9 @@ namespace CS2Prototype.Core
                     // CT side = player + 1 allied bot, vs a configurable T count (default 3).
                     // Endless instant retries: no match score, the scenario keeps its own tally.
                     r.playersPerTeam = 2; r.roundsToWin = 0; r.activeBombsites = 1; r.roundTimeSeconds = 40; r.overtime = false; break;
+                case GameMode.ArmsRace:
+                    // Fast weapon-progression mode using existing weapon catalog.
+                    r.playersPerTeam = 0; r.roundsToWin = 0; r.hasBomb = false; r.overtime = false; r.activeBombsites = 0; r.roundTimeSeconds = 600; break;
             }
             return r;
         }

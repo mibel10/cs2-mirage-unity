@@ -57,15 +57,21 @@ namespace CS2Prototype.Core
             {
                 _playerPlantProgress = 0;
                 _localDefuseHeld = holding;
-                _localDefusePrediction = BombInteractionRules.Advance(_localDefusePrediction,holding,Time.deltaTime,BombInteractionRules.DefuseSeconds);
+                float defuseDuration = BombInteractionRules.DefuseDuration(HasDefuseKit);
+                _localDefusePrediction = BombInteractionRules.Advance(_localDefusePrediction,holding,Time.deltaTime,defuseDuration);
                 UpdateLocalObjective(holding,false,_plantedBomb.siteName,_localDefusePrediction);
                 if (holding && !_plantedBomb.IsDefusing) _localDefuseOwnsBomb = true;
                 else if (!holding) _localDefuseOwnsBomb = false;
-                if (!IsOnlineMatch) _plantedBomb.UpdateDefuse(holding,Time.deltaTime);
+                if (!IsOnlineMatch)
+                {
+                    _plantedBomb.defuseDuration = BombInteractionRules.DefuseDuration(HasDefuseKit);
+                    _plantedBomb.UpdateDefuse(holding, Time.deltaTime);
+                }
                 float progress = IsOnlineMatch ? Mathf.Min(.99f,Mathf.Max(_plantedBomb.DefuseProgress,_localDefusePrediction)) : _plantedBomb.DefuseProgress;
-                float seconds = (1-progress)*BombInteractionRules.DefuseSeconds;
+                float seconds = (1-progress)*defuseDuration;
                 bool enough = _plantedBomb.TimeRemaining >= seconds;
-                _hud?.SetInteractionPrompt(holding ? $"DESARMANDO / {seconds:0.0}s{(enough?"":" / SEM TEMPO!")}" : "SEGURE [E] / [X] PARA DESARMAR / 5s");
+                string kit = HasDefuseKit ? " / KIT" : " / SEM KIT";
+                _hud?.SetInteractionPrompt(holding ? $"DESARMANDO{kit} / {seconds:0.0}s{(enough?"":" / SEM TEMPO!")}" : $"SEGURE [E] / [X] PARA DESARMAR{kit} / {defuseDuration:0.0}s");
                 _hud?.SetDefuseProgress(holding,progress);
                 return;
             }
@@ -94,6 +100,18 @@ namespace CS2Prototype.Core
                 StopLocalObjective();
                 _hud?.SetDefuseProgress(false,0);
             }
+        }
+
+        public bool TryBuyDefuseKit()
+        {
+            if (!CanBuyEquipment || _playerTeam != "CT" || HasDefuseKit) return false;
+            if (PlayerMoney < BombInteractionRules.DefuseKitPrice) return false;
+            PlayerMoney -= BombInteractionRules.DefuseKitPrice;
+            HasDefuseKit = true;
+            _hud?.UpdateMoney(PlayerMoney);
+            _hud?.ShowWarningToast("KIT DE DEFUSE COMPRADO", new Color(0.35f, 0.95f, 0.55f));
+            _audio?.PlaySound(SoundType.BuySuccess, 0.8f);
+            return true;
         }
 
         private void UpdateLocalObjective(bool held,bool plant,string site,float progress=0)

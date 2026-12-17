@@ -6,9 +6,13 @@ namespace CS2Prototype.Core
     {
         public const float PlantSeconds = 3.2f;
         public const float DefuseSeconds = 5f;
+        public const float DefuseSecondsWithKit = 2.5f;
+        public const int DefuseKitPrice = 400;
         public const float PlantRadius = 4.5f;
         public const float DefuseRadius = 2.75f;
         public const float FloorTolerance = 1.25f;
+
+        public static float DefuseDuration(bool hasDefuseKit) => hasDefuseKit ? DefuseSecondsWithKit : DefuseSeconds;
 
         public static bool InSite(Vector3 feet, Vector3 site, float radius = PlantRadius)
         {

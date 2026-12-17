@@ -571,7 +571,50 @@ namespace CS2Prototype.UI
 
         public void SetScopeOverlay(bool active)
         {
+            EnsureScopeLens();
             if (scopeOverlay != null) scopeOverlay.SetActive(active);
+            if (_scopeLensVignette != null) _scopeLensVignette.enabled = active;
+            if (_scopeLensRing != null) _scopeLensRing.enabled = active;
+        }
+
+        private Image _scopeLensVignette;
+        private Image _scopeLensRing;
+        private void EnsureScopeLens()
+        {
+            if (scopeOverlay == null || _scopeLensVignette != null) return;
+            var canvas = scopeOverlay.GetComponentInParent<Canvas>();
+            if (canvas == null) return;
+            // Lens vignette/frame (graphics 7)
+            var vigGo = new GameObject("ScopeLensVignette", typeof(RectTransform), typeof(Image));
+            vigGo.transform.SetParent(scopeOverlay.transform, false);
+            var rt = vigGo.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
+            _scopeLensVignette = vigGo.GetComponent<Image>();
+            _scopeLensVignette.color = new Color(0f, 0f, 0f, 0.22f);
+            _scopeLensVignette.raycastTarget = false;
+
+            var ringGo = new GameObject("ScopeLensRing", typeof(RectTransform), typeof(Image));
+            ringGo.transform.SetParent(scopeOverlay.transform, false);
+            var rrt = ringGo.GetComponent<RectTransform>();
+            rrt.anchorMin = new Vector2(0.5f, 0.5f); rrt.anchorMax = new Vector2(0.5f, 0.5f);
+            rrt.sizeDelta = new Vector2(760f, 760f); rrt.anchoredPosition = Vector2.zero;
+            _scopeLensRing = ringGo.GetComponent<Image>();
+            _scopeLensRing.color = new Color(0.05f, 0.06f, 0.07f, 0.35f);
+            _scopeLensRing.raycastTarget = false;
+
+            var lineH = new GameObject("ScopeLineH", typeof(RectTransform), typeof(Image));
+            lineH.transform.SetParent(scopeOverlay.transform, false);
+            var lh = lineH.GetComponent<RectTransform>();
+            lh.anchorMin = new Vector2(0.5f, 0.5f); lh.anchorMax = new Vector2(0.5f, 0.5f);
+            lh.sizeDelta = new Vector2(1400f, 2f); lh.anchoredPosition = Vector2.zero;
+            var ih = lineH.GetComponent<Image>(); ih.color = new Color(0f, 0f, 0f, 0.75f); ih.raycastTarget = false;
+
+            var lineV = new GameObject("ScopeLineV", typeof(RectTransform), typeof(Image));
+            lineV.transform.SetParent(scopeOverlay.transform, false);
+            var lv = lineV.GetComponent<RectTransform>();
+            lv.anchorMin = new Vector2(0.5f, 0.5f); lv.anchorMax = new Vector2(0.5f, 0.5f);
+            lv.sizeDelta = new Vector2(2f, 1400f); lv.anchoredPosition = Vector2.zero;
+            var iv = lineV.GetComponent<Image>(); iv.color = new Color(0f, 0f, 0f, 0.75f); iv.raycastTarget = false;
         }
 
         public void UpdateHealth(float hp, float armor, float armorCapacity = 100f)

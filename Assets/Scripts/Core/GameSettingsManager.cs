@@ -341,13 +341,15 @@ namespace CS2Prototype.Core
             int q = Mathf.Clamp(QualityLevel, 0, 4);
             bool isPotato = q == 0;
 
-            RenderSettings.fog = q >= 2;
+            RenderSettings.fog = q >= 1;
             QualitySettings.globalTextureMipmapLimit = isPotato ? 2 : (q == 1 ? 1 : 0);
             QualitySettings.antiAliasing = q <= 1 ? 0 : (q == 2 ? 2 : (q == 3 ? 4 : 8));
             QualitySettings.anisotropicFiltering = q >= 3 ? AnisotropicFiltering.ForceEnable : (q == 2 ? AnisotropicFiltering.Enable : AnisotropicFiltering.Disable);
             QualitySettings.lodBias = isPotato ? 0.45f : (q == 1 ? 0.7f : (q == 2 ? 1.0f : (q == 3 ? 1.5f : 2.0f)));
             QualitySettings.shadowDistance = isPotato ? 0f : (q == 1 ? 30f : (q == 2 ? 65f : (q == 3 ? 120f : 180f)));
             QualitySettings.shadowCascades = q <= 1 ? 0 : (q == 2 ? 2 : 4);
+            QualitySettings.softParticles = q >= 2;
+            QualitySettings.realtimeReflectionProbes = q >= 3;
 
             Light[] lights = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
             for (int i = 0; i < lights.Length; i++)
@@ -367,6 +369,10 @@ namespace CS2Prototype.Core
             {
                 probes[i].enabled = q >= 2;
             }
+
+            // Graphics 1: runtime post-fx profile controller (bloom/color/vignette per quality).
+            if (Application.isPlaying)
+                GraphicsPostFxController.Instance?.Apply();
         }
     }
 }
