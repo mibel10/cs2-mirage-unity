@@ -1,5 +1,7 @@
 ﻿using UnityEngine;
 using UnityEngine.Rendering;
+using System;
+using System.Reflection;
 
 namespace CS2Prototype.Core
 {
@@ -8,7 +10,7 @@ namespace CS2Prototype.Core
     /// - Applies quality-tier defaults (AA, shadows, fog, frame pacing)
     /// - Applies per-map atmosphere/color accents
     /// - Optionally configures a URP Global Volume (Bloom/ColorAdjustments/Vignette) via reflection
-    /// This keeps the project procedural and avoids hard editor asset dependencies.
+    /// This keeps the project procedural and avoids hard compile dependencies.
     /// </summary>
     public class GraphicsPostFxController : MonoBehaviour
     {
@@ -24,8 +26,8 @@ namespace CS2Prototype.Core
         }
 
         private Camera _camera;
-        private Volume _volume;
-        private VolumeProfile _profile;
+        private Component _volume;
+        private ScriptableObject _profile;
         private Component _bloom;
         private Component _color;
         private Component _vignette;
@@ -96,14 +98,22 @@ namespace CS2Prototype.Core
 
         private void EnsureUrpVolume()
         {
-            if (_volume != null) return;
-            _volume = gameObject.GetComponent<Volume>();
-            if (_volume == null) _volume = gameObject.AddComponent<Volume>();
-            _volume.isGlobal = true;
-            _volume.priority = 10f;
-            _profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            if (_volume != null && _profile != null) return;
+            Type volumeType = Type.GetType("UnityEngine.Rendering.Volume, Unity.RenderPipelines.Core.Runtime");
+            Type profileType = Type.GetType("UnityEngine.Rendering.VolumeProfile, Unity.RenderPipelines.Core.Runtime");
+            if (volumeType == null || profileType == null) return;
+
+            _volume = gameObject.GetComponent(volumeType);
+            if (_volume == null) _volume = gameObject.AddComponent(volumeType);
+            if (_volume == null) return;
+
+            SetMember(_volume, "isGlobal", true);
+            SetMember(_volume, "priority", 10f);
+
+            _profile = ScriptableObject.CreateInstance(profileType);
             _profile.name = "RuntimeGraphicsProfile";
-            _volume.profile = _profile;
+            SetMember(_volume, "profile", _profile);
+            SetMember(_volume, "sharedProfile", _profile);
 
             _bloom = AddVolumeComponent(_profile, "UnityEngine.Rendering.Universal.Bloom, Unity.RenderPipelines.Universal.Runtime");
             _color = AddVolumeComponent(_profile, "UnityEngine.Rendering.Universal.ColorAdjustments, Unity.RenderPipelines.Universal.Runtime");
@@ -111,12 +121,12 @@ namespace CS2Prototype.Core
             _tonemapping = AddVolumeComponent(_profile, "UnityEngine.Rendering.Universal.Tonemapping, Unity.RenderPipelines.Universal.Runtime");
         }
 
-        private static Component AddVolumeComponent(VolumeProfile profile, string typeName)
+        private static Component AddVolumeComponent(ScriptableObject profile, string typeName)
         {
             if (profile == null) return null;
-            var type = System.Type.GetType(typeName);
+            var type = Type.GetType(typeName);
             if (type == null) return null;
-            var method = typeof(VolumeProfile).GetMethod("Add", System.Type.EmptyTypes);
+            var method = profile.GetType().GetMethod("Add", Type.EmptyTypes);
             if (method == null) return null;
             var generic = method.MakeGenericMethod(type);
             return generic.Invoke(profile, null) as Component;
@@ -161,9 +171,18 @@ namespace CS2Prototype.Core
             SetOverride(_vignette, "intensity", q <= 1 ? 0.12f : q == 2 ? 0.2f : 0.28f);
             SetOverride(_vignette, "smoothness", 0.35f);
 
-            // Tonemapping mode is an enum parameter in URP; best effort via reflection.
             SetOverride(_tonemapping, "active", q >= 2);
-            TrySetTonemappingMode(_tonemapping, q >= 2 ? 1 : 0); // 0=None, 1=Neutral/ACES depending on URP version; harmless if missing
+            TrySetTonemappingMode(_tonemapping, q >= 2 ? 1 : 0);
+        }
+
+        private static void SetMember(object obj, string name, object value)
+        {
+            if (obj == null) return;
+            Type t = obj.GetType();
+            var prop = t.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (prop != null && prop.CanWrite) { prop.SetValue(obj, value); return; }
+            var field = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (field != null) field.SetValue(obj, value);
         }
 
         private static void SetOverride(Component comp, string fieldName, object value)
@@ -173,9 +192,9 @@ namespace CS2Prototype.Core
             if (field == null) return;
             var param = field.GetValue(comp);
             if (param == null) return;
-            var overrideField = param.GetType().GetField("m_OverrideState", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var overrideField = param.GetType().GetField("m_OverrideState", BindingFlags.Instance | BindingFlags.NonPublic);
             overrideField?.SetValue(param, true);
-            var valueField = param.GetType().GetField("m_Value", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var valueField = param.GetType().GetField("m_Value", BindingFlags.Instance | BindingFlags.NonPublic);
             if (valueField == null)
             {
                 var prop = param.GetType().GetProperty("value");
@@ -192,13 +211,13 @@ namespace CS2Prototype.Core
             if (field == null) return;
             var param = field.GetValue(comp);
             if (param == null) return;
-            var overrideField = param.GetType().GetField("m_OverrideState", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var overrideField = param.GetType().GetField("m_OverrideState", BindingFlags.Instance | BindingFlags.NonPublic);
             overrideField?.SetValue(param, true);
-            var valueField = param.GetType().GetField("m_Value", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var valueField = param.GetType().GetField("m_Value", BindingFlags.Instance | BindingFlags.NonPublic);
             if (valueField == null) return;
             var enumType = valueField.FieldType;
             if (!enumType.IsEnum) return;
-            var values = System.Enum.GetValues(enumType);
+            var values = Enum.GetValues(enumType);
             if (mode >= 0 && mode < values.Length) valueField.SetValue(param, values.GetValue(mode));
         }
     }
