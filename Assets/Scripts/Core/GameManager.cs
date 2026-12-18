@@ -118,6 +118,7 @@ namespace CS2Prototype.Core
         private bool _lastDefuseByLocalPlayer;
         private string _lastDefuseByName;
         public PlantedBomb ActiveBomb => _plantedBomb;
+        public bool IsBombPlanted => _plantedBomb != null && !_plantedBomb.IsFinished;
         private MainMenuController _menuInput;
         private BuyMenuController _buyInput;
         public int RoundNumber { get; private set; }

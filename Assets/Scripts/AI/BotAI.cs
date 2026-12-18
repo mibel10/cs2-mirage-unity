@@ -675,7 +675,8 @@ namespace CS2Prototype.AI
 
             bool ct = Team == BotTeam.CounterTerrorists;
             int money = _economy.Money;
-            bool pistolRound = _game != null && (_game.RoundNumber == 1 || _game.RoundNumber == (_game.halftimeRounds + 1));
+            int half = _game != null && _game.MatchRules != null ? _game.MatchRules.HalfRounds : 12;
+            bool pistolRound = _game != null && (_game.RoundNumber == 1 || _game.RoundNumber == (half + 1));
             bool fullBuyMoney = money >= (ct ? 4200 : 3700);
             bool forceBuy = !fullBuyMoney && money >= 2000 && _economy.LossStreak >= 2;
             bool eco = _ecoRoundPlanned && !pistolRound && !forceBuy && !fullBuyMoney;
@@ -749,7 +750,8 @@ namespace CS2Prototype.AI
         private bool ShouldEcoRound(int round)
         {
             if (_game == null || _economy == null) return false;
-            if (round == 1 || round == (_game.halftimeRounds + 1)) return false; // pistol round
+            int half = _game.MatchRules != null ? _game.MatchRules.HalfRounds : 12;
+            if (round == 1 || round == (half + 1)) return false; // pistol round
             int money = _economy.Money;
             bool ct = Team == BotTeam.CounterTerrorists;
             int minFull = ct ? 4200 : 3700;
