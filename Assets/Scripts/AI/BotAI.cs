@@ -70,7 +70,7 @@ namespace CS2Prototype.AI
         private bool _defuseEscort;
         private Transform _defusePost;
         private enum FightMove { Advance, Hold, Retreat, Strafe, Peek }
-        private enum BotState { Patrol, Hold, Contact, Chase, Search, Retreat, Plant, Defuse, Rotate, Push, Retake }
+        internal enum BotState { Patrol, Hold, Contact, Chase, Search, Retreat, Plant, Defuse, Rotate, Push, Retake }
         private FightMove _fightMove;
         private BotState _state = BotState.Patrol;
         private float _nextFightDecision;
