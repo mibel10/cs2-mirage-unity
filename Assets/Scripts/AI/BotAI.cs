@@ -372,7 +372,9 @@ namespace CS2Prototype.AI
             {
                 // Bots buy loadout/utility during buy freeze from their own economy.
                 if (_game.CurrentRoundPhase == GameManager.LocalRoundPhase.BuyFreeze) TryBuyUtilities();
-                LeaveDefuse(); _plantProgress = 0; _state = BotState.Hold; return;
+                LeaveDefuse(); _plantProgress = 0; _state = BotState.Hold;
+                ApplyGravityAndMove(Vector3.zero);
+                return;
             }
             if (_game != null && _game.IsTrainingMode) TryBuyUtilities();
             if (_teamDirector == null && !_freeForAll) _teamDirector = BotTeamDirector.Join(this, _waypoints, _game);
@@ -696,14 +698,7 @@ namespace CS2Prototype.AI
                     money = _economy.Money;
                     _hasArmor = true;
                 }
-                if (_hasArmor && !_hasHelmet && money >= 1000)
-                {
-                    // Prefer vest+helm combo when affordable on rifle rounds.
-                    _economy.Money = EconomyManager.ClampMoney(_economy.Money - 350);
-                    money = _economy.Money;
-                    _hasHelmet = true;
-                }
-                else if (_hasArmor && !_hasHelmet && money >= 350 && (fullBuyMoney || forceBuy))
+                if (_hasArmor && !_hasHelmet && money >= 350 && (fullBuyMoney || forceBuy))
                 {
                     _economy.Money = EconomyManager.ClampMoney(_economy.Money - 350);
                     money = _economy.Money;
@@ -1237,6 +1232,13 @@ namespace CS2Prototype.AI
             if (_navigation != null && !_directRouteClear)
             {
                 // Goal changes may invalidate a route, but cannot bypass the path/physics budget.
+                if (!BotTeamRules.Finite(_routeGoal) || (_routeGoal - target).sqrMagnitude > 4f)
+                {
+                    _plannedRoute.Clear();
+                    _routeStep = 0;
+                    _routeGoal = target;
+                    _nextRouteEvaluation = 0f;
+                }
                 if (Time.time >= _nextRouteEvaluation)
                 {
                     _nextRouteEvaluation = Time.time + .8f + _routeOffset * .07f;

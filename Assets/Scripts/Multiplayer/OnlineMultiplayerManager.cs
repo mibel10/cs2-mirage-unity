@@ -367,6 +367,17 @@ namespace CS2Prototype.Multiplayer
             IsConnecting = false;
             RoomCode = "";
             InviteCode = "";
+            _lastJoinedInviteCode = "";
+            _reconnectAttempts = 0;
+            _lastReconnectSnapshot = null;
+            _lastSentPos = Vector3.zero;
+            _lastSentYaw = 0f;
+            _lastSentHp = -1f;
+            _lastSentAlive = -1;
+            _lastSentCrouch = -1;
+            _lastSentKills = -1;
+            _lastSentDeaths = -1;
+            _keepAliveStateTimer = 0f;
             Telemetry.Reset();
 
             lock (_netLock)

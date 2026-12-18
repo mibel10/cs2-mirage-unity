@@ -176,19 +176,28 @@ namespace CS2Prototype.Combat
                 return false;
             }
             if (nextRequest == int.MaxValue) return false;
-            int request = ++nextRequest;
-            nextThrow = Time.time + OnlineThrowInterval;
+            int request = nextRequest + 1;
             if (net.IsHost)
             {
                 bool accepted = TryAcceptOnlineThrow(net.LocalPeerId, game.RoundNumber, request, type, strength, aim);
                 if (!accepted)
+                {
                     Notice("Arremesso nao disponivel neste momento.");
-                return accepted;
+                    return false;
+                }
+                nextRequest = request;
+                nextThrow = Time.time + OnlineThrowInterval;
+                return true;
             }
             bool sent = net.RequestOnlineUtility(game.RoundNumber, request, (int)type, strength, aim);
             if (!sent)
+            {
                 Notice("Nao foi possivel enviar o arremesso.");
-            return sent;
+                return false;
+            }
+            nextRequest = request;
+            nextThrow = Time.time + OnlineThrowInterval;
+            return true;
         }
 
         private bool TryAcceptOnlineThrow(int peer, int round, int request, UtilityType kind, int strength, Vector3 aim)

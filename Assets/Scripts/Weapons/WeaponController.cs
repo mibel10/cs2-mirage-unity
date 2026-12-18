@@ -847,6 +847,7 @@ namespace CS2Prototype.Weapons
             // re-enters the last scope level and waits for it to settle; the
             // _nextFireTime gate above keeps the bolt cadence exact.
             bool scopedAutoFire = _scopedAutoFireEnabled && WeaponDatabase.IsHeldAutoFireWeapon(ActiveWeapon.def);
+            if (!CrossPlatformInput.GetFireHeld()) _scopedAutoFireArmed = false;
             bool trigger;
             if (scopedAutoFire && CrossPlatformInput.GetFireHeld() && (_scopeLevel > 0 || _scopedAutoFireArmed))
             {
@@ -1264,7 +1265,18 @@ namespace CS2Prototype.Weapons
                 }
                 else
                 {
-                    BulletImpact.Spawn(hit2.point, hit2.normal, false, hit2.collider);
+                    BreakableGlass glass = hit2.collider != null ? hit2.collider.GetComponent<BreakableGlass>() : null;
+                    if (glass == null && hit2.collider != null) glass = hit2.collider.GetComponentInParent<BreakableGlass>();
+                    if (glass != null)
+                    {
+                        glass.OnHit(reducedDamage, hit2.point);
+                        BulletImpact.Spawn(hit2.point, hit2.normal, false, hit2.collider);
+                        _audio?.PlaySound(SoundType.BodyHit, 0.5f);
+                    }
+                    else
+                    {
+                        BulletImpact.Spawn(hit2.point, hit2.normal, false, hit2.collider);
+                    }
                 }
 
                 return hit2.point;

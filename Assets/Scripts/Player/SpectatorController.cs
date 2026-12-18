@@ -34,7 +34,7 @@ namespace CS2Prototype.Player
         private RemotePlayerAvatar _lastTarget;
         private float _shade;
         private string _lastPrompt;
-        private readonly RaycastHit[] _obstructions=new RaycastHit[16];
+        private RaycastHit[] _obstructions=new RaycastHit[16];
         private double _nextSampleAt;
 
         private sealed class DelayedSample
@@ -273,25 +273,29 @@ namespace CS2Prototype.Player
         {
             if (maxDistance <= .1f) return maxDistance;
             int hits = Physics.SphereCastNonAlloc(eyePos, .22f, direction, _obstructions, maxDistance, ~0, QueryTriggerInteraction.Ignore);
+            if (hits == _obstructions.Length && _obstructions.Length < 128)
+            {
+                _obstructions = new RaycastHit[_obstructions.Length * 2];
+                hits = Physics.SphereCastNonAlloc(eyePos, .22f, direction, _obstructions, maxDistance, ~0, QueryTriggerInteraction.Ignore);
+            }
             float nearest = maxDistance;
             bool blocked = false;
-            if (hits == _obstructions.Length)
-            {
-                RaycastHit[] all = Physics.SphereCastAll(eyePos, .22f, direction, maxDistance, ~0, QueryTriggerInteraction.Ignore);
-                for (int i = 0; i < all.Length; i++)
-                {
-                    if (all[i].collider == null || all[i].collider.transform.IsChildOf(target)) continue;
-                    nearest = Mathf.Min(nearest, all[i].distance);
-                    blocked = true;
-                }
-                return blocked ? Mathf.Max(.04f, nearest - .16f) : maxDistance;
-            }
             for (int i = 0; i < hits; i++)
             {
                 var hit = _obstructions[i];
                 if (hit.collider == null || hit.collider.transform.IsChildOf(target)) continue;
                 nearest = Mathf.Min(nearest, hit.distance);
                 blocked = true;
+            }
+            if (!blocked && hits == _obstructions.Length)
+            {
+                // Rare saturated case: single raycast fallback (no alloc) to avoid clipping through walls.
+                if (Physics.Raycast(eyePos, direction, out RaycastHit wallHit, maxDistance, ~0, QueryTriggerInteraction.Ignore) &&
+                    wallHit.collider != null && !wallHit.collider.transform.IsChildOf(target))
+                {
+                    nearest = Mathf.Min(nearest, wallHit.distance);
+                    blocked = true;
+                }
             }
             return blocked ? Mathf.Max(.04f, nearest - .16f) : maxDistance;
         }

@@ -49,7 +49,8 @@ namespace CS2Prototype.Multiplayer
 
         private void OnProtectedTransportInterrupted()
         {
-            if (!IsClient || !IsJoined || _matchRelay == null || _protectedResumeUsed ||
+            if (_protectedTryingResume || _protectedResumeUsed) return;
+            if (!IsClient || !IsJoined || _matchRelay == null ||
                 string.IsNullOrEmpty(_protectedHostIdentity) || string.IsNullOrEmpty(RoomCode))
             {
                 Telemetry.RecordReconnectFailure("protected_resume_unavailable");
@@ -64,7 +65,7 @@ namespace CS2Prototype.Multiplayer
             IsConnecting = true;
             _protectedTryingResume = _protectedResumeUsed = true;
             Telemetry.RecordReconnectAttempt();
-            SetStatus("Conexão interrompida. Preparando nova validação EAC…");
+            SetStatus("Conexão interrompida. Preparando nova validação...");
             StartCoroutine(ReconnectAfterRelayShutdown(_sessionGeneration, room, name, team,
                 expectedHost, kills, deaths));
         }

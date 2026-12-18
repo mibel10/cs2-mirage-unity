@@ -98,8 +98,14 @@ namespace CS2Prototype.Multiplayer
         private void OnOpenRelayConnected()
         {
             if (_matchRelay?.IsOpenMatchBridge != true) return;
-            IsClient=true;
-            _hostEndPoint=OpenEndpoint(UgsNetworkGameService.OpenMatchServerId);
+            IPEndPoint host = OpenEndpoint(UgsNetworkGameService.OpenMatchServerId);
+            if (host == null)
+            {
+                OnOpenRelayFailed("Falha ao iniciar a sessão aberta local.");
+                return;
+            }
+            IsClient = true;
+            _hostEndPoint = host;
             SendAdmissionHello();
         }
 
