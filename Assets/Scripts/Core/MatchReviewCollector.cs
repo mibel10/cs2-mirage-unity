@@ -142,11 +142,14 @@ namespace CS2Prototype.Core
             else if (target.GetComponent<BotAI>() != null && IsLocalAttacker(attacker))
             {
                 var bot = target.GetComponent<BotAI>();
-                if (bot.FreeForAll || bot.Team != BotTeamRules.FromTeam(_game.LocalPlayerTeam))
+                bool enemy = bot.FreeForAll || bot.Team != BotTeamRules.FromTeam(_game.LocalPlayerTeam);
+                if (enemy)
+                {
                     _session.LocalUtility(health, target.LastDamageKind, 0, 0);
-                _session.RecordLocalDamage(_lastRound, health, false, target.gameObject.name);
-                // DamageApplied precedes OnDied and reports clamped actual PV, including the lethal hit.
-                if (target.CurrentHealth <= 0) _session.RecordLocalKill(_lastRound, target.gameObject.name);
+                    _session.RecordLocalDamage(_lastRound, health, false, target.gameObject.name);
+                    // DamageApplied precedes OnDied and reports clamped actual PV, including the lethal hit.
+                    if (target.CurrentHealth <= 0) _session.RecordLocalKill(_lastRound, target.gameObject.name);
+                }
             }
         }
 

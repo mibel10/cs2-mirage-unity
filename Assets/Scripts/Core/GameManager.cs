@@ -650,11 +650,12 @@ namespace CS2Prototype.Core
         {
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
             int slotOffset = net != null ? ((net.LocalPeerId % 5) - 2) : 0;
-            Vector3 basePos = _onlineTeam == "T"
+            string team = string.IsNullOrWhiteSpace(_playerTeam) ? _onlineTeam : _playerTeam;
+            Vector3 basePos = team == "T"
                 ? (tSpawnPoint != null ? tSpawnPoint.position : new Vector3(16f, 0.15f, 31f))
                 : (playerSpawnPoint != null ? playerSpawnPoint.position : new Vector3(16f, 0.15f, -31f));
             Vector3 spawnPos = basePos + new Vector3(slotOffset * 1.5f, 0f, 0f);
-            Quaternion spawnRot = _onlineTeam == "T" ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
+            Quaternion spawnRot = team == "T" ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
 
             if (_playerMovement != null)
             {
@@ -1445,7 +1446,8 @@ namespace CS2Prototype.Core
             RefreshScoreboards(_roundTimer, false);
             _hud?.UpdateMoney(PlayerMoney);
 
-            SeedLocalUtilities();
+            bool preserveUtilities = !isFirstRound && _playerHealth != null && !_playerHealth.IsDead;
+            SeedLocalUtilities(!preserveUtilities);
             float freezeSeconds = ReadBuyTiming().FreezeSeconds;
             OpenBuyWindow(freezeSeconds);
             StartCoroutine(FreezeTimeRoutine(freezeSeconds));

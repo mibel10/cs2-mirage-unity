@@ -424,6 +424,11 @@ namespace CS2Prototype.Weapons
             Part("Pivot pin", parent, Vector3.zero, new Vector3(.034f, .010f, .010f), material);
         }
 
+        internal void DetachOwnedMeshes()
+        {
+            meshes.Clear();
+        }
+
         private void OnDestroy()
         {
             for (int i = 0; i < meshes.Count; i++)

@@ -80,7 +80,7 @@ namespace CS2Prototype.Core
             if (game != null) game.StopRetakes();
             panel?.Show(false, false);
             Utilities?.Activate(false); Movement?.Activate(false);
-            if (ownedInput && game != null && game.IsOfflinePractice) game.SetPracticeInputBlocked(false);
+            if (ownedInput && game != null) game.SetPracticeInputBlocked(false);
         }
 
         public void SetPanelOpen(bool open)

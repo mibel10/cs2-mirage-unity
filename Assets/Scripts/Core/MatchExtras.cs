@@ -20,14 +20,20 @@ namespace CS2Prototype.Core
         // Guests keep the pause active until the host clears the requesting team.
         public static bool TickPause(ref float remaining, float dt, bool host)
         {
-            remaining = Math.Max(0, remaining - Math.Max(0, dt));
+            if (float.IsNaN(remaining) || float.IsInfinity(remaining) || remaining < 0) remaining = 0;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0) dt = 0;
+            remaining = Math.Max(0, remaining - dt);
             return host && remaining == 0;
         }
 
         public static float LiftStep(float height, bool up, float seconds)
         {
-            float step = LiftSpeed * Math.Max(0, seconds);
-            return up ? Math.Min(Top, height + step) : Math.Max(0, height - step);
+            if (float.IsNaN(height) || float.IsInfinity(height)) height = 0;
+            if (float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0) seconds = 0;
+            float step = LiftSpeed * seconds;
+            float next = up ? Math.Min(Top, height + step) : Math.Max(0, height - step);
+            if (float.IsNaN(next) || float.IsInfinity(next)) next = 0;
+            return next;
         }
     }
 

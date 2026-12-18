@@ -47,9 +47,11 @@ namespace CS2Prototype.Core
         internal bool Add(MatchReviewRecord record, out bool kept, bool persist = true)
         {
             kept = false;
-            if (!Valid(record)) return false;
-            foreach (var existing in _records) if (existing.sessionId == record.sessionId) return false;
-            _records.Insert(0, record.Copy());
+            if (record == null) return false;
+            var copy = record.Copy();
+            if (!Valid(copy)) return false;
+            foreach (var existing in _records) if (existing.sessionId == copy.sessionId) return false;
+            _records.Insert(0, copy);
             kept = true;
             if (_records.Count > MaxRecords) _records.RemoveRange(MaxRecords, _records.Count - MaxRecords);
             // A gravação pode falhar sem descartar a revisão disponível nesta sessão.
@@ -92,9 +94,13 @@ namespace CS2Prototype.Core
 
         public bool Clear(bool persist = true)
         {
+            var previous = new List<MatchReviewRecord>(_records);
             _records.Clear();
             LastError = null;
-            return !persist || Save();
+            if (!persist) return true;
+            if (Save()) return true;
+            _records = previous;
+            return false;
         }
 
         public void Load()

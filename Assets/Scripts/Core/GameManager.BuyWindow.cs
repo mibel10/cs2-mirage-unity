@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using UnityEngine;
 using CS2Prototype.Audio;
@@ -107,14 +107,14 @@ namespace CS2Prototype.Core
             {
                 if (IsFreeBuyMode) return true;
                 var spawn = _playerTeam == "T" && tSpawnPoint != null ? tSpawnPoint : playerSpawnPoint;
-                if (spawn == null || _playerMovement == null) return true; // fail-open: sem spawn ref não bloqueia
-                // Offline: janela de compra já é a restrição principal; não travar por zona mal posicionada.
+                if (spawn == null || _playerMovement == null) return true; // fail-open: sem spawn ref nÃ£o bloqueia
+                // Offline: janela de compra jÃ¡ Ã© a restriÃ§Ã£o principal; nÃ£o travar por zona mal posicionada.
                 if (!IsOnlineMatch) return true;
                 return WithinBuyZone(_playerMovement.transform.position, spawn.position, buyZoneRadius);
             }
         }
 
-        // Exposto para UI mostrar motivo amigável.
+        // Exposto para UI mostrar motivo amigÃ¡vel.
         public bool IsFreeBuyModeSafe => IsFreeBuyMode;
         private float _buyEndsAt = float.NegativeInfinity;
         private bool Alive => _playerHealth != null && !_playerHealth.IsDead;
@@ -192,13 +192,14 @@ namespace CS2Prototype.Core
             _weaponController?.SetCanShoot(CanPlayerFire && (menu == null || !menu.IsOpen));
         }
 
-        private void SeedLocalUtilities()
+        private void SeedLocalUtilities(bool clearExisting = true)
         {
-            // Granadas não spawnam mais por padrão: o jogador compra no menu (estilo CS2).
+            // Granadas não spawnam por padrão: o jogador compra no menu (estilo CS2).
             var thrower = _playerMovement != null ? _playerMovement.GetComponent<GrenadeThrowController>() : null;
             if (thrower == null) return;
             thrower.inventory ??= new UtilityInventory();
-            thrower.inventory.Clear();
+            if (clearExisting)
+                thrower.inventory.Clear();
         }
 
         private IEnumerator RunBuyFreezeCountdown(float seconds)
@@ -223,7 +224,7 @@ namespace CS2Prototype.Core
                 if (visible != last)
                 {
                     RefreshScoreboards(visible, false);
-                    _hud?.ShowRoundBanner($"COMPRA • INÍCIO EM {visible}s", new Color(.95f, .72f, .22f));
+                    _hud?.ShowRoundBanner($"COMPRA â€¢ INÃCIO EM {visible}s", new Color(.95f, .72f, .22f));
                     _audio?.PlaySound(SoundType.ScopeClick, .5f);
                     last = visible;
                 }
@@ -379,7 +380,11 @@ namespace CS2Prototype.Core
             if (!thrower.inventory.CanAdd(type)) return false;
             int price = UtilityPrice(type);
             if (!SpendMoney(price)) return false;
-            if (!thrower.inventory.Add(type)) return false;
+            if (!thrower.inventory.Add(type))
+            {
+                AddMoney(price);
+                return false;
+            }
             return true;
         }
     }

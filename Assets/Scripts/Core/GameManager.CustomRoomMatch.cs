@@ -162,6 +162,7 @@ namespace CS2Prototype.Core
             _onlineBombCarrierPeerId = _customNetwork.PickRoomCarrier(RoundNumber);
             _customMatch.carrier = _onlineBombCarrierPeerId;
             _customAppliedRound = RoundNumber;
+            _lastPurchase = null;
             _buyEndsAt = Time.time + _customMatch.buyRemaining;
             if (!_onlineIsFreeze) _customCompetition.SetLive();
             PublishCustomRoomSnapshot();

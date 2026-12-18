@@ -123,9 +123,9 @@ namespace CS2Prototype.Core
                 : Mathf.Max(0f, TimeRemaining - Time.deltaTime);
             if (TimeRemaining <= 0f)
             {
+                IsFinished = true;
                 if (isAuthoritative)
                 {
-                    IsFinished = true;
                     _audio?.PlaySound(SoundType.BombExplode, 1.0f);
                     OnExploded?.Invoke();
                 }

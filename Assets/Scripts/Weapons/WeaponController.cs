@@ -69,6 +69,7 @@ namespace CS2Prototype.Weapons
         private bool _isReloading;
         private int _scopeLevel;
         private bool _canShoot = true;
+        private bool _canShootBeforeUtility = true;
         private const float InspectDuration = 1.25f;
         // Fallback wall thickness (m) for non-BoxCollider walls; see MeasureWallThickness.
         private const float NominalWallThicknessMeters = 1f;
@@ -208,15 +209,20 @@ namespace CS2Prototype.Weapons
 
         public int PurchaseStampIfUnused(WeaponId id)
         {
-            int slot = (int)WeaponDatabase.GetDefinition(id).slot;
+            var def = WeaponDatabase.GetDefinition(id);
+            if (def == null || def.id != id) return 0;
+            int slot = (int)def.slot;
+            if (slot < 0 || slot >= _slots.Length) return 0;
             WeaponInstance inst = _slots[slot];
             return inst != null && inst.def.id == id && !inst.used ? inst.stamp : 0;
         }
 
         public bool TryReturnUnused(WeaponId id, int stamp)
         {
+            var def = WeaponDatabase.GetDefinition(id);
+            if (def == null || def.id != id) return false;
             if (stamp == 0 || PurchaseStampIfUnused(id) != stamp) return false;
-            WeaponSlot slot = WeaponDatabase.GetDefinition(id).slot;
+            WeaponSlot slot = def.slot;
             ClearSlot(slot);
             if (_activeSlot == (int)slot)
                 EquipSlot(_slots[0] != null ? 0 : _slots[1] != null ? 1 : 2);
@@ -307,6 +313,8 @@ namespace CS2Prototype.Weapons
             model.transform.localRotation = _holderBaseRot;
             model.transform.localScale = weaponHolder.localScale;
             model.SetActive(true);
+            var previewKnife = model.GetComponentInChildren<MirageKnifeView>();
+            previewKnife?.DetachOwnedMeshes();
             camera.Render();
             model.SetActive(false);
             Destroy(model);
@@ -320,7 +328,7 @@ namespace CS2Prototype.Weapons
                 if (_slots[i] == null) continue;
                 if (_slots[i].viewModel != null) Destroy(_slots[i].viewModel);
                 _slots[i].viewModel = CreateProceduralViewModel(_slots[i].def);
-                if (_slots[i].viewModel != null) _slots[i].viewModel.SetActive(i == _activeSlot && _scopeLevel == 0);
+                if (_slots[i].viewModel != null) _slots[i].viewModel.SetActive(i == _activeSlot && !_utilityEquipped && _scopeLevel == 0);
             }
             UpdateHUD();
         }
@@ -331,7 +339,7 @@ namespace CS2Prototype.Weapons
             if (knife == null) return;
             if (knife.viewModel != null) Destroy(knife.viewModel);
             knife.viewModel = CreateProceduralViewModel(knife.def);
-            if (knife.viewModel != null) knife.viewModel.SetActive(_activeSlot == (int)WeaponSlot.Melee);
+            if (knife.viewModel != null) knife.viewModel.SetActive(_activeSlot == (int)WeaponSlot.Melee && !_utilityEquipped && _scopeLevel == 0);
             UpdateHUD();
         }
 
@@ -390,6 +398,7 @@ namespace CS2Prototype.Weapons
         }
 
         // Usado pelo sistema de granadas/C4 para "equipar" utilitário como item real.
+        // Usado pelo sistema de granadas/C4 para equipar utilitário como item real.
         public void SetUtilityEquipped(bool equipped)
         {
             _utilityEquipped = equipped;
@@ -397,6 +406,7 @@ namespace CS2Prototype.Weapons
                 ActiveWeapon.viewModel.SetActive(!equipped && _scopeLevel == 0);
             if (equipped)
             {
+                _canShootBeforeUtility = _canShoot;
                 _inspectUntil = 0f;
                 _burstRemaining = 0;
                 CancelReload();
@@ -406,7 +416,7 @@ namespace CS2Prototype.Weapons
             else
             {
                 var gm = FindFirstObjectByType<CS2Prototype.Core.GameManager>();
-                SetCanShoot(gm == null || gm.CanPlayerFire);
+                SetCanShoot(_canShootBeforeUtility && (gm == null || gm.CanPlayerFire));
             }
         }
 
@@ -899,7 +909,7 @@ namespace CS2Prototype.Weapons
                     float dmg = heavyStab ? 100f : def.baseDamage;
                     KillFlags hitFlags = hitbox.isHead ? KillFlags.Headshot : KillFlags.None;
                     if (IsPointInsideSmoke(hit.point, ray.direction)) hitFlags |= KillFlags.ThroughSmoke;
-                    ConfirmLocalImpact(hitbox, hit, dmg, def, hitFlags, .70f, .85f);
+                    ConfirmLocalImpact(hitbox, hit, dmg, def, hitFlags, def.armorPenetration, .85f);
                 }
                 else if (remoteHitbox != null && remoteHitbox.ownerAvatar != null)
                 {
