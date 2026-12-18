@@ -158,8 +158,7 @@ namespace CS2Prototype.UI
             if (_mainMenu != null)
             {
                 if (_mainMenu.pauseMenuRoot != null && _mainMenu.pauseMenuRoot.activeSelf) list.Add(_mainMenu.pauseMenuRoot.transform);
-                if (_mainMenu.settingsPanelRoot != null && _mainMenu.settingsPanelRoot.activeInHierarchy) list.Add(_mainMenu.settingsPanelRoot.transform);
-                if (_mainMenu.keybindsPanelRoot != null && _mainMenu.keybindsPanelRoot.activeInHierarchy) list.Add(_mainMenu.keybindsPanelRoot.transform);
+                if (_mainMenu.settingsTabPanel != null && _mainMenu.settingsTabPanel.activeInHierarchy) list.Add(_mainMenu.settingsTabPanel.transform);
                 if (_mainMenu.mainMenuRoot != null && _mainMenu.mainMenuRoot.activeInHierarchy) list.Add(_mainMenu.mainMenuRoot.transform);
             }
             return list.ToArray();

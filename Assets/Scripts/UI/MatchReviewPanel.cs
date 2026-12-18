@@ -175,11 +175,11 @@ namespace CS2Prototype.UI
         {
             _panel = MakePanel(transform, "PostMatchReview", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, BackdropColor);
 
-            RectTransform card = MakePanel(_panel.transform, "Card", new Vector2(0.06f, 0.08f), new Vector2(0.94f, 0.92f), Vector2.zero, Vector2.zero, PanelColor).rectTransform;
+            RectTransform card = MakePanel(_panel.transform, "Card", new Vector2(0.06f, 0.08f), new Vector2(0.94f, 0.92f), Vector2.zero, Vector2.zero, PanelColor).GetComponent<RectTransform>();
             AddOutline(card.gameObject, new Color(0.20f, 0.33f, 0.45f, 0.9f), 2f);
 
             // Header
-            RectTransform header = MakePanel(card, "Header", new Vector2(0f, 0.88f), new Vector2(1f, 1f), Vector2.zero, Vector2.zero, new Color(0.07f, 0.12f, 0.18f, 1f)).rectTransform;
+            RectTransform header = MakePanel(card, "Header", new Vector2(0f, 0.88f), new Vector2(1f, 1f), Vector2.zero, Vector2.zero, new Color(0.07f, 0.12f, 0.18f, 1f)).GetComponent<RectTransform>();
             _header = MakeText(header, "Title", font, 30, FontStyle.Bold, TextAnchor.MiddleLeft, TextColor);
             Stretch(_header.rectTransform, new Vector2(0.03f, 0.15f), new Vector2(0.72f, 0.85f));
             _subHeader = MakeText(header, "Subtitle", font, 15, FontStyle.Normal, TextAnchor.MiddleLeft, MutedColor);
@@ -189,14 +189,14 @@ namespace CS2Prototype.UI
             _closeButton = MakeButton(header, "Close", font, "FECHAR", new Vector2(0.86f, 0.22f), new Vector2(0.97f, 0.78f), Close, new Color(0.20f, 0.28f, 0.36f, 1f));
 
             // Left column: summary + events
-            RectTransform summaryCard = MakePanel(card, "SummaryCard", new Vector2(0.025f, 0.56f), new Vector2(0.61f, 0.84f), Vector2.zero, Vector2.zero, CardColor).rectTransform;
+            RectTransform summaryCard = MakePanel(card, "SummaryCard", new Vector2(0.025f, 0.56f), new Vector2(0.61f, 0.84f), Vector2.zero, Vector2.zero, CardColor).GetComponent<RectTransform>();
             MakeSectionTitle(summaryCard, font, "RESUMO DA SESSÃO");
             _summary = MakeText(summaryCard, "Summary", font, 18, FontStyle.Normal, TextAnchor.UpperLeft, TextColor);
             Stretch(_summary.rectTransform, new Vector2(0.03f, 0.06f), new Vector2(0.97f, 0.78f));
             _summary.horizontalOverflow = HorizontalWrapMode.Wrap;
             _summary.verticalOverflow = VerticalWrapMode.Truncate;
 
-            RectTransform eventsCard = MakePanel(card, "EventsCard", new Vector2(0.025f, 0.14f), new Vector2(0.61f, 0.53f), Vector2.zero, Vector2.zero, CardAltColor).rectTransform;
+            RectTransform eventsCard = MakePanel(card, "EventsCard", new Vector2(0.025f, 0.14f), new Vector2(0.61f, 0.53f), Vector2.zero, Vector2.zero, CardAltColor).GetComponent<RectTransform>();
             MakeSectionTitle(eventsCard, font, "EVENTOS REGISTRADOS");
             _events = MakeText(eventsCard, "Events", font, 17, FontStyle.Normal, TextAnchor.UpperLeft, TextColor);
             Stretch(_events.rectTransform, new Vector2(0.03f, 0.18f), new Vector2(0.97f, 0.80f));
@@ -218,7 +218,7 @@ namespace CS2Prototype.UI
             }, AccentSoftColor);
 
             // Right column: map + death details
-            RectTransform mapCard = MakePanel(card, "MapCard", new Vector2(0.63f, 0.30f), new Vector2(0.975f, 0.84f), Vector2.zero, Vector2.zero, CardColor).rectTransform;
+            RectTransform mapCard = MakePanel(card, "MapCard", new Vector2(0.63f, 0.30f), new Vector2(0.975f, 0.84f), Vector2.zero, Vector2.zero, CardColor).GetComponent<RectTransform>();
             MakeSectionTitle(mapCard, font, "SUAS MORTES NO MAPA (ESQUEMÁTICO)");
             GameObject mapRoot = new GameObject("OwnDeathSchematic", typeof(RectTransform), typeof(CanvasRenderer), typeof(MatchReviewDeathMap));
             RectTransform mapRect = (RectTransform)mapRoot.transform;
@@ -231,7 +231,7 @@ namespace CS2Prototype.UI
             MakeButton(mapCard, "FloorMain", font, "PRINCIPAL", new Vector2(0.36f, 0.05f), new Vector2(0.64f, 0.16f), () => { _map.SetFloor(0); RefreshDeath(); }, new Color(0.16f, 0.24f, 0.33f, 1f));
             MakeButton(mapCard, "FloorUp", font, "ANDAR ALTO", new Vector2(0.66f, 0.05f), new Vector2(0.96f, 0.16f), () => { _map.SetFloor(1); RefreshDeath(); }, new Color(0.16f, 0.24f, 0.33f, 1f));
 
-            RectTransform deathCard = MakePanel(card, "DeathCard", new Vector2(0.63f, 0.14f), new Vector2(0.975f, 0.28f), Vector2.zero, Vector2.zero, CardAltColor).rectTransform;
+            RectTransform deathCard = MakePanel(card, "DeathCard", new Vector2(0.63f, 0.14f), new Vector2(0.975f, 0.28f), Vector2.zero, Vector2.zero, CardAltColor).GetComponent<RectTransform>();
             MakeSectionTitle(deathCard, font, "DETALHE DA MORTE");
             _deathLabel = MakeText(deathCard, "DeathLabel", font, 16, FontStyle.Normal, TextAnchor.UpperLeft, TextColor);
             Stretch(_deathLabel.rectTransform, new Vector2(0.03f, 0.10f), new Vector2(0.69f, 0.72f));
@@ -246,7 +246,7 @@ namespace CS2Prototype.UI
             }, AccentSoftColor);
 
             // Bottom navigation / status
-            RectTransform bottom = MakePanel(card, "Bottom", new Vector2(0f, 0f), new Vector2(1f, 0.11f), Vector2.zero, Vector2.zero, new Color(0.06f, 0.10f, 0.14f, 1f)).rectTransform;
+            RectTransform bottom = MakePanel(card, "Bottom", new Vector2(0f, 0f), new Vector2(1f, 0.11f), Vector2.zero, Vector2.zero, new Color(0.06f, 0.10f, 0.14f, 1f)).GetComponent<RectTransform>();
             MakeButton(bottom, "Older", font, "◀ SESSÃO ANTERIOR", new Vector2(0.025f, 0.20f), new Vector2(0.20f, 0.80f), () =>
             {
                 if (_store.Count > 0)

@@ -14,7 +14,7 @@ namespace CS2Prototype.Multiplayer
         private readonly Dictionary<IPEndPoint,ulong> _openEndpoints = new Dictionary<IPEndPoint,ulong>();
         private int _openEndpointPort = 2;
         private double _openHandshakeDeadline, _openRetryAt;
-        private string _openRetryCode, _openRetryName, _openRetryTeam;
+        private string _openRetryCode, _openRetryName, _openRetryTeam, _openRetryMap;
 
         private async void StartOpenRelayMatch(bool host,string code,string name,string team,string map,
             string publicRoom = null, MirageRoomDirectory.Seat roomSeat = null, OpenGuestTicket resume = null,

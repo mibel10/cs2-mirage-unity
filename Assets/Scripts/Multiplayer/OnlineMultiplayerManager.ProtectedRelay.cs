@@ -107,7 +107,7 @@ namespace CS2Prototype.Multiplayer
             try { ProcessPacket(RelayRemoteEndpoint, text); }
             catch (Exception)
             {
-                double now = Time.realtimeSinceStartupAsDouble;
+                double now = UnityEngine.Time.realtimeSinceStartupAsDouble;
                 if (now - _lastProtectedRelayPacketWarnAt >= 1d)
                 {
                     _lastProtectedRelayPacketWarnAt = now;

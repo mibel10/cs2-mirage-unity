@@ -68,7 +68,7 @@ namespace CS2Prototype.UI
             StyleScopeLabel(calibrate, new Color(0.45f, 0.45f, 0.48f, 0.92f));
         }
 
-        private Text CreateCompactButton(Font font, string name, Vector2 anchoredPos, Vector2 size, Vector2 anchor, UnityEngine.Events.UnityAction onClick)
+        private Text CreateCompactButton(Font font, string name, Vector2 anchoredPos, Vector2 size, Vector2 anchor, System.Action onClick)
         {
             Text label = MirageHudSettings.Button(touchRoot.transform, name, font, anchoredPos, size, onClick, anchor);
             if (label == null) return null;

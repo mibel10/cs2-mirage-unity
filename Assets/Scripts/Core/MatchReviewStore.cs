@@ -99,7 +99,8 @@ namespace CS2Prototype.Core
             LastError = null;
             if (!persist) return true;
             if (Save()) return true;
-            _records = previous;
+            _records.Clear();
+            _records.AddRange(previous);
             return false;
         }
 

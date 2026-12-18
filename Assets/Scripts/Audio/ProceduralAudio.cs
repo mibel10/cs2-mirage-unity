@@ -519,9 +519,9 @@ namespace CS2Prototype.Audio
                 voice.spread = 35f;
                 if (_globalSource != null) voice.outputAudioMixerGroup = _globalSource.outputAudioMixerGroup;
                 if (spatial) _lowPass[slot] = speaker.AddComponent<AudioLowPassFilter>();
-                var tail = speaker.AddComponent<AudioReverbFilter>();
-                tail.reverbPreset = AudioReverbPreset.Room;
-                _tails[filter] = tail;
+                var reverb = speaker.AddComponent<AudioReverbFilter>();
+                reverb.reverbPreset = AudioReverbPreset.Room;
+                _tails[filter] = reverb;
                 voices[slot] = voice;
             }
 

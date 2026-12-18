@@ -401,6 +401,24 @@ namespace CS2Prototype.UI
             outline.effectDistance = new Vector2(1f, -1f);
         }
 
+        private Text MakeText(Transform parent, string name, string text, int size, FontStyle style, TextAnchor anchor, Color color)
+        {
+            var node = new GameObject(name, typeof(RectTransform), typeof(Text));
+            node.transform.SetParent(parent, false);
+            Text label = node.GetComponent<Text>();
+            label.font = font;
+            label.fontSize = size;
+            label.fontStyle = style;
+            label.text = text;
+            label.color = color;
+            label.alignment = anchor;
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            label.verticalOverflow = VerticalWrapMode.Overflow;
+            label.supportRichText = false;
+            label.raycastTarget = false;
+            return label;
+        }
+
         private Text MakeLabel(Transform parent, string name, string text, int size, FontStyle style, float x, float y, float width, float height, Color color)
         {
             var node = new GameObject(name, typeof(RectTransform), typeof(Text));

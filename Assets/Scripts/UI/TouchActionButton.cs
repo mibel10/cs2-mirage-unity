@@ -51,7 +51,7 @@ namespace CS2Prototype.UI
             _interactHolders = 0;
             CrossPlatformInput.TouchFireHeld = false;
             CrossPlatformInput.TouchInteractHeld = false;
-            CrossPlatformInput.TouchCrouchHeld = false;
+            CrossPlatformInput.TouchCrouchToggled = false;
             CrossPlatformInput.TouchWalkHeld = false;
         }
 

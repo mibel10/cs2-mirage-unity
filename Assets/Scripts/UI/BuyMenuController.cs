@@ -697,7 +697,7 @@ namespace CS2Prototype.UI
         private string GetEntryPriceText(ShopEntry entry)
         {
             if (entry.isUtility)
-                return "$" + (_gameManager != null ? _gameManager.UtilityPrice(entry.utility) : GameManager.UtilityPrice(entry.utility));
+                return "$" + (GameManager.UtilityPrice(entry.utility));
             if (entry.isEquipment)
                 return GetEquipmentPriceText(entry.equipmentId);
             WeaponDefinition def = WeaponDatabase.GetDefinition(entry.weapon);
@@ -877,7 +877,7 @@ namespace CS2Prototype.UI
                 return;
 
             _detailTitle.text = LabelUtility(type).ToUpperInvariant();
-            int price = _gameManager != null ? _gameManager.UtilityPrice(type) : GameManager.UtilityPrice(type);
+            int price = GameManager.UtilityPrice(type);
             _detailPrice.text = "$" + price;
             _detailDescription.text = GetUtilityDescription(type) + "\n\nCompra e equipa no inventário de utilitários.\nUse M1 para arremesso longo e M2 para curto.";
 
@@ -994,7 +994,7 @@ namespace CS2Prototype.UI
 
                 if (entry.isUtility)
                 {
-                    int price = _gameManager != null ? _gameManager.UtilityPrice(entry.utility) : GameManager.UtilityPrice(entry.utility);
+                    int price = GameManager.UtilityPrice(entry.utility);
                     affordable = canBuy && money >= price;
                     state = affordable ? "DISPONÍVEL" : "SEM SALDO / BLOQUEADO";
                 }
