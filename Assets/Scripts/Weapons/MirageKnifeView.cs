@@ -50,6 +50,7 @@ namespace CS2Prototype.Weapons
             float idleBob = idle * Mathf.Sin(t * 1.7f) * .0022f;
             float idleRoll = idle * Mathf.Sin(t * 1.2f) * .55f;
             float idleYaw = idle * Mathf.Sin(t * .9f + .35f) * .35f;
+            float inspectS = inspecting ? inspect : 0f;
 
             mechanism.localPosition = basePos + new Vector3(0f, idleBob, 0f);
             mechanism.localRotation = baseRot * Quaternion.Euler(
@@ -59,45 +60,63 @@ namespace CS2Prototype.Weapons
 
             if (model == KnifeModelId.Butterfly)
             {
+                // Draw: closed -> quick fan open -> settle. Inspect: repeated balisong rollovers.
                 float closed = 1f - Smooth01(draw, .02f, .92f);
-                float fan = inspecting ? Mathf.Sin(inspect * Mathf.PI * 3f) : 0f;
-                float fan2 = inspecting ? Mathf.Sin(inspect * Mathf.PI * 6f) : 0f;
-                float safe = closed * 178f + fan * show * 95f + fan2 * show * 18f;
-                float bite = -closed * 178f - fan * show * 72f + fan2 * show * 12f;
+                float drawFan = (1f - closed) * Mathf.Sin(Mathf.Clamp01(draw / .92f) * Mathf.PI);
+                float fan = inspecting ? Mathf.Sin(inspectS * Mathf.PI * 4f) : drawFan;
+                float fan2 = inspecting ? Mathf.Sin(inspectS * Mathf.PI * 8f) : drawFan * .35f;
+                float safe = closed * 178f + fan * (inspecting ? show * 105f : 52f) + fan2 * (inspecting ? show * 18f : 10f);
+                float bite = -closed * 178f - fan * (inspecting ? show * 84f : 40f) + fan2 * (inspecting ? show * 12f : 6f);
                 safeHandle.localRotation = Quaternion.Euler(safe, 0f, 0f);
                 biteHandle.localRotation = Quaternion.Euler(bite, 0f, 0f);
-                bladePivot.localRotation = Quaternion.Euler(fan * show * -18f, 0f, 0f);
-                mechanism.localPosition = basePos + new Vector3(show * -.01f, idleBob + show * .012f, show * -.03f);
+                bladePivot.localRotation = Quaternion.Euler(fan * (inspecting ? show * -18f : -8f), 0f, 0f);
+                mechanism.localPosition = basePos + new Vector3(show * -.012f, idleBob + show * .016f + drawFan * .008f, show * -.035f - drawFan * .01f);
+                mechanism.localRotation = baseRot * Quaternion.Euler(-show * 8f + drawFan * -6f, -show * 24f + drawFan * 10f, show * 48f + drawFan * 22f + idleRoll);
             }
             else if (model == KnifeModelId.Stiletto)
             {
+                // Draw: blade snaps out with a small overshoot. Inspect: side roll and tip presentation.
                 float snap = Smooth01(draw, .10f, .42f);
-                float settle = Mathf.Sin(Mathf.Clamp01((draw - .42f) / .18f) * Mathf.PI) * .06f * (1f - show);
-                float openAngle = 178f * (1f - snap) + settle * 18f;
+                float overshoot = Mathf.Sin(Mathf.Clamp01((draw - .28f) / .24f) * Mathf.PI);
+                float settle = Mathf.Max(0f, overshoot) * (1f - show) * 10f;
+                float openAngle = 178f * (1f - snap) - settle;
                 bladePivot.localRotation = Quaternion.Euler(openAngle, 0f, 0f);
-                mechanism.localRotation = baseRot * Quaternion.Euler(-show * 18f - snap * 2f, -show * 32f, show * 50f + idleRoll);
-                mechanism.localPosition = basePos + new Vector3(show * -.008f, idleBob + show * .01f, show * -.025f + (1f - snap) * -.01f);
+                mechanism.localRotation = baseRot * Quaternion.Euler(
+                    -show * 18f - snap * 2f + show * Mathf.Sin(inspectS * Mathf.PI) * -6f,
+                    -show * 36f + show * Mathf.Sin(inspectS * Mathf.PI * 2f) * 10f,
+                    show * 58f + idleRoll);
+                mechanism.localPosition = basePos + new Vector3(show * -.010f, idleBob + show * .014f, show * -.030f + (1f - snap) * -.014f);
             }
             else if (model == KnifeModelId.Karambit)
             {
+                // Draw: quick pull/flip into reverse grip. Inspect: CS-like finger roll/spin around the ring.
                 float ready = Smooth01(draw, .0f, .55f);
-                float spin = show * Mathf.Sin(inspect * Mathf.PI * 2f) * 35f;
+                float drawFlip = (1f - ready) * 1f;
+                float spin = inspecting ? Mathf.Sin(inspectS * Mathf.PI * 2f) * 165f : 0f;
+                float roll = inspecting ? Mathf.Sin(inspectS * Mathf.PI * 2f) * 18f : 0f;
+                float present = show * Mathf.Sin(inspectS * Mathf.PI);
                 bladePivot.localRotation = Quaternion.Euler(0f, 0f, 0f);
                 mechanism.localRotation = baseRot * Quaternion.Euler(
-                    Mathf.Lerp(28f, 0f, ready) - show * 25f,
-                    Mathf.Lerp(18f, 0f, ready) - show * 55f + spin,
-                    Mathf.Lerp(-35f, 0f, ready) + show * 95f);
-                mechanism.localPosition = basePos + new Vector3(show * -.015f, idleBob + show * .018f, Mathf.Lerp(-.05f, 0f, ready) + show * -.02f);
+                    Mathf.Lerp(34f, 0f, ready) - present * 28f + roll,
+                    Mathf.Lerp(28f, -8f, ready) - present * 35f,
+                    Mathf.Lerp(-48f, 8f, ready) + spin + present * 40f);
+                mechanism.localPosition = basePos + new Vector3(
+                    present * -.018f + Mathf.Sin(inspectS * Mathf.PI * 2f) * show * .010f,
+                    idleBob + present * .024f + drawFlip * -.010f,
+                    Mathf.Lerp(-.062f, 0f, ready) + present * -.024f);
             }
             else
             {
+                // Classic/Huntsman: draw slice-in, inspect flips blade to show both sides.
                 float ready = Smooth01(draw, .0f, .45f);
+                float flip = inspecting ? Mathf.Sin(inspectS * Mathf.PI * 2f) * 85f : 0f;
+                float tilt = show * Mathf.Sin(inspectS * Mathf.PI);
                 bladePivot.localRotation = Quaternion.identity;
                 mechanism.localRotation = baseRot * Quaternion.Euler(
-                    Mathf.Lerp(18f, 0f, ready) - show * 20f,
-                    Mathf.Lerp(10f, 0f, ready) - show * 40f,
-                    Mathf.Lerp(-18f, 0f, ready) + show * 70f + idleRoll);
-                mechanism.localPosition = basePos + new Vector3(show * -.012f, idleBob + show * .015f, Mathf.Lerp(-.035f, 0f, ready) + show * -.018f);
+                    Mathf.Lerp(18f, 0f, ready) - tilt * 24f,
+                    Mathf.Lerp(10f, 0f, ready) - tilt * 46f + Mathf.Sin(inspectS * Mathf.PI * 2f) * show * 12f,
+                    Mathf.Lerp(-18f, 0f, ready) + flip + tilt * 24f + idleRoll);
+                mechanism.localPosition = basePos + new Vector3(tilt * -.014f, idleBob + tilt * .018f, Mathf.Lerp(-.035f, 0f, ready) + tilt * -.022f);
             }
         }
 

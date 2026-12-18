@@ -151,6 +151,7 @@ namespace CS2Prototype.Combat
         private void MaintainOnlineUtilityInventory()
         {
             if (game == null || !game.IsOnlineMatch || !HasTransport(OnlineMultiplayerManager.Instance)) return;
+            inventory ??= new UtilityInventory();
             TrackAllowanceRespawns(OnlineMultiplayerManager.Instance);
             if (inventoryRound == game.RoundNumber) return;
             inventoryRound = game.RoundNumber;
@@ -162,6 +163,7 @@ namespace CS2Prototype.Combat
 
         private bool TryOnlineThrow(UtilityType type, int strength, Vector3 aim)
         {
+            inventory ??= new UtilityInventory();
             var net = OnlineMultiplayerManager.Instance;
             if (!HasTransport(net))
             {
@@ -253,7 +255,7 @@ namespace CS2Prototype.Combat
 
         private void NoteAcceptedThrow(UtilityType kind, int strength = -1)
         {
-            inventory.Use(kind);
+            (inventory ??= new UtilityInventory()).Use(kind);
             string label = strength < 0 ? RadioCallouts.GetCallout(kind) :
                 RadioCallouts.GetCallout(kind) + " • " + ThrowModeLabel((ThrowMode)strength);
             hud?.ShowWarningToast(label, new Color(1f, .85f, .2f));
@@ -417,10 +419,11 @@ namespace CS2Prototype.Combat
         {
             var c = onlineController;
             var net = OnlineMultiplayerManager.Instance;
-            if (c != null) c.RollObservedRound(round);
             if (c == null || throwId <= 0 || ownerPeerId <= 0 || !c.CanReceiveHostEvent(round) ||
                 !TryType(type, out var kind) || !IsWorldPosition(origin) || !IsFinite(velocity) ||
-                velocity.sqrMagnitude > 324f || !AddObserved(c.observedLaunches, c.observedLaunchOrder, throwId)) return;
+                velocity.sqrMagnitude > 324f) return;
+            c.RollObservedRound(round);
+            if (!AddObserved(c.observedLaunches, c.observedLaunchOrder, throwId)) return;
             if (ownerPeerId == net.LocalPeerId) c.NoteAcceptedThrow(kind);
             if (c.observedDetonations.Contains(throwId)) return;
             // Cosmetic replica only: it never creates a cloud, damage or a
@@ -432,9 +435,10 @@ namespace CS2Prototype.Combat
         public static void ReceiveOnlineUtilityEffect(int round, int throwId, int type, Vector3 pos)
         {
             var c = onlineController;
-            if (c != null) c.RollObservedRound(round);
             if (c == null || throwId <= 0 || !c.CanReceiveHostEvent(round) || !IsWorldPosition(pos) ||
-                !TryType(type, out var kind) || !AddObserved(c.observedDetonations, c.observedDetonationOrder, throwId)) return;
+                !TryType(type, out var kind)) return;
+            c.RollObservedRound(round);
+            if (!AddObserved(c.observedDetonations, c.observedDetonationOrder, throwId)) return;
             if (c.proxies.TryGetValue(throwId, out var projectile))
             {
                 c.proxies.Remove(throwId);

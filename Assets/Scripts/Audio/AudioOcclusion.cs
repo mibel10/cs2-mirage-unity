@@ -28,6 +28,60 @@ namespace CS2Prototype.Audio
                 default: return 1.0f;
             }
         }
+
+        /// <summary>
+        /// Distance-based air absorption cutoff (Hz). Higher distance = darker.
+        /// Keeps gunshots readable at range while removing harsh crack.
+        /// </summary>
+        public static float GetDistanceCutoff(float distance, bool gunshot)
+        {
+            if (!float.IsFinite(distance) || distance <= 0f) return 22000f;
+            if (gunshot)
+                return Mathf.Lerp(22000f, 1400f, Mathf.InverseLerp(6f, 50f, distance));
+            return Mathf.Lerp(22000f, 1800f, Mathf.InverseLerp(3f, 45f, distance));
+        }
+
+        /// <summary>Distance volume attenuation for spatial cues (subtle, complements rolloff).</summary>
+        public static float GetDistanceVolume(float distance, bool gunshot)
+        {
+            if (!float.IsFinite(distance) || distance <= 0f) return 1f;
+            if (gunshot)
+                return Mathf.Lerp(1f, 0.78f, Mathf.InverseLerp(14f, 60f, distance));
+            return Mathf.Lerp(1f, 0.72f, Mathf.InverseLerp(8f, 40f, distance));
+        }
+
+        /// <summary>
+        /// Occlusion factor from a simple raycast-style check: 0 = clear, 1 = fully occluded.
+        /// verticalDelta helps represent floor separation.
+        /// </summary>
+        public static float ComputeOcclusion(bool pathBlocked, float verticalDelta, float distance)
+        {
+            if (!pathBlocked) return 0f;
+            float occ = 1f;
+            // Slightly less occlusion at very close range (door edge / thin cover cases).
+            occ *= Mathf.Lerp(0.65f, 1f, Mathf.InverseLerp(1.2f, 6f, distance));
+            if (Mathf.Abs(verticalDelta) >= 2.9f) occ = Mathf.Min(1f, occ + 0.2f);
+            return Mathf.Clamp01(occ);
+        }
+
+        /// <summary>Apply occlusion to cutoff/volume. Returns filtered cutoff.</summary>
+        public static float ApplyOcclusion(float baseCutoff, float occlusion01, bool gunshot, out float volumeMul)
+        {
+            occlusion01 = Mathf.Clamp01(occlusion01);
+            float occCutoff = gunshot ? 1800f : 1400f;
+            float cutoff = Mathf.Lerp(baseCutoff, Mathf.Min(baseCutoff, occCutoff), occlusion01);
+            volumeMul = Mathf.Lerp(1f, gunshot ? 0.46f : 0.55f, occlusion01);
+            return cutoff;
+        }
+
+        /// <summary>Chooses a simple reverb preset name cue for callers that want a space feel.</summary>
+        public static AudioReverbPreset GetReverbPreset(bool indoor, bool occluded)
+        {
+            if (occluded && indoor) return AudioReverbPreset.StoneCorridor;
+            if (occluded) return AudioReverbPreset.Room;
+            if (indoor) return AudioReverbPreset.Quarry;
+            return AudioReverbPreset.Plain;
+        }
     }
 
     public class C4BipController
@@ -57,6 +111,14 @@ namespace CS2Prototype.Audio
             // in a burst when the game resumes after a hitch.
             _timer = Mathf.Max(beepInterval * .5f, _timer + beepInterval);
             return beepInterval;
+        }
+
+        /// <summary>Additive helper: normalized urgency 0..1 from remaining fuse time.</summary>
+        public static float Urgency01(float remaining, float duration)
+        {
+            duration = Mathf.Max(0.1f, duration);
+            if (!float.IsFinite(remaining)) return 0f;
+            return 1f - Mathf.Clamp01(remaining / duration);
         }
     }
 

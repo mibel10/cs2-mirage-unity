@@ -240,18 +240,26 @@ namespace CS2Prototype.Audio
         private void FireBeat(float remaining)
         {
             if (_audio == null) return;
+            float intensity = RoundTensionCurve.Intensity(remaining);
             float baseVolume = RoundTensionCurve.VolumeFor(remaining, VolumeSetting) * SwellFactor;
             float accent = Accents[Mathf.Abs(_beatIndex) % Accents.Length];
+            // Final seconds: slightly stronger downbeat for "heartbeat" pressure, still bounded.
+            float pulseScale = Mathf.Lerp(1f, 1.12f, intensity);
             PlayPulse(_audio.TensionPulseClip, RoundTensionCurve.PitchFor(remaining, false),
-                baseVolume * PulseGain * accent);
-            if (RoundTensionCurve.TickOnBeat(remaining)) FireTick(remaining, 1f);
+                baseVolume * PulseGain * accent * pulseScale);
+            if (RoundTensionCurve.TickOnBeat(remaining)) FireTick(remaining, Mathf.Lerp(0.9f, 1.15f, intensity));
+            // Last 2 seconds: add a faint secondary pulse for urgency without clipping.
+            if (remaining <= 2.2f)
+                PlayPulse(_audio.TensionPulseClip, Mathf.Clamp(RoundTensionCurve.PitchFor(remaining, false) * 1.08f, 0.5f, 2.5f),
+                    baseVolume * 0.18f);
         }
 
         private void FireTick(float remaining, float scale)
         {
             if (_audio == null) return;
+            float intensity = RoundTensionCurve.Intensity(remaining);
             PlayPulse(_audio.TensionTickClip, RoundTensionCurve.PitchFor(remaining, true),
-                RoundTensionCurve.VolumeFor(remaining, VolumeSetting) * SwellFactor * TickGain * scale);
+                RoundTensionCurve.VolumeFor(remaining, VolumeSetting) * SwellFactor * TickGain * scale * Mathf.Lerp(1f, 1.1f, intensity));
         }
 
         private void UpdateDrone(float dt)

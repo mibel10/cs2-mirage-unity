@@ -108,8 +108,14 @@ namespace CS2Prototype.Core
                 case MirageArenaCatalog.Arena.Prisma: Prism(step); break;
                 case MirageArenaCatalog.Arena.Horizonte: Railway(step); break;
                 case MirageArenaCatalog.Arena.Torre:
+                case MirageArenaCatalog.Arena.Mirante:
                     if (gameManager != null && (gameManager.CurrentRoundPhase == GameManager.LocalRoundPhase.Live ||
                         gameManager.IsOfflinePractice)) Tower(step);
+                    break;
+                case MirageArenaCatalog.Arena.Circuito:
+                case MirageArenaCatalog.Arena.Fundicao:
+                    if (gameManager != null && (gameManager.CurrentRoundPhase == GameManager.LocalRoundPhase.Live ||
+                        gameManager.IsOfflinePractice)) Observatory(step);
                     break;
             }
             if (online && Lift != null && net.HasRoomRuntime)

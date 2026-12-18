@@ -33,7 +33,20 @@ namespace CS2Prototype.Core
 
         public static void RegisterMap(MapDefinition map)
         {
-            if (map != null && !string.IsNullOrEmpty(map.mapId)) Maps[map.mapId] = map;
+            if (map == null || string.IsNullOrEmpty(map.mapId)) return;
+            Maps[map.mapId] = map;
+            string canonical = MapDefinition.NormalizeId(map.mapId);
+            if (!string.IsNullOrEmpty(canonical)) Maps[canonical] = map;
+            string importId = MapDefinition.NormalizeId(map.importId);
+            if (!string.IsNullOrEmpty(importId)) Maps[importId] = map;
+            if (map.aliases != null)
+            {
+                for (int i = 0; i < map.aliases.Length; i++)
+                {
+                    string alias = MapDefinition.NormalizeId(map.aliases[i]);
+                    if (!string.IsNullOrEmpty(alias)) Maps[alias] = map;
+                }
+            }
         }
 
         /// <summary>World-position API for radar/ping callers. HUD registers the active map.
@@ -42,12 +55,21 @@ namespace CS2Prototype.Core
         {
             if (mapId != null && Finite(worldPosition))
             {
-                if (Maps.TryGetValue(mapId, out var map) && map != null)
-                    return ResolveLocal(mapId, map.transform.InverseTransformPoint(worldPosition));
+                if (TryGetRegisteredMap(mapId, out var map))
+                    return ResolveLocal(map.mapId, map.transform.InverseTransformPoint(worldPosition));
                 // A map id alone is not enough to convert an arbitrary world coordinate to
                 // authored local space. Do not silently assume an origin or reveal a guessed label.
             }
             return Fallback(mapId);
+        }
+
+        private static bool TryGetRegisteredMap(string mapId, out MapDefinition map)
+        {
+            if (Maps.TryGetValue(mapId, out map) && map != null) return true;
+            string normalized = MapDefinition.NormalizeId(mapId);
+            if (!string.IsNullOrEmpty(normalized) && Maps.TryGetValue(normalized, out map) && map != null) return true;
+            map = null;
+            return false;
         }
 
         public static string Resolve(MapDefinition map, Vector3 worldPosition)
@@ -69,23 +91,63 @@ namespace CS2Prototype.Core
             return best != null ? best.Name : Fallback(mapId);
         }
 
-        public static IReadOnlyList<MapCalloutRegion> Regions(string mapId) => mapId != null &&
-            Catalog.TryGetValue(mapId, out var regions) ? regions : Empty;
+        public static IReadOnlyList<MapCalloutRegion> Regions(string mapId)
+        {
+            if (string.IsNullOrEmpty(mapId)) return Empty;
+            if (Catalog.TryGetValue(mapId, out var regions)) return regions;
+            string normalized = MapDefinition.NormalizeId(mapId);
+            if (Catalog.TryGetValue(normalized, out regions)) return regions;
+            switch (normalized)
+            {
+                case "doca-nove": return Catalog.TryGetValue("doca9", out regions) ? regions : Empty;
+                case "estacao-horizonte": return Catalog.TryGetValue("horizonte", out regions) ? regions : Empty;
+                case "torre-solar": return Catalog.TryGetValue("torre", out regions) ? regions : Empty;
+                default: return Empty;
+            }
+        }
         public static string Fallback(string mapId) => MapName(mapId) + " · sem callout";
-        public static string MapName(string id) => id switch
+        public static string MapName(string id) => MapDefinition.NormalizeId(id) switch
         {
             "mirage" => "Mirage", "vertigo" => "Vertigo", "cache" => "Cache", "training" => "Treino",
-            "reactor" => "Reator", "astrolabio" => "Astrolábio", "doca9" => "Doca Nove",
-            "torre" => "Torre Solar", "expresso" => "Expresso", "prisma" => "Prisma", "horizonte" => "Estação Horizonte", _ => "Mapa"
+            "reactor" => "Reator", "astrolabio" => "Astrolábio", "doca9" => "Doca Nove", "doca-nove" => "Doca Nove",
+            "torre" => "Torre Solar", "torre-solar" => "Torre Solar", "expresso" => "Expresso",
+            "prisma" => "Prisma", "horizonte" => "Estação Horizonte", "estacao-horizonte" => "Estação Horizonte",
+            "circuito" => "Circuito", "fundicao" => "Fundição", "mirante" => "Mirante",
+            _ => "Mapa"
         };
-        public static Rect LocalRadarBounds(string id) => id == "reactor" ? new Rect(-34, -38, 68, 76) :
-            id == "training" ? new Rect(-28, -22, 56, 56) :
-            id == "astrolabio" || id == "doca9" || id == "prisma" || id == "horizonte" || id == "torre" || id == "expresso"
-                ? new Rect(-32, -36, 64, 72) : new Rect(-42, -40, 84, 80);
+        public static Rect LocalRadarBounds(string id)
+        {
+            switch (MapDefinition.NormalizeId(id))
+            {
+                case "reactor": return new Rect(-34, -38, 68, 76);
+                case "training": return new Rect(-28, -22, 56, 56);
+                case "astrolabio":
+                case "doca9":
+                case "doca-nove":
+                case "prisma":
+                case "horizonte":
+                case "estacao-horizonte":
+                case "torre":
+                case "torre-solar":
+                case "expresso":
+                case "circuito":
+                case "fundicao":
+                case "mirante":
+                    return new Rect(-32, -36, 64, 72);
+                default:
+                    return new Rect(-42, -40, 84, 80);
+            }
+        }
         public static bool Finite(Vector3 p) => CrosshairProfile.IsFinite(p.x) && CrosshairProfile.IsFinite(p.y) && CrosshairProfile.IsFinite(p.z);
-        public static int FloorForLocal(string mapId, Vector3 feet) => mapId == "torre" ? (feet.y > 2.55f ? 1 : 0) : mapId == "reactor"
-            ? feet.y < 2.5f ? -1 : feet.y >= 7.5f ? 1 : 0
-            : feet.y > 1.55f ? 1 : feet.y < -1.55f ? -1 : 0;
+        public static int FloorForLocal(string mapId, Vector3 feet)
+        {
+            string id = MapDefinition.NormalizeId(mapId);
+            if (id == "torre" || id == "torre-solar" || id == "mirante")
+                return feet.y > 2.55f ? 1 : 0;
+            if (id == "reactor")
+                return feet.y < 2.5f ? -1 : feet.y >= 7.5f ? 1 : 0;
+            return feet.y > 1.55f ? 1 : feet.y < -1.55f ? -1 : 0;
+        }
         private static float Volume(Bounds b) => b.size.x * b.size.y * b.size.z;
 
         private static Dictionary<string, IReadOnlyList<MapCalloutRegion>> Build()
@@ -139,9 +201,12 @@ namespace CS2Prototype.Core
                 R("Rampa T",12,14,5,12,-.7f,6), R("Sob o A",12,0,16,16,-.7f,3.4f));
             Add("expresso", R("A · plataforma",15,-10,9,9), R("B · plataforma",-15,10,9,9),
                 R("Trem oeste",-8,0,4,37), R("Trem central",0,0,4,37), R("Trem leste",8,0,4,37));
-            string[] ids = { "astrolabio", "doca9", "prisma", "horizonte" };
-            float[] ax = { 19, 21, 17, 18 }, az = { -13, 15, 12, -17 };
-            string[] centers = { "Obturadores", "Túnel de maré", "Labirinto", "Trilhos" };
+            Add("mirante", R("A · terraço", 0, 0, 12, 14, 3.5f, 8, 35, 4), R("B · térreo", -15, 10, 10, 10),
+                R("Elevador", 0, 12, 4, 4, -.7f, 7, 40), R("Rampa oeste", -10, 10, 5, 12, -.7f, 6),
+                R("Rampa leste", 10, -10, 5, 12, -.7f, 6), R("Sob o mirante", 0, 0, 12, 14, -.7f, 3.4f));
+            string[] ids = { "astrolabio", "doca9", "prisma", "horizonte", "circuito", "fundicao" };
+            float[] ax = { 19, 21, 17, 18, 19, 21 }, az = { -13, 15, 12, -17, -13, 15 };
+            string[] centers = { "Obturadores", "Túnel de maré", "Labirinto", "Trilhos", "Pátio central", "Fornalha" };
             for (int i = 0; i < ids.Length; i++)
             {
                 var list = new List<MapCalloutRegion> {
@@ -158,6 +223,8 @@ namespace CS2Prototype.Core
                 }
                 if (i == 1) { list.Add(R("Doca oeste", -15, 0, 4, 25, -.7f, 3, 20)); list.Add(R("Doca leste", 15, 0, 4, 25, -.7f, 3, 20)); }
                 if (i == 3) { list.Add(R("Plataforma norte", 14, 12, 13, 4, -.7f, 3, 20)); list.Add(R("Plataforma sul", -14, -12, 13, 4, -.7f, 3, 20)); }
+                if (i == 4) { list.Add(R("Placa âmbar", -4, -16, 4, 4, -.7f, 2, 35)); list.Add(R("Placa azul", 4, 16, 4, 4, -.7f, 2, 35)); list.Add(R("Passagem oeste", -11, 0, 4, 4, -.7f, 3, 25)); list.Add(R("Passagem leste", 11, 0, 4, 4, -.7f, 3, 25)); }
+                if (i == 5) { list.Add(R("Passarela oeste", -20, 10, 6, 8, .8f, 3, 25)); list.Add(R("Passarela leste", 20, -10, 6, 8, .8f, 3, 25)); list.Add(R("Porta norte", 0, -10, 6, 2, -.7f, 3, 35)); list.Add(R("Porta sul", 0, 10, 6, 2, -.7f, 3, 35)); }
                 Add(ids[i], list.ToArray());
             }
             return result;

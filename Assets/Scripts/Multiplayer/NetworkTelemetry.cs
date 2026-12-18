@@ -5,8 +5,8 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 namespace CS2Prototype.Multiplayer
 {
     /// <summary>
-    /// Zero-allocation network telemetry tracker (RTT ping, RFC 3550 jitter, packet loss %, bandwidth KB/s)
-    /// plus configurable network condition simulator (latency & packet loss) for competitive QA testing.
+    /// Zero-allocation-lean network telemetry tracker (RTT ping, RFC 3550 jitter, packet loss %, bandwidth KB/s)
+    /// plus reconnect/snapshot state validation counters and configurable network condition simulation for QA.
     /// </summary>
     public class NetworkTelemetry
     {
@@ -17,6 +17,21 @@ namespace CS2Prototype.Multiplayer
         public bool HasPacketLossSample { get; private set; }
         public float UploadKbps { get; private set; }
         public float DownloadKbps { get; private set; }
+
+        // Snapshot/reconnect/interpolation telemetry (additive, read by debug/UI/tests).
+        public long SnapshotsSent { get; private set; }
+        public long SnapshotsReceived { get; private set; }
+        public long SnapshotsApplied { get; private set; }
+        public long SnapshotApplyFailures { get; private set; }
+        public long ReconnectAttempts { get; private set; }
+        public long ReconnectSuccesses { get; private set; }
+        public long ReconnectFailures { get; private set; }
+        public long StateValidationFailures { get; private set; }
+        public long ReconciliationCorrections { get; private set; }
+        public long InterpolationSamples { get; private set; }
+        public int LastSnapshotSequence { get; private set; }
+        public float LastSnapshotAgeMs { get; private set; }
+        public long LastSnapshotAppliedTicks { get; private set; }
 
         private long _dispatchFrames, _dispatchPackets, _dispatchBusyFrames;
         private int _dispatchPeak;
@@ -36,6 +51,42 @@ namespace CS2Prototype.Multiplayer
             {
                 Frames = frames; Packets = packets; FramesWithBacklog = backlog;
                 PeakPacketsPerFrame = peak; PeakDispatchMs = peakMs;
+            }
+        }
+
+        public readonly struct NetcodeSnapshot
+        {
+            public readonly long SnapshotsSent, SnapshotsReceived, SnapshotsApplied, SnapshotApplyFailures;
+            public readonly long ReconnectAttempts, ReconnectSuccesses, ReconnectFailures;
+            public readonly long StateValidationFailures, ReconciliationCorrections, InterpolationSamples;
+            public readonly int LastSnapshotSequence;
+            public readonly float LastSnapshotAgeMs;
+
+            internal NetcodeSnapshot(long sent, long received, long applied, long applyFailures,
+                long reconnectAttempts, long reconnectSuccesses, long reconnectFailures,
+                long validationFailures, long reconciliationCorrections, long interpolationSamples,
+                int lastSnapshotSequence, float lastSnapshotAgeMs)
+            {
+                SnapshotsSent = sent; SnapshotsReceived = received; SnapshotsApplied = applied; SnapshotApplyFailures = applyFailures;
+                ReconnectAttempts = reconnectAttempts; ReconnectSuccesses = reconnectSuccesses; ReconnectFailures = reconnectFailures;
+                StateValidationFailures = validationFailures; ReconciliationCorrections = reconciliationCorrections; InterpolationSamples = interpolationSamples;
+                LastSnapshotSequence = lastSnapshotSequence; LastSnapshotAgeMs = lastSnapshotAgeMs;
+            }
+        }
+
+        public NetcodeSnapshot Netcode
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    float ageMs = LastSnapshotAppliedTicks <= 0 ? -1f
+                        : (float)Math.Max(0d, (_timestamp() - LastSnapshotAppliedTicks) * 1000d / Stopwatch.Frequency);
+                    return new NetcodeSnapshot(SnapshotsSent, SnapshotsReceived, SnapshotsApplied, SnapshotApplyFailures,
+                        ReconnectAttempts, ReconnectSuccesses, ReconnectFailures,
+                        StateValidationFailures, ReconciliationCorrections, InterpolationSamples,
+                        LastSnapshotSequence, ageMs);
+                }
             }
         }
 
@@ -97,7 +148,85 @@ namespace CS2Prototype.Multiplayer
                 _dispatchFrames = _dispatchPackets = _dispatchBusyFrames = 0;
                 _dispatchPeak = 0;
                 _dispatchPeakMs = 0;
+                SnapshotsSent = SnapshotsReceived = SnapshotsApplied = SnapshotApplyFailures = 0;
+                ReconnectAttempts = ReconnectSuccesses = ReconnectFailures = 0;
+                StateValidationFailures = ReconciliationCorrections = InterpolationSamples = 0;
+                LastSnapshotSequence = 0;
+                LastSnapshotAgeMs = 0f;
+                LastSnapshotAppliedTicks = 0;
             }
+        }
+
+        public void RecordSnapshotSent(int sequence = 0)
+        {
+            lock (_lock)
+            {
+                SnapshotsSent++;
+                if (sequence > 0) LastSnapshotSequence = sequence;
+            }
+        }
+
+        public void RecordSnapshotReceived(int sequence = 0)
+        {
+            lock (_lock)
+            {
+                SnapshotsReceived++;
+                if (sequence > 0) LastSnapshotSequence = sequence;
+            }
+        }
+
+        public bool RecordSnapshotApplied(int sequence = 0, bool accepted = true)
+        {
+            lock (_lock)
+            {
+                if (!accepted)
+                {
+                    SnapshotApplyFailures++;
+                    StateValidationFailures++;
+                    return false;
+                }
+                SnapshotsApplied++;
+                if (sequence > 0) LastSnapshotSequence = sequence;
+                LastSnapshotAppliedTicks = _timestamp();
+                LastSnapshotAgeMs = 0f;
+                return true;
+            }
+        }
+
+        public void RecordSnapshotRejected(string reason = null)
+        {
+            lock (_lock)
+            {
+                SnapshotApplyFailures++;
+                StateValidationFailures++;
+            }
+        }
+
+        public void RecordReconnectAttempt() { lock (_lock) ReconnectAttempts++; }
+        public void RecordReconnectSuccess() { lock (_lock) ReconnectSuccesses++; }
+        public void RecordReconnectFailure(string reason = null) { lock (_lock) ReconnectFailures++; }
+
+        public void RecordStateValidationFailure(string context = null)
+        {
+            lock (_lock) StateValidationFailures++;
+        }
+
+        // Interpolation/reconciliation hooks: callers can record when they smooth or correct authoritative state.
+        public void RecordInterpolationSample(int samplesBuffered = 0)
+        {
+            lock (_lock) InterpolationSamples++;
+        }
+
+        public void RecordReconciliationCorrection(float positionError = 0f, float yawError = 0f)
+        {
+            lock (_lock) ReconciliationCorrections++;
+        }
+
+        /// <summary>Returns false for duplicate/stale sequence numbers (0 means unknown/legacy).</summary>
+        public bool IsSnapshotSequenceFresh(int sequence, int lastAcceptedSequence)
+        {
+            if (sequence <= 0 || lastAcceptedSequence <= 0) return true;
+            return sequence > lastAcceptedSequence;
         }
 
         public void RecordPingSent(long probe)

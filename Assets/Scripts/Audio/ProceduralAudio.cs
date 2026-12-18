@@ -188,7 +188,7 @@ namespace CS2Prototype.Audio
                 SoundType.KnifeSlash => CreateToneClip("SFX_Knife", 0.11f, 720f, 180f, 0.28f, true),
                 SoundType.BotShot => CreateGunshotClip("SFX_BotShot", 0.18f, 175f, 58f, 0.50f, 0.44f, 0.20f, 0.12f),
                 SoundType.HeadshotDink => CreateDinkClip("SFX_HeadshotDink"),
-                SoundType.BodyHit => CreateToneClip("SFX_BodyHit", 0.08f, 120f, 58f, 0.42f, true),
+                SoundType.BodyHit => CreateBodyHitClip("SFX_BodyHit"),
                 SoundType.DryFire => CreateDryFireClip("SFX_DryFire"),
                 SoundType.BulletWhiz => CreateToneClip("SFX_BulletWhiz", 0.10f, 2600f, 820f, 0.34f, true),
                 SoundType.LowAmmoClick => CreateToneClip("SFX_LowAmmo", 0.035f, 1500f, 900f, 0.16f, true),
@@ -279,7 +279,16 @@ namespace CS2Prototype.Audio
                 gaitGain *= Mathf.Lerp(0.70f, 1.0f, Mathf.Clamp01(movementSpeed / 3.2f));
 
             surface = ResolveSurface(surface, position);
-            float noiseBase = Mathf.Clamp01(volume * gaitGain);
+            float surfaceLoudness = surface switch
+            {
+                SurfaceType.Metal => 1.06f,
+                SurfaceType.Wood => 0.96f,
+                SurfaceType.Sand => 0.78f,
+                SurfaceType.Mud => 0.82f,
+                SurfaceType.Oil => 0.84f,
+                _ => 1.0f
+            };
+            float noiseBase = Mathf.Clamp01(volume * gaitGain * surfaceLoudness);
             if (local && !silentWalk)
                 LocalNoise?.Invoke(position + Vector3.up * .75f, noiseBase * 20f);
             else if (local && silentWalk)
@@ -314,17 +323,28 @@ namespace CS2Prototype.Audio
             // Pitch follows pace+speed slightly so slow walk feels softer than a run.
             float pitch = pace switch
             {
-                FootstepPace.Walk => Mathf.Lerp(0.86f, 0.96f, speed01),
-                FootstepPace.Landing => Mathf.Lerp(0.86f, 0.94f, speed01),
-                FootstepPace.Ladder => Mathf.Lerp(0.94f, 1.05f, speed01),
-                _ => Mathf.Lerp(0.95f, 1.08f, speed01)
+                FootstepPace.Walk => Mathf.Lerp(0.86f, 0.97f, speed01),
+                FootstepPace.Landing => Mathf.Lerp(0.84f, 0.94f, speed01),
+                FootstepPace.Ladder => Mathf.Lerp(0.94f, 1.06f, speed01),
+                _ => Mathf.Lerp(0.95f, 1.09f, speed01)
             };
 
             // Landing is heavier/lower than a normal step.
             if (pace == FootstepPace.Landing)
-                finalVolume *= 1.20f;
+            {
+                finalVolume *= Mathf.Lerp(1.08f, 1.30f, speed01);
+                pitch *= 0.96f;
+            }
 
             PlayVoice(clip, position + Vector3.up * .25f, finalVolume, !local, pace, pitch);
+        }
+
+        /// <summary>Additive convenience for explicit land/jump-land calls.</summary>
+        public void PlayLand(Vector3 position, float impactSpeed, bool local = false, SurfaceType surface = SurfaceType.Concrete)
+        {
+            float volume = Mathf.Clamp01(Mathf.InverseLerp(1.5f, 9f, impactSpeed));
+            if (volume <= 0f) return;
+            PlayFootstep(surface, position, Mathf.Lerp(0.45f, 1.0f, volume), local, FootstepPace.Landing, impactSpeed);
         }
 
         internal static SurfaceType ClassifySurface(string name, SurfaceType fallback)
@@ -333,6 +353,7 @@ namespace CS2Prototype.Audio
             if (Has(name, "metal") || Has(name, "steel") || Has(name, "grate")) return SurfaceType.Metal;
             if (Has(name, "wood") || Has(name, "plank") || Has(name, "crate")) return SurfaceType.Wood;
             if (Has(name, "sand") || Has(name, "dirt") || Has(name, "gravel")) return SurfaceType.Sand;
+            if (Has(name, "oil")) return SurfaceType.Oil;
             if (Has(name, "mud")) return SurfaceType.Mud;
             return fallback;
         }
@@ -507,31 +528,74 @@ namespace CS2Prototype.Audio
             if (spatial) _nextVoice = (slot + 1) % voices.Length;
             else _nextLocalVoice = (slot + 1) % voices.Length;
             voice.Stop();
+            bool occluded = false;
+            float distanceToListener = sourceDistance;
             if (spatial)
             {
                 voice.transform.position = position;
                 ConfigureSpatialVoice(voice, type, sourceDistance);
                 var low = _lowPass[slot];
                 Vector3 toSource = _listener != null ? position - _listener.transform.position : Vector3.zero;
-                float distance = toSource.magnitude;
-                bool occluded = distance > 1.25f && _listener != null &&
-                    Physics.Raycast(_listener.transform.position, toSource / distance,
-                        distance - .45f, ~0, QueryTriggerInteraction.Ignore);
-                low.enabled = occluded || (gunshot && distance >= 6f);
+                distanceToListener = toSource.magnitude;
+                occluded = distanceToListener > 1.25f && _listener != null &&
+                    Physics.Raycast(_listener.transform.position, toSource / distanceToListener,
+                        distanceToListener - .45f, ~0, QueryTriggerInteraction.Ignore);
+
+                // Air absorption (distance) + occlusion = "reverb/filter feel" without extra assets.
+                float dist01 = Mathf.InverseLerp(4f, 55f, distanceToListener);
+                float airCutoff = Mathf.Lerp(22000f, 1700f, dist01 * dist01);
+                if (gunshot)
+                {
+                    // Gunshots keep some punch but lose crack at range.
+                    airCutoff = Mathf.Lerp(22000f, 1400f, Mathf.InverseLerp(6f, 50f, distanceToListener));
+                    volume *= Mathf.Lerp(1f, 0.78f, Mathf.InverseLerp(14f, 60f, distanceToListener));
+                }
+                else if (IsStep(type))
+                {
+                    airCutoff = Mathf.Lerp(18000f, 2200f, Mathf.InverseLerp(2f, 20f, distanceToListener));
+                    volume *= Mathf.Lerp(1f, 0.70f, Mathf.InverseLerp(6f, 22f, distanceToListener));
+                }
+                else if (type == SoundType.BulletWhiz)
+                {
+                    airCutoff = Mathf.Lerp(16000f, 5200f, dist01);
+                }
+
                 if (occluded)
                 {
-                    low.cutoffFrequency = Mathf.Abs(toSource.y) >= 2.9f ? 1100f : 2350f;
-                    volume *= gunshot ? .48f : .57f;
+                    float occCutoff = Mathf.Abs(toSource.y) >= 2.9f ? 900f : 2200f;
+                    // Multi-floor / behind-wall occlusion: darker and quieter.
+                    low.enabled = true;
+                    low.cutoffFrequency = Mathf.Min(airCutoff, occCutoff);
+                    float occAtten = gunshot ? 0.46f : (IsStep(type) ? 0.42f : 0.56f);
+                    // Extra vertical separation dampens a bit more (floor-to-floor feel).
+                    if (Mathf.Abs(toSource.y) >= 2.9f) occAtten *= 0.88f;
+                    volume *= occAtten;
                 }
-                else if (low.enabled)
+                else
                 {
-                    // Distance air absorption: far gunfire loses highs before it loses presence.
-                    low.cutoffFrequency = Mathf.Lerp(14500f, 2100f, Mathf.InverseLerp(6f, 42f, distance));
-                    if (gunshot) volume *= Mathf.Lerp(1f, 0.86f, Mathf.InverseLerp(12f, 45f, distance));
+                    low.enabled = airCutoff < 19500f;
+                    if (low.enabled) low.cutoffFrequency = airCutoff;
                 }
             }
-            if (_tails[filter] != null)
-                _tails[filter].enabled = _listenerCovered && (spatial || IsGunfire(type));
+            var tail = _tails[filter];
+            if (tail != null)
+            {
+                bool indoor = _listenerCovered;
+                bool tailWorthy = spatial || IsGunfire(type) || type == SoundType.BombExplode || type == SoundType.BombPlant;
+                tail.enabled = tailWorthy && (indoor || (spatial && (occluded || distanceToListener > 18f)));
+                if (tail.enabled)
+                {
+                    // Subtle "space" cue: covered/occluded spaces feel wetter.
+                    if (occluded && indoor) tail.reverbPreset = AudioReverbPreset.StoneCorridor;
+                    else if (occluded) tail.reverbPreset = AudioReverbPreset.Room;
+                    else if (indoor) tail.reverbPreset = AudioReverbPreset.Quarry;
+                    else tail.reverbPreset = AudioReverbPreset.Plain;
+                    tail.dryLevel = 0f;
+                    tail.room = indoor ? -850f : -1200f;
+                    tail.reverbLevel = indoor ? -450f : -900f;
+                    tail.decayTime = indoor ? 1.2f : 0.7f;
+                }
+            }
             voice.clip = clip;
             float pitch = Mathf.Clamp(pitchOverride, 0.5f, 2f);
             if (type == SoundType.BombBeep)
@@ -615,7 +679,7 @@ namespace CS2Prototype.Audio
 
         private static void ConfigureSpatialVoice(AudioSource voice, SoundType type, float distance)
         {
-            // Simple per-category attenuation model: loud shots carry far, foley stays local.
+            // Per-category attenuation model: loud shots carry far, foley stays local.
             if (IsGunfire(type))
             {
                 var cat = CategoryFor(type);
@@ -630,25 +694,64 @@ namespace CS2Prototype.Audio
                     WeaponSoundCategory.Pistol => 58f,
                     _ => 65f
                 };
-                voice.spread = Mathf.Lerp(20f, 55f, Mathf.InverseLerp(8f, 40f, distance));
+                // Near = tighter/punchier; far = wider environmental tail.
+                voice.spread = Mathf.Lerp(18f, 58f, Mathf.InverseLerp(8f, 40f, distance));
+                voice.rolloffMode = AudioRolloffMode.Logarithmic;
             }
             else if (IsStep(type))
             {
+                // Material affects perceived carry: metal/wood read farther than sand/mud.
+                float matCarry = type switch
+                {
+                    SoundType.StepMetal => 24f,
+                    SoundType.StepWood => 22f,
+                    SoundType.LadderStep => 20f,
+                    SoundType.LandStep => 26f,
+                    SoundType.StepSand => 14f,
+                    SoundType.StepMud => 15f,
+                    _ => 20f
+                };
                 voice.minDistance = 1.0f;
-                voice.maxDistance = 22f;
-                voice.spread = 18f;
+                voice.maxDistance = matCarry;
+                voice.spread = 16f;
+                voice.rolloffMode = AudioRolloffMode.Logarithmic;
             }
             else if (type is SoundType.BombExplode)
             {
                 voice.minDistance = 3.0f;
-                voice.maxDistance = 120f;
-                voice.spread = 30f;
+                voice.maxDistance = 140f;
+                voice.spread = 35f;
             }
             else if (type is SoundType.BombBeep or SoundType.BombDefuseStart or SoundType.BombDefuseTick or SoundType.BombPlant)
             {
                 voice.minDistance = 1.2f;
-                voice.maxDistance = 28f;
+                voice.maxDistance = type == SoundType.BombBeep ? 34f : 24f;
                 voice.spread = 10f;
+            }
+            else if (type is SoundType.BulletWhiz)
+            {
+                voice.minDistance = 0.8f;
+                voice.maxDistance = 18f;
+                voice.spread = 70f;
+            }
+            else if (type is SoundType.WeaponDrop or SoundType.WeaponPickup or SoundType.WeaponDropPickup or SoundType.Reload or SoundType.ReloadSeat or SoundType.ReloadBolt or SoundType.WeaponEquip or SoundType.EquipLight or SoundType.EquipHeavy)
+            {
+                voice.minDistance = 1.0f;
+                voice.maxDistance = 20f;
+                voice.spread = 12f;
+            }
+            else if (type is SoundType.HeadshotDink or SoundType.BodyHit or SoundType.KillChime)
+            {
+                // Confirmation cues: mostly local but still spatializable if called at point.
+                voice.minDistance = 1.5f;
+                voice.maxDistance = 18f;
+                voice.spread = 8f;
+            }
+            else if (type is SoundType.UtilitySmoke or SoundType.UtilityFlash or SoundType.UtilityIgnite)
+            {
+                voice.minDistance = 1.6f;
+                voice.maxDistance = 55f;
+                voice.spread = 35f;
             }
             else
             {
@@ -722,7 +825,7 @@ namespace CS2Prototype.Audio
                 WeaponSoundCategory.Knife => 0.72f,
                 _ => 0.95f
             };
-            float pitch = category switch
+            float basePitch = category switch
             {
                 WeaponSoundCategory.Pistol => 1.02f,
                 WeaponSoundCategory.Smg => 1.04f,
@@ -733,12 +836,25 @@ namespace CS2Prototype.Audio
                 WeaponSoundCategory.Knife => 1.0f,
                 _ => 1.0f
             };
+            // Tiny deterministic per-shot variation prevents machine-gun sameness.
+            uint n = unchecked(++_stepSequence * 1664525u + 1013904223u);
+            float t = (n >> 16 & 255u) / 255f;
+            float pitch = Mathf.Clamp(basePitch * Mathf.Lerp(0.985f, 1.018f, t), 0.75f, 1.4f);
+            float microGain = Mathf.Lerp(0.97f, 1.03f, (n >> 24) / 255f);
+            categoryVolume *= microGain;
 
             if (worldPosition.HasValue)
             {
                 if (!CanPlay(categoryVolume)) return;
                 RefreshListener();
                 PlayVoice(type, worldPosition.Value, categoryVolume, true, FootstepPace.Run, pitch);
+                // Distant/third-person shots get a subtle mech layer only when close enough to matter.
+                if (IsGunfire(type) && type != SoundType.BotShot && _listener != null)
+                {
+                    float d = Vector3.Distance(_listener.transform.position, worldPosition.Value);
+                    if (d < 18f)
+                        PlayVoice(SoundType.ShotMechanism, worldPosition.Value, categoryVolume * (IsAwpLike(type) ? 0.08f : 0.10f) * Mathf.Lerp(1f, 0.2f, d / 18f), true, FootstepPace.Run, 1f);
+                }
             }
             else
             {
@@ -748,7 +864,10 @@ namespace CS2Prototype.Audio
                     LocalNoise?.Invoke(_listener.transform.position, IsAwpLike(type) ? 38f : 30f);
                 PlayVoice(type, Vector3.zero, categoryVolume, false, FootstepPace.Run, pitch);
                 if (IsGunfire(type) && type != SoundType.BotShot)
-                    PlayVoice(SoundType.ShotMechanism, Vector3.zero, categoryVolume * (IsAwpLike(type) ? .15f : .18f), false, FootstepPace.Run, 1f);
+                    PlayVoice(SoundType.ShotMechanism, Vector3.zero, categoryVolume * (IsAwpLike(type) ? .15f : .18f), false, FootstepPace.Run, Mathf.Lerp(0.98f, 1.02f, t));
+                // Heavy categories get a subtle local low-body confirmation (kept quiet to avoid clipping).
+                if (category is WeaponSoundCategory.Awp or WeaponSoundCategory.Shotgun)
+                    PlayVoice(SoundType.LandStep, Vector3.zero, categoryVolume * 0.06f, false, FootstepPace.Run, 0.72f);
             }
         }
 
@@ -791,7 +910,50 @@ namespace CS2Prototype.Audio
             // Small UI rate limit to avoid harsh stacking when scrolling/clicking fast.
             if (Time.unscaledTime < _nextUiAt) return;
             _nextUiAt = Time.unscaledTime + 0.03f;
-            PlaySound(type, volume);
+            // Route common UI intents to distinct cues so callers using generic types still feel crisp.
+            SoundType resolved = type switch
+            {
+                SoundType.ScopeClick => SoundType.MenuClick,
+                _ => type
+            };
+            PlaySound(resolved, volume);
+        }
+
+        /// <summary>Additive UI helper: explicit success/error/click cues.</summary>
+        public void PlayUiConfirm(bool success, float volume = 0.7f)
+        {
+            PlayUiCue(success ? SoundType.BuySuccess : SoundType.BuyError, volume);
+        }
+
+        /// <summary>
+        /// Layered hit confirmation. Keeps existing BodyHit/HeadshotDink usable on their own,
+        /// but gives a meatier/clearer read when called directly.
+        /// </summary>
+        public void PlayHitConfirmation(bool headshot, bool localPlayerSource = true, float volume = 1f)
+        {
+            if (!CanPlay(volume)) return;
+            RefreshListener();
+            if (headshot)
+            {
+                PlayVoice(SoundType.HeadshotDink, Vector3.zero, volume * 0.95f, false, FootstepPace.Run, 1f);
+                // Subtle low thump under the dink for "weight" without clipping.
+                PlayVoice(SoundType.BodyHit, Vector3.zero, volume * 0.28f, false, FootstepPace.Run, 0.82f);
+                if (localPlayerSource) PlayVoice(SoundType.KillChime, Vector3.zero, volume * 0.12f, false, FootstepPace.Run, 1.9f);
+            }
+            else
+            {
+                PlayVoice(SoundType.BodyHit, Vector3.zero, volume * 0.88f, false, FootstepPace.Run, 1f);
+            }
+        }
+
+        /// <summary>Kill confirmation layer (additive). Safe to call on top of existing chime.</summary>
+        public void PlayKillConfirmation(bool headshot, float volume = 0.8f)
+        {
+            if (!CanPlay(volume)) return;
+            RefreshListener();
+            PlayVoice(SoundType.KillChime, Vector3.zero, headshot ? volume * 0.95f : volume * 0.78f, false, FootstepPace.Run, headshot ? 1.08f : 1.0f);
+            if (headshot)
+                PlayVoice(SoundType.HeadshotDink, Vector3.zero, volume * 0.35f, false, FootstepPace.Run, 1.25f);
         }
 
         /// <summary>
@@ -810,26 +972,33 @@ namespace CS2Prototype.Audio
 
         public void PlayBombPlant(Vector3 position, float volume = 0.9f)
         {
+            // Layered plant: body thunk + electronic confirm + subtle seat.
             PlaySoundAtPoint(SoundType.BombPlant, position, volume);
-            PlaySoundAtPoint(SoundType.ReloadSeat, position + Vector3.up * 0.05f, volume * 0.25f);
+            PlaySoundAtPoint(SoundType.ReloadSeat, position + Vector3.up * 0.05f, volume * 0.22f);
+            PlaySoundAtPoint(SoundType.MenuClick, position + Vector3.up * 0.08f, volume * 0.18f);
         }
 
         public void PlayBombDefuseTick(Vector3 position, float progress01)
         {
             float p = Mathf.Clamp01(progress01);
-            float volume = Mathf.Lerp(0.16f, 0.40f, p);
-            float pitch = Mathf.Lerp(0.96f, 1.10f, p);
+            // Ticks get slightly brighter/tighter near completion for tactile feedback.
+            float volume = Mathf.Lerp(0.16f, 0.42f, p);
+            float pitch = Mathf.Lerp(0.96f, 1.14f, p);
             if (!CanPlay(volume)) return;
             RefreshListener();
             PlayVoice(SoundType.BombDefuseTick, position, volume, true, FootstepPace.Run, pitch);
+            if (p > 0.75f)
+                PlayVoice(SoundType.MenuClick, position, volume * 0.12f, true, FootstepPace.Run, 1.2f);
         }
 
         public void PlayBombDefuseComplete(Vector3 position, float volume = 0.9f)
         {
             if (!CanPlay(volume)) return;
             RefreshListener();
+            // Distinct confirmation: defuse chirp + success chord + soft mechanical release.
             PlayVoice(SoundType.BombDefuseStart, position, volume * 0.55f, true, FootstepPace.Run, 1.25f);
-            PlayVoice(SoundType.BuySuccess, position + Vector3.up * 0.1f, volume * 0.75f, true, FootstepPace.Run, 1.0f);
+            PlayVoice(SoundType.BuySuccess, position + Vector3.up * 0.1f, volume * 0.78f, true, FootstepPace.Run, 1.0f);
+            PlayVoice(SoundType.ReloadSeat, position, volume * 0.18f, true, FootstepPace.Run, 1.1f);
         }
 
         private void OnDisable()
@@ -1310,19 +1479,47 @@ namespace CS2Prototype.Audio
             return clip;
         }
 
+        private AudioClip CreateBodyHitClip(string clipName)
+        {
+            int sampleCount = Mathf.CeilToInt(SampleRate * 0.09f);
+            float[] data = new float[sampleCount];
+            var rng = new System.Random(clipName.GetHashCode());
+            float lp = 0f;
+            for (int i = 0; i < sampleCount; i++)
+            {
+                float t = (float)i / SampleRate;
+                lp = Mathf.Lerp(lp, (float)(rng.NextDouble() * 2.0 - 1.0), 0.22f);
+                float thump = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(140f, 62f, t / 0.09f) * t) * Mathf.Exp(-t * 34f) * 0.55f;
+                float smack = lp * Mathf.Exp(-t * 55f) * 0.28f;
+                float tick = Mathf.Sin(2f * Mathf.PI * 920f * t) * Mathf.Exp(-t * 90f) * 0.06f;
+                data[i] = Mathf.Clamp((thump + smack + tick) * 0.85f, -1f, 1f);
+            }
+            AudioClip clip = AudioClip.Create(clipName, sampleCount, 1, SampleRate, false);
+            if (!clip.SetData(data, 0)) { Destroy(clip); return null; }
+            return clip;
+        }
+
         private AudioClip CreateDinkClip(string clipName)
         {
-            float duration = 0.16f;
+            float duration = 0.17f;
             int sampleCount = Mathf.CeilToInt(SampleRate * duration);
             float[] data = new float[sampleCount];
+            var rng = new System.Random(clipName.GetHashCode());
+            float lp = 0f;
 
             for (int i = 0; i < sampleCount; i++)
             {
                 float t = (float)i / SampleRate;
-                float env = Mathf.Exp(-t * 28f);
+                float env = Mathf.Exp(-t * 26f);
+                float attack = Mathf.Exp(-t * 140f);
+                lp = Mathf.Lerp(lp, (float)(rng.NextDouble() * 2.0 - 1.0), 0.45f);
+                // Metallic helmet dink: bright partials + tiny transient click.
                 float f1 = Mathf.Sin(2f * Mathf.PI * 1850f * t);
-                float f2 = Mathf.Sin(2f * Mathf.PI * 2780f * t) * 0.6f;
-                data[i] = Mathf.Clamp((f1 + f2) * env * 0.45f, -1f, 1f);
+                float f2 = Mathf.Sin(2f * Mathf.PI * 2780f * t) * 0.62f;
+                float f3 = Mathf.Sin(2f * Mathf.PI * 4120f * t) * 0.18f;
+                float body = Mathf.Sin(2f * Mathf.PI * 240f * t) * Mathf.Exp(-t * 22f) * 0.12f;
+                float click = lp * attack * 0.10f;
+                data[i] = Mathf.Clamp((f1 + f2 + f3 + body + click) * env * 0.42f, -1f, 1f);
             }
 
             AudioClip clip = AudioClip.Create(clipName, sampleCount, 1, SampleRate, false);

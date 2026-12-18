@@ -46,10 +46,14 @@ namespace CS2Prototype.Core
                 menu != null && menu.IsInMenuOrPaused || shop != null && shop.IsOpen ||
                 !game.CanPlayerFire || playerCamera == null || !Enum.IsDefined(typeof(PingIntent), intent) ||
                 Time.realtimeSinceStartupAsDouble < nextPing) return false;
-            nextPing = Time.realtimeSinceStartupAsDouble + .85;
             Vector3 aim = playerCamera.transform.forward;
             var net = OnlineMultiplayerManager.Instance;
-            if (game.IsOnlineMatch) return net != null && net.TryRequestContextPing(intent, aim);
+            if (game.IsOnlineMatch)
+            {
+                bool sent = net != null && net.TryRequestContextPing(intent, aim);
+                if (sent) nextPing = Time.realtimeSinceStartupAsDouble + .85;
+                return sent;
+            }
             RaycastHit[] hits = Physics.RaycastAll(playerCamera.transform.position, aim, Mathf.Clamp(maxDistance, 1, 120), ~0, QueryTriggerInteraction.Ignore);
             RaycastHit hit = default; float nearest = float.PositiveInfinity;
             foreach (var candidate in hits)
@@ -68,6 +72,7 @@ namespace CS2Prototype.Core
             var wire = new ContextPingWire { session = "offline", map = game.ActiveMap?.mapId ?? "mirage", author = "Você",
                 peer = 1, team = game.LocalPlayerTeam, revision = ++localRevision, round = game.RoundNumber,
                 position = hit.point, type = type, callout = MapCallouts.Resolve(game.ActiveMap?.mapId, hit.point), ttl = 4 };
+            nextPing = Time.realtimeSinceStartupAsDouble + .85;
             var ping = new ContextPing(wire, Time.realtimeSinceStartupAsDouble);
             local.Clear(); local.Add(ping); LocalPingPublished?.Invoke(ping); return true;
         }

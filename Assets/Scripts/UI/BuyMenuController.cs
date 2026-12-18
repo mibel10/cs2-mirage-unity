@@ -42,15 +42,62 @@ namespace CS2Prototype.UI
         private bool _oldCursorVisible;
         private Button _refundButton, _armorPageBody;
         private Button[] _baseCards, _extraCards;
+        private Button[] _visibleCards;
         private int _category;
         private float _nextRefresh;
         private Text _detailTitle, _detailPrice, _detailDescription, _budgetAfter;
         private WeaponDefinition _previewWeapon;
         private readonly Image[] _statBars = new Image[4];
+        // Mantidos por compatibilidade (bindings antigos), mas a UI usa catálogo completo.
         private readonly WeaponId[] _extraWeapons = { WeaponId.AutoPistol, WeaponId.Revolver, WeaponId.SilencedPistol,
             WeaponId.SilencedSMG, WeaponId.Shotgun, WeaponId.LMG };
         private readonly string[] _extraKeys = { "9", "0", "U", "I", "O", "P" };
         private Button[] _grenadeCards;
+
+        private struct ShopEntry
+        {
+            public string key;
+            public string label;
+            public WeaponId weapon;
+            public UtilityType utility;
+            public bool isUtility;
+            public bool isEquipment;
+            public string equipmentId; // armor/helmet/full/kit
+            public ShopEntry(string key, WeaponId w) { this.key = key; label = WeaponDatabase.GetDefinition(w).displayName; weapon = w; utility = UtilityType.Smoke; isUtility = false; isEquipment = false; equipmentId = null; }
+            public ShopEntry(string key, string label, UtilityType u) { this.key = key; this.label = label; weapon = WeaponId.Glock; utility = u; isUtility = true; isEquipment = false; equipmentId = null; }
+            public ShopEntry(string key, string label, string equipmentId) { this.key = key; this.label = label; weapon = WeaponId.Glock; utility = UtilityType.Smoke; isUtility = false; isEquipment = true; this.equipmentId = equipmentId; }
+        }
+
+        private static readonly ShopEntry[] PistolEntries = {
+            new ShopEntry("1", WeaponId.Glock),
+            new ShopEntry("2", WeaponId.SilencedPistol),
+            new ShopEntry("3", WeaponId.AutoPistol),
+            new ShopEntry("4", WeaponId.Deagle),
+            new ShopEntry("5", WeaponId.Revolver),
+        };
+        private static readonly ShopEntry[] HeavyEntries = {
+            new ShopEntry("1", WeaponId.SilencedSMG),
+            new ShopEntry("2", WeaponId.Shotgun),
+            new ShopEntry("3", WeaponId.LMG),
+        };
+        private static readonly ShopEntry[] RifleEntries = {
+            new ShopEntry("1", WeaponId.AK47),
+            new ShopEntry("2", WeaponId.M4A4),
+        };
+        private static readonly ShopEntry[] SniperEntries = {
+            new ShopEntry("1", WeaponId.Scout),
+            new ShopEntry("2", WeaponId.AWP),
+        };
+        private static readonly ShopEntry[] GearEntries = {
+            new ShopEntry("6", "COLETE", "armor"),
+            new ShopEntry("7", "CAPACETE", "helmet"),
+            new ShopEntry("8", "COLETE + CAPACETE", "full"),
+            new ShopEntry("K", "KIT DEFUSE (CT)", "kit"),
+            new ShopEntry("Z", "SMOKE", UtilityType.Smoke),
+            new ShopEntry("X", "FLASHBANG", UtilityType.Flash),
+            new ShopEntry("C", "HE GRENADE", UtilityType.HE),
+            new ShopEntry("V", "MOLOTOV/INC", UtilityType.Molotov),
+        };
 
         public bool IsOpen => panelRoot != null && panelRoot.activeSelf;
 
@@ -97,25 +144,30 @@ namespace CS2Prototype.UI
                     _nextRefresh = Time.unscaledTime + .2f;
                     RefreshUI();
                 }
-                if (Input.GetKeyDown(KeyCode.Alpha1)) TryBuyWeapon(WeaponId.Deagle);
-                else if (Input.GetKeyDown(KeyCode.Alpha2)) TryBuyWeapon(WeaponId.M4A4);
-                else if (Input.GetKeyDown(KeyCode.Alpha3)) TryBuyWeapon(WeaponId.AK47);
-                else if (Input.GetKeyDown(KeyCode.Alpha4)) TryBuyWeapon(WeaponId.Scout);
-                else if (Input.GetKeyDown(KeyCode.Alpha5)) TryBuyWeapon(WeaponId.AWP);
-                else if (Input.GetKeyDown(KeyCode.Alpha6)) TryBuyBodyArmor();
-                else if (Input.GetKeyDown(KeyCode.Alpha7)) TryBuyHelmet();
-                else if (Input.GetKeyDown(KeyCode.Alpha8)) TryBuyFullArmor();
-                else if (Input.GetKeyDown(KeyCode.Alpha9)) TryBuyWeapon(WeaponId.AutoPistol);
-                else if (Input.GetKeyDown(KeyCode.Alpha0)) TryBuyWeapon(WeaponId.Revolver);
-                else if (Input.GetKeyDown(KeyCode.U)) TryBuyWeapon(WeaponId.SilencedPistol);
-                else if (Input.GetKeyDown(KeyCode.I)) TryBuyWeapon(WeaponId.SilencedSMG);
-                else if (Input.GetKeyDown(KeyCode.O)) TryBuyWeapon(WeaponId.Shotgun);
-                else if (Input.GetKeyDown(KeyCode.P)) TryBuyWeapon(WeaponId.LMG);
-                else if (Input.GetKeyDown(KeyCode.K)) TryBuyDefuseKit();
-                else if (Input.GetKeyDown(KeyCode.Z)) TryBuyUtility(UtilityType.Smoke);
-                else if (Input.GetKeyDown(KeyCode.X)) TryBuyUtility(UtilityType.Flash);
-                else if (Input.GetKeyDown(KeyCode.C)) TryBuyUtility(UtilityType.HE);
-                else if (Input.GetKeyDown(KeyCode.V)) TryBuyUtility(UtilityType.Molotov);
+
+                // Category quick-switch
+                if (Input.GetKeyDown(KeyCode.F1)) { _category = 0; ShowCategory(); }
+                else if (Input.GetKeyDown(KeyCode.F2)) { _category = 1; ShowCategory(); }
+                else if (Input.GetKeyDown(KeyCode.F3)) { _category = 2; ShowCategory(); }
+                else if (Input.GetKeyDown(KeyCode.F4)) { _category = 3; ShowCategory(); }
+                else if (Input.GetKeyDown(KeyCode.F5)) { _category = 4; ShowCategory(); }
+
+                // Item hotkeys (1-5) for current category
+                if (Input.GetKeyDown(KeyCode.Alpha1)) BuyCategoryIndex(0);
+                else if (Input.GetKeyDown(KeyCode.Alpha2)) BuyCategoryIndex(1);
+                else if (Input.GetKeyDown(KeyCode.Alpha3)) BuyCategoryIndex(2);
+                else if (Input.GetKeyDown(KeyCode.Alpha4)) BuyCategoryIndex(3);
+                else if (Input.GetKeyDown(KeyCode.Alpha5)) BuyCategoryIndex(4);
+                else if (Input.GetKeyDown(KeyCode.Alpha6)) BuyCategoryIndex(5);
+                else if (Input.GetKeyDown(KeyCode.Alpha7)) BuyCategoryIndex(6);
+                else if (Input.GetKeyDown(KeyCode.Alpha8)) BuyCategoryIndex(7);
+
+                // Global shortcuts (always work)
+                if (Input.GetKeyDown(KeyCode.K)) TryBuyDefuseKit();
+                if (Input.GetKeyDown(KeyCode.Z)) TryBuyUtility(UtilityType.Smoke);
+                if (Input.GetKeyDown(KeyCode.X)) TryBuyUtility(UtilityType.Flash);
+                if (Input.GetKeyDown(KeyCode.C)) TryBuyUtility(UtilityType.HE);
+                if (Input.GetKeyDown(KeyCode.V)) TryBuyUtility(UtilityType.Molotov);
             }
         }
 
@@ -207,26 +259,7 @@ namespace CS2Prototype.UI
                 loadoutSummaryText.text = $"EQUIPADO: {activeWep}   |   {armorStatus}{kit}";
             }
 
-            SetWeaponCardState(buyDeagleBtn, WeaponId.Deagle, canBuy, money);
-            SetWeaponCardState(buyM4a4Btn, WeaponId.M4A4, canBuy, money);
-            SetWeaponCardState(buyAk47Btn, WeaponId.AK47, canBuy, money);
-            SetWeaponCardState(buyScoutBtn, WeaponId.Scout, canBuy, money);
-            SetWeaponCardState(buyAwpBtn, WeaponId.AWP, canBuy, money);
-
-            bool hasBody = _gameManager.PlayerArmor?.NeedsBodyArmor == false;
-            bool hasHelmet = _gameManager.PlayerArmor?.NeedsHelmet == false;
-            int fullArmorCost = 0;
-            if (!hasBody) fullArmorCost += EconomyManager.BodyArmorPrice;
-            if (!hasHelmet) fullArmorCost += EconomyManager.HelmetPrice;
-
-            SetCardAffordable(buyArmorBtn, canBuy && money >= EconomyManager.BodyArmorPrice && !hasBody);
-            SetCardAffordable(buyHelmetBtn, canBuy && money >= EconomyManager.HelmetPrice && !hasHelmet);
-            SetCardAffordable(buyFullArmorBtn, canBuy && money >= fullArmorCost && fullArmorCost > 0);
-            SetCardAffordable(_armorPageBody, canBuy && money >= EconomyManager.BodyArmorPrice && !hasBody);
-            if (_extraCards != null)
-                for (int i = 0; i < _extraCards.Length; i++)
-                    SetWeaponCardState(_extraCards[i], _extraWeapons[i], canBuy, money);
-            RefreshGrenadeCards(canBuy, money);
+            RefreshVisibleCards(canBuy, money);
             RefreshWeaponDetail();
         }
 
@@ -247,15 +280,15 @@ namespace CS2Prototype.UI
             return false;
         }
 
+
         private void BuildCategoryControls()
         {
             if (panelRoot == null) return;
             var panel = panelRoot.transform;
             Font font = balanceText != null ? balanceText.font : null;
             var bottom = new Vector2(.5f, 0);
-            _baseCards = new[] { buyDeagleBtn, buyM4a4Btn, buyAk47Btn, buyScoutBtn, buyAwpBtn, buyArmorBtn };
-            _categoryTabs = new Button[4];
-            string[] tabs = { "RIFLES / SNIPERS", "ARMAS EXTRAS", "EQUIPAMENTO", "GRANADAS" };
+            _categoryTabs = new Button[5];
+            string[] tabs = { "PISTOLAS", "PESADAS / SMG", "RIFLES", "SNIPERS", "EQUIP / GRANADAS" };
             for (int i = 0; i < tabs.Length; i++)
             {
                 int slot = i;
@@ -272,28 +305,10 @@ namespace CS2Prototype.UI
                 new Vector2(1, 1), new Vector2(-150, -74), new Vector2(280, 22), TextAnchor.MiddleRight);
             _windowLabel.color = new Color(.97f, .72f, .34f);
 
-            _extraCards = new Button[_extraWeapons.Length];
-            for (int i = 0; i < _extraWeapons.Length; ++i)
-            {
-                WeaponId id = _extraWeapons[i];
-                var w = WeaponDatabase.GetDefinition(id);
-                _extraCards[i] = ExtraCard(panel, font, "Extra" + i, i,
-                    $"[{_extraKeys[i]}] {w.displayName}    ${w.price}", () => TryBuyWeapon(id));
-            }
-            _armorPageBody = ExtraCard(panel, font, "ArmorBodyPage", 0,
-                $"[6] COLETE    ${EconomyManager.BodyArmorPrice}", TryBuyBodyArmor);
-            if (buyHelmetBtn == null)
-                buyHelmetBtn = ExtraCard(panel, font, "ArmorHelmetPage", 3,
-                    $"[7] CAPACETE    ${EconomyManager.HelmetPrice}", TryBuyHelmet);
-            if (buyFullArmorBtn == null)
-                buyFullArmorBtn = ExtraCard(panel, font, "ArmorFullPage", 1,
-                    "[8] COLETE + CAPACETE", TryBuyFullArmor);
-
-            _grenadeCards = new Button[4];
-            _grenadeCards[0] = ExtraCard(panel, font, "NadeSmoke", 0, "[Z] SMOKE    ", () => TryBuyUtility(UtilityType.Smoke));
-            _grenadeCards[1] = ExtraCard(panel, font, "NadeFlash", 1, "[X] FLASH    ", () => TryBuyUtility(UtilityType.Flash));
-            _grenadeCards[2] = ExtraCard(panel, font, "NadeHE", 2, "[C] HE       ", () => TryBuyUtility(UtilityType.HE));
-            _grenadeCards[3] = ExtraCard(panel, font, "NadeMolo", 3, "[V] MOLOTOV  ", () => TryBuyUtility(UtilityType.Molotov));
+            // Legacy bindings kept for inspector refs; visuals rebuilt below.
+            _extraCards = System.Array.Empty<Button>();
+            _grenadeCards = System.Array.Empty<Button>();
+            _baseCards = new[] { buyDeagleBtn, buyM4a4Btn, buyAk47Btn, buyScoutBtn, buyAwpBtn, buyArmorBtn };
         }
 
         private void ApplyArsenalDesign()
@@ -303,31 +318,33 @@ namespace CS2Prototype.UI
             var font = balanceText != null ? balanceText.font : null;
             MirageMenuPalette.ColorSurface(root, MirageMenuPalette.Panel);
             MirageMenuPalette.ColorSurface(root.Find("BuyTopAmber"), MirageMenuPalette.Gold);
-            MirageMenuPalette.TextAt(root, "ArsenalEyebrow", font, "ARSENAL / PREPARO TÁTICO", 13, MirageMenuPalette.Gold, 28, 20, 700, 22)
+            MirageMenuPalette.TextAt(root, "ArsenalEyebrow", font, "ARSENAL / LOJA CS2", 13, MirageMenuPalette.Gold, 28, 20, 700, 22)
                 .fontStyle = FontStyle.Bold;
-            PlaceLabel(root.Find("BuyTitle")?.GetComponent<Text>(), 28, 48, 700, 52, 39, MirageMenuPalette.Paper, "MONTE SEU LOADOUT");
+            PlaceLabel(root.Find("BuyTitle")?.GetComponent<Text>(), 28, 48, 700, 52, 39, MirageMenuPalette.Paper, "COMPRE SEU LOADOUT");
             PlaceLabel(balanceText, 900, 35, 214, 48, 32, MirageMenuPalette.Teal);
             PlaceLabel(_windowLabel, 800, 86, 314, 26, 14, MirageMenuPalette.Gold);
             PlaceLabel(loadoutSummaryText, 28, 113, 1086, 24, 15, MirageMenuPalette.Quiet);
             var line = MirageMenuPalette.Box(root, "BuyRule", MirageMenuPalette.Line);
             MirageMenuPalette.Position(line, 28, 149, 1086, 1);
+
+            // Hide old static cards/titles (we build dynamic catalog)
+            HideLegacyCard(buyDeagleBtn); HideLegacyCard(buyM4a4Btn); HideLegacyCard(buyAk47Btn);
+            HideLegacyCard(buyScoutBtn); HideLegacyCard(buyAwpBtn); HideLegacyCard(buyArmorBtn);
+            HideLegacyCard(buyHelmetBtn); HideLegacyCard(buyFullArmorBtn);
+            PlaceLabel(root.Find("CatLeft")?.GetComponent<Text>(), 220, 166, 330, 24, 12, MirageMenuPalette.Gold, "ARMAS");
+            PlaceLabel(root.Find("CatRight")?.GetComponent<Text>(), 526, 166, 280, 24, 12, MirageMenuPalette.Gold, "DETALHES");
+
             for (int i = 0; i < _categoryTabs.Length; i++)
             {
-                MirageMenuPalette.Position(_categoryTabs[i].transform as RectTransform, 28, 198 + i * 80, 170, 63);
+                MirageMenuPalette.Position(_categoryTabs[i].transform as RectTransform, 28, 198 + i * 62, 170, 52);
                 MirageMenuPalette.Style(_categoryTabs[i], null, MirageMenuPalette.Card, MirageMenuPalette.Paper);
             }
-            PlaceLabel(root.Find("CatLeft")?.GetComponent<Text>(), 220, 166, 330, 24, 12, MirageMenuPalette.Gold);
-            PlaceLabel(root.Find("CatRight")?.GetComponent<Text>(), 526, 166, 280, 24, 12, MirageMenuPalette.Gold);
-            LayoutCards(_baseCards);
-            LayoutCards(_extraCards);
-            LayoutCards(new[] { _armorPageBody, buyFullArmorBtn, null, buyHelmetBtn });
-            LayoutCards(_grenadeCards);
+
             BuildWeaponDetail(root, font);
-            var baseIds = new[] { WeaponId.Deagle, WeaponId.M4A4, WeaponId.AK47, WeaponId.Scout, WeaponId.AWP };
-            for (int i = 0; i < baseIds.Length; i++) BindPreview(_baseCards[i], baseIds[i], font);
-            for (int i = 0; i < _extraCards.Length; i++) BindPreview(_extraCards[i], _extraWeapons[i], font);
-            MirageMenuPalette.TextAt(root, "CategoryHint", font, "DICAS\n\n1-5 armas base\n6-8 colete/capacete\n9,0,U,I,O,P extras\nK kit defuse\n\nPasse o mouse no card\npara ver detalhes.", 12,
-                MirageMenuPalette.Quiet, 28, 455, 170, 150);
+            BuildDynamicCatalog(root, font);
+
+            MirageMenuPalette.TextAt(root, "CategoryHint", font, "ATALHOS\n\n1-5 item da categoria\nZ/X/C/V granadas\nK kit defuse\nB fecha compra\n\nTodas as armas do jogo\nvisiveis por categoria.", 12,
+                MirageMenuPalette.Quiet, 28, 520, 170, 140);
             MirageMenuPalette.Position(closeBtn?.transform as RectTransform, 28, 610, 240, 44);
             MirageMenuPalette.Style(closeBtn, "FECHAR  [B / ESC]", MirageMenuPalette.Card, MirageMenuPalette.Paper);
             MirageMenuPalette.Position(_refundButton?.transform as RectTransform, 842, 610, 272, 44);
@@ -339,28 +356,225 @@ namespace CS2Prototype.UI
             ShowCategory();
         }
 
-        private static void LayoutCards(Button[] items)
+        private static void HideLegacyCard(Button b)
         {
-            if (items == null) return;
-            for (int i = 0; i < items.Length; i++)
+            if (b == null) return;
+            b.gameObject.SetActive(false);
+        }
+
+        private void BuildDynamicCatalog(Transform root, Font font)
+        {
+            // Create a container for dynamic cards
+            var old = root.Find("DynamicCatalog");
+            if (old != null) Destroy(old.gameObject);
+            var go = new GameObject("DynamicCatalog", typeof(RectTransform));
+            go.transform.SetParent(root, false);
+            var rt = (RectTransform)go.transform;
+            rt.anchorMin = new Vector2(0, 1); rt.anchorMax = new Vector2(0, 1); rt.pivot = new Vector2(0, 1);
+            rt.anchoredPosition = new Vector2(220, -198);
+            rt.sizeDelta = new Vector2(600, 400);
+            _catalogRoot = rt;
+            _catalogFont = font;
+        }
+
+        private RectTransform _catalogRoot;
+        private Font _catalogFont;
+
+        private ShopEntry[] EntriesForCategory(int cat)
+        {
+            switch (cat)
             {
-                Button b = items[i];
-                if (b == null) continue;
-                MirageMenuPalette.Position(b.transform as RectTransform, i < 3 ? 220 : 526, 202 + (i % 3) * 124, 288, 110);
-                MirageMenuPalette.Style(b, null, MirageMenuPalette.Card, MirageMenuPalette.Paper);
-                var title = b.transform.Find("CardTitle")?.GetComponent<Text>();
-                var price = b.transform.Find("CardPrice")?.GetComponent<Text>();
-                var stats = b.transform.Find("CardStats")?.GetComponent<Text>();
-                MirageMenuPalette.ColorSurface(b.transform.Find("Accent"), MirageMenuPalette.Line);
-                if (title != null)
-                {
-                    title.fontStyle = FontStyle.Bold;
-                    PlaceLabel(title, 13, 10, 261, 28, 18, MirageMenuPalette.Paper);
-                }
-                PlaceLabel(price, 183, 72, 91, 25, 17, MirageMenuPalette.Teal);
-                PlaceLabel(stats, 13, 42, 261, 26, 11, MirageMenuPalette.Quiet);
+                case 0: return PistolEntries;
+                case 1: return HeavyEntries;
+                case 2: return RifleEntries;
+                case 3: return SniperEntries;
+                default: return GearEntries;
             }
         }
+
+        private void RebuildVisibleCards()
+        {
+            if (_catalogRoot == null) return;
+            for (int i = _catalogRoot.childCount - 1; i >= 0; i--) Destroy(_catalogRoot.GetChild(i).gameObject);
+            var entries = EntriesForCategory(_category);
+            _visibleCards = new Button[entries.Length];
+            for (int i = 0; i < entries.Length; i++)
+            {
+                int col = i % 2;
+                int row = i / 2;
+                var e = entries[i];
+                var btn = CreateCatalogCard(_catalogRoot, _catalogFont, "Card_" + _category + "_" + i, e, col, row);
+                _visibleCards[i] = btn;
+            }
+        }
+
+        private Button CreateCatalogCard(RectTransform parent, Font font, string name, ShopEntry e, int col, int row)
+        {
+            var root = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
+            root.transform.SetParent(parent, false);
+            var rt = (RectTransform)root.transform;
+            rt.anchorMin = new Vector2(0, 1); rt.anchorMax = new Vector2(0, 1); rt.pivot = new Vector2(0, 1);
+            rt.anchoredPosition = new Vector2(col * 306, -row * 102);
+            rt.sizeDelta = new Vector2(292, 92);
+            var img = root.GetComponent<Image>(); img.color = MirageMenuPalette.Card;
+            var btn = root.GetComponent<Button>(); btn.targetGraphic = img;
+            var colors = btn.colors; colors.highlightedColor = new Color(.24f,.34f,.46f,1f); colors.pressedColor = new Color(.16f,.22f,.30f,1f); colors.selectedColor = colors.highlightedColor; colors.disabledColor = new Color(.14f,.16f,.20f,.85f); btn.colors = colors;
+
+            var accent = MirageMenuPalette.Box(rt, "Accent", MirageMenuPalette.Line);
+            MirageMenuPalette.Position(accent, 0, 0, 5, 92);
+
+            string title = $"[{e.key}] {e.label}";
+            string price = "";
+            string stats = "";
+            if (e.isUtility)
+            {
+                price = "$" + _gameManager.UtilityPrice(e.utility);
+                stats = UtilityDesc(e.utility);
+            }
+            else if (e.isEquipment)
+            {
+                price = EquipmentPriceText(e.equipmentId);
+                stats = EquipmentDesc(e.equipmentId);
+            }
+            else
+            {
+                var def = WeaponDatabase.GetDefinition(e.weapon);
+                price = def.price > 0 ? "$" + def.price : "GRÁTIS";
+                stats = $"{def.baseDamage:0} dano  |  {def.magazineSize} munição  |  {def.fireRate:0.0}/s";
+                title = $"[{e.key}] {def.displayName}";
+            }
+
+            var titleT = MirageMenuPalette.TextAt(rt, "CardTitle", font, title, 17, MirageMenuPalette.Paper, 14, 10, 260, 28);
+            titleT.fontStyle = FontStyle.Bold;
+            var priceT = MirageMenuPalette.TextAt(rt, "CardPrice", font, price, 16, MirageMenuPalette.Teal, 180, 58, 96, 24);
+            priceT.alignment = TextAnchor.MiddleRight;
+            MirageMenuPalette.TextAt(rt, "CardStats", font, stats, 11, MirageMenuPalette.Quiet, 14, 42, 260, 24);
+
+            // Click
+            ShopEntry captured = e;
+            btn.onClick.AddListener(() => OnCardClicked(captured));
+
+            // Hover preview
+            var handler = root.AddComponent<BuyWeaponCard>();
+            handler.Bind(() => OnCardHover(captured));
+
+            return btn;
+        }
+
+        private string EquipmentPriceText(string id)
+        {
+            switch (id)
+            {
+                case "armor": return "$" + EconomyManager.BodyArmorPrice;
+                case "helmet": return "$" + EconomyManager.HelmetPrice;
+                case "full":
+                    int full = 0;
+                    bool hasBody = _gameManager != null && _gameManager.PlayerArmor?.NeedsBodyArmor == false;
+                    bool hasHelmet = _gameManager != null && _gameManager.PlayerArmor?.NeedsHelmet == false;
+                    if (!hasBody) full += EconomyManager.BodyArmorPrice;
+                    if (!hasHelmet) full += EconomyManager.HelmetPrice;
+                    return "$" + full;
+                case "kit": return "$400";
+                default: return "";
+            }
+        }
+        private string EquipmentDesc(string id)
+        {
+            switch (id)
+            {
+                case "armor": return "Proteção corporal (sem capacete)";
+                case "helmet": return "Capacete / upgrade de proteção";
+                case "full": return "Compra colete + capacete";
+                case "kit": return "Defuse mais rápido (CT)";
+                default: return "";
+            }
+        }
+        private string UtilityDesc(UtilityType t)
+        {
+            switch (t)
+            {
+                case UtilityType.Smoke: return "Bloqueia visão / execute";
+                case UtilityType.Flash: return "Cega inimigos (2 max)";
+                case UtilityType.HE: return "Dano em área";
+                case UtilityType.Molotov: return "Fogo / área denial";
+                default: return "Granada";
+            }
+        }
+
+        private void BuyCategoryIndex(int index)
+        {
+            var entries = EntriesForCategory(_category);
+            if (index < 0 || index >= entries.Length) return;
+            OnCardClicked(entries[index]);
+        }
+
+        private void OnCardClicked(ShopEntry e)
+        {
+            if (e.isUtility) { TryBuyUtility(e.utility); return; }
+            if (e.isEquipment)
+            {
+                switch (e.equipmentId)
+                {
+                    case "armor": TryBuyBodyArmor(); break;
+                    case "helmet": TryBuyHelmet(); break;
+                    case "full": TryBuyFullArmor(); break;
+                    case "kit": TryBuyDefuseKit(); break;
+                }
+                return;
+            }
+            TryBuyWeapon(e.weapon);
+        }
+
+        private void OnCardHover(ShopEntry e)
+        {
+            if (e.isUtility)
+            {
+                ShowUtilityPreview(e.utility);
+                return;
+            }
+            if (e.isEquipment)
+            {
+                ShowEquipmentPreview(e.equipmentId, e.label);
+                return;
+            }
+            SelectWeaponPreview(e.weapon);
+        }
+
+        private void ShowUtilityPreview(UtilityType t)
+        {
+            _previewWeapon = null;
+            if (_detailTitle == null) return;
+            _detailTitle.text = t.ToString().ToUpperInvariant();
+            _detailPrice.text = "$" + (_gameManager != null ? _gameManager.UtilityPrice(t) : 0);
+            _detailDescription.text = UtilityDesc(t) + "\n\nCompra e equipa pela tecla.\nM1 joga longe / M2 joga perto.";
+            for (int i = 0; i < _statBars.Length; i++) if (_statBars[i] != null) _statBars[i].rectTransform.sizeDelta = new Vector2(0, 5);
+            int money = _gameManager != null ? _gameManager.PlayerMoney : 0;
+            int price = _gameManager != null ? _gameManager.UtilityPrice(t) : 0;
+            int remaining = money - price;
+            _budgetAfter.text = remaining >= 0 ? $"SALDO APOS COMPRA: ${remaining}" : $"FALTAM ${-remaining}";
+            _budgetAfter.color = remaining >= 0 ? MirageMenuPalette.Teal : MirageMenuPalette.Danger;
+        }
+
+        private void ShowEquipmentPreview(string id, string label)
+        {
+            _previewWeapon = null;
+            if (_detailTitle == null) return;
+            _detailTitle.text = label;
+            int price = 0;
+            if (id == "armor") price = EconomyManager.BodyArmorPrice;
+            else if (id == "helmet") price = EconomyManager.HelmetPrice;
+            else if (id == "kit") price = 400;
+            else if (id == "full") { price = 0; bool hasBody = _gameManager != null && _gameManager.PlayerArmor?.NeedsBodyArmor == false; bool hasHelmet = _gameManager != null && _gameManager.PlayerArmor?.NeedsHelmet == false; if (!hasBody) price += EconomyManager.BodyArmorPrice; if (!hasHelmet) price += EconomyManager.HelmetPrice; }
+            _detailPrice.text = "$" + price;
+            _detailDescription.text = EquipmentDesc(id);
+            for (int i = 0; i < _statBars.Length; i++) if (_statBars[i] != null) _statBars[i].rectTransform.sizeDelta = new Vector2(0, 5);
+            int money = _gameManager != null ? _gameManager.PlayerMoney : 0;
+            int remaining = money - price;
+            _budgetAfter.text = remaining >= 0 ? $"SALDO APOS COMPRA: ${remaining}" : $"FALTAM ${-remaining}";
+            _budgetAfter.color = remaining >= 0 ? MirageMenuPalette.Teal : MirageMenuPalette.Danger;
+        }
+
+        private static void LayoutCards(Button[] items) { /* legacy no-op; dynamic catalog used */ }
 
         private static void PlaceLabel(Text label, float x, float y, float w, float h, int fontSize, Color color, string caption = null)
         {
@@ -400,13 +614,13 @@ namespace CS2Prototype.UI
             _detailTitle = MirageMenuPalette.TextAt(panel, "WeaponName", font, "", 25, MirageMenuPalette.Paper, 18, 18, 236, 54);
             _detailTitle.fontStyle = FontStyle.Bold;
             _detailPrice = MirageMenuPalette.TextAt(panel, "WeaponPrice", font, "", 22, MirageMenuPalette.Teal, 18, 78, 236, 34);
-            _detailDescription = MirageMenuPalette.TextAt(panel, "WeaponDetails", font, "", 13, MirageMenuPalette.Quiet, 18, 120, 236, 120);
-            string[] labels = { "DANO", "CADÊNCIA", "MOBILIDADE", "PENETRAÇÃO" };
+            _detailDescription = MirageMenuPalette.TextAt(panel, "WeaponDetails", font, "", 13, MirageMenuPalette.Quiet, 18, 120, 236, 150);
+            string[] labels = { "DANO", "CADENCIA", "MOBILIDADE", "PENETRAÇÃO" };
             for (int i = 0; i < labels.Length; i++)
             {
-                MirageMenuPalette.TextAt(panel, "StatName" + i, font, labels[i], 11, MirageMenuPalette.Quiet, 18, 252 + i * 34, 236, 16);
+                MirageMenuPalette.TextAt(panel, "StatName" + i, font, labels[i], 11, MirageMenuPalette.Quiet, 18, 282 + i * 28, 236, 16);
                 var track = MirageMenuPalette.Box(panel, "StatTrack" + i, MirageMenuPalette.Card);
-                MirageMenuPalette.Position(track, 18, 270 + i * 34, 236, 5);
+                MirageMenuPalette.Position(track, 18, 298 + i * 28, 236, 5);
                 var fill = MirageMenuPalette.Box(track, "Value", MirageMenuPalette.Teal);
                 _statBars[i] = fill.GetComponent<Image>();
                 MirageMenuPalette.Position(fill, 0, 0, 236, 5);
@@ -415,25 +629,7 @@ namespace CS2Prototype.UI
             SelectWeaponPreview(WeaponId.AK47);
         }
 
-        private void BindPreview(Button button, WeaponId id, Font font)
-        {
-            if (button == null) return;
-            var handler = button.GetComponent<BuyWeaponCard>() ?? button.gameObject.AddComponent<BuyWeaponCard>();
-            handler.Bind(() => SelectWeaponPreview(id));
-            var def = WeaponDatabase.GetDefinition(id);
-            var title = button.transform.Find("CardTitle")?.GetComponent<Text>();
-            if (title == null)
-            {
-                var old = button.GetComponentInChildren<Text>(); if (old != null) old.gameObject.SetActive(false);
-                title = MirageMenuPalette.TextAt(button.transform, "CardTitle", font, def.displayName, 18, MirageMenuPalette.Paper, 13, 10, 261, 28);
-                MirageMenuPalette.TextAt(button.transform, "CardPrice", font, "$" + def.price, 17, MirageMenuPalette.Teal, 183, 72, 91, 25).alignment = TextAnchor.MiddleRight;
-                MirageMenuPalette.TextAt(button.transform, "CardStats", font, "", 11, MirageMenuPalette.Quiet, 13, 42, 261, 26);
-            }
-            var stat = button.transform.Find("CardStats")?.GetComponent<Text>();
-            if (stat != null) stat.text = $"{def.baseDamage:0} dano   /   {def.magazineSize} munição   /   {def.reloadTime:0.0}s";
-            var accent = MirageMenuPalette.Box(button.transform, "WeaponClassLine", def.hasScope ? MirageMenuPalette.Gold : MirageMenuPalette.Teal);
-            MirageMenuPalette.Position(accent, 13, 84, 70, 3);
-        }
+        private void BindPreview(Button button, WeaponId id, Font font) { /* dynamic cards handle preview */ }
 
         private void SelectWeaponPreview(WeaponId id)
         {
@@ -441,12 +637,74 @@ namespace CS2Prototype.UI
             RefreshWeaponDetail();
         }
 
+        private void RefreshVisibleCards(bool canBuy, int money)
+        {
+            if (_visibleCards == null) return;
+            var entries = EntriesForCategory(_category);
+            for (int i = 0; i < _visibleCards.Length && i < entries.Length; i++)
+            {
+                var btn = _visibleCards[i];
+                var e = entries[i];
+                if (btn == null) continue;
+                bool affordable = false;
+                bool owned = false;
+                string ownedLabel = "EQUIPADO";
+                if (e.isUtility)
+                {
+                    affordable = canBuy && _gameManager != null && money >= _gameManager.UtilityPrice(e.utility);
+                    var titleT = btn.transform.Find("CardTitle")?.GetComponent<Text>();
+                    if (titleT != null) titleT.text = $"[{e.key}] {e.label}";
+                }
+                else if (e.isEquipment)
+                {
+                    bool hasBody = _gameManager?.PlayerArmor?.NeedsBodyArmor == false;
+                    bool hasHelmet = _gameManager?.PlayerArmor?.NeedsHelmet == false;
+                    if (e.equipmentId == "armor") { owned = hasBody; affordable = canBuy && money >= EconomyManager.BodyArmorPrice && !hasBody; }
+                    else if (e.equipmentId == "helmet") { owned = hasHelmet; affordable = canBuy && money >= EconomyManager.HelmetPrice && !hasHelmet; }
+                    else if (e.equipmentId == "full") { int full = 0; if (!hasBody) full += EconomyManager.BodyArmorPrice; if (!hasHelmet) full += EconomyManager.HelmetPrice; owned = hasBody && hasHelmet; affordable = canBuy && money >= full && full > 0; }
+                    else if (e.equipmentId == "kit") { owned = _gameManager != null && _gameManager.HasDefuseKit; affordable = canBuy && _gameManager != null && _gameManager.LocalPlayerTeam == "CT" && !owned && money >= 400; }
+                }
+                else
+                {
+                    var def = WeaponDatabase.GetDefinition(e.weapon);
+                    owned = _weaponController != null && _weaponController.HasWeapon(e.weapon);
+                    affordable = canBuy && money >= def.price;
+                }
+
+                btn.interactable = true; // clickable to show feedback
+                var img = btn.GetComponent<Image>();
+                var accent = btn.transform.Find("Accent")?.GetComponent<Image>();
+                if (img != null) img.color = owned ? new Color(.14f, .26f, .22f, 1f) : (affordable ? MirageMenuPalette.Card : new Color(.20f, .16f, .16f, .95f));
+                if (accent != null) accent.color = owned ? MirageMenuPalette.Teal : (affordable ? MirageMenuPalette.Gold : new Color(.50f, .24f, .24f, 1f));
+                var priceT = btn.transform.Find("CardPrice")?.GetComponent<Text>();
+                if (priceT != null)
+                {
+                    if (e.isUtility)
+                    {
+                        priceT.text = "$" + (_gameManager != null ? _gameManager.UtilityPrice(e.utility) : 0);
+                        priceT.color = affordable ? MirageMenuPalette.Teal : new Color(.9f, .45f, .45f, 1f);
+                    }
+                    else if (e.isEquipment)
+                    {
+                        priceT.text = owned ? "OK" : EquipmentPriceText(e.equipmentId);
+                        priceT.color = owned ? MirageMenuPalette.Teal : (affordable ? MirageMenuPalette.Teal : new Color(.9f, .45f, .45f, 1f));
+                    }
+                    else
+                    {
+                        var def = WeaponDatabase.GetDefinition(e.weapon);
+                        priceT.text = owned ? "EQUIPADO" : (def.price > 0 ? "$" + def.price : "GRÁTIS");
+                        priceT.color = owned ? MirageMenuPalette.Teal : (affordable ? MirageMenuPalette.Teal : new Color(.9f, .45f, .45f, 1f));
+                    }
+                }
+            }
+        }
+
         private void RefreshWeaponDetail()
         {
             if (_previewWeapon == null || _detailTitle == null) return;
             var d = _previewWeapon;
             _detailTitle.text = d.displayName;
-            _detailPrice.text = "$" + d.price;
+            _detailPrice.text = d.price > 0 ? "$" + d.price : "PADRÃO";
             string mode = d.hasScope ? "COM MIRA (SCOPE)" : d.isAutomatic ? "AUTOMÁTICA" : "SEMI-AUTO";
             string kill = d.baseDamage >= 100 ? "1 tiro letal" : d.baseDamage >= 60 ? "alto impacto" : "controle";
             _detailDescription.text =
@@ -469,67 +727,9 @@ namespace CS2Prototype.UI
             for (int i = 0; i < _categoryTabs.Length; i++)
                 MirageMenuPalette.Style(_categoryTabs[i], null, i == _category ? MirageMenuPalette.Gold : MirageMenuPalette.Card,
                     i == _category ? MirageMenuPalette.Ink : MirageMenuPalette.Paper);
-            MatchVisibility(_baseCards, _category == 0);
-            MatchVisibility(_extraCards, _category == 1);
-            MatchVisibility(new[] { _armorPageBody, buyHelmetBtn, buyFullArmorBtn }, _category == 2);
-            MatchVisibility(_grenadeCards, _category == 3);
-            var left = panelRoot.transform.Find("CatLeft")?.GetComponent<Text>();
-            var right = panelRoot.transform.Find("CatRight")?.GetComponent<Text>();
-            if (left != null) left.text = _category == 0 ? "PISTOLAS & RIFLES" : _category == 1 ? "ARMAS EXTRAS" : _category == 2 ? "COLETE" : "GRANADAS";
-            if (right != null) right.text = _category == 0 ? "SNIPERS & EQUIPAMENTO" : _category == 1 ? "SMG / SHOTGUN / LMG" : _category == 2 ? "CAPACETE / DEFUSE" : "UTILITÁRIOS";
-        }
-
-        private static void MatchVisibility(Button[] buttons, bool visible)
-        {
-            if (buttons == null) return;
-            foreach (Button button in buttons)
-                if (button != null) button.gameObject.SetActive(visible);
-        }
-
-        private void TryRefund()
-        {
-            if (_gameManager == null) return;
-            if (_gameManager.TryRefundLastPurchase(out int amount))
-            {
-                if (statusText != null) statusText.text = $"Compra devolvida: +${amount}.";
-            }
-            else if (statusText != null) statusText.text = "Não há compra para reembolsar (ou janela fechada).";
+            RebuildVisibleCards();
             RefreshUI();
         }
-
-        // Read-only ownership check.
-        private bool AlreadyOwns(WeaponId id)
-        {
-            if (_weaponController == null) return false;
-            if (_weaponController.PurchaseStampIfUnused(id) != 0) return true;
-            return _weaponController.HasWeapon(id);
-        }
-
-        private void SetWeaponCardState(Button btn, WeaponId id, bool canBuy, int money)
-        {
-            if (btn == null) return;
-            var def = WeaponDatabase.GetDefinition(id);
-            bool owned = AlreadyOwns(id);
-            SetCardAffordable(btn, canBuy && !owned && money >= def.price);
-            var price = btn.transform.Find("CardPrice")?.GetComponent<Text>();
-            if (price != null) price.text = owned ? "EQUIPADA" : "$" + def.price;
-        }
-
-        private void SetCardAffordable(Button btn, bool affordable)
-        {
-            if (btn == null) return;
-            btn.interactable = affordable;
-            var price = btn.transform.Find("CardPrice")?.GetComponent<Text>();
-            if (price != null) price.color = affordable ? MirageMenuPalette.Teal : MirageMenuPalette.Quiet;
-            Image img = btn.GetComponent<Image>();
-            if (img != null)
-            {
-                img.color = affordable
-                    ? MirageMenuPalette.Card
-                    : new Color32(23, 31, 43, 255);
-            }
-        }
-
         private void TryBuyWeapon(WeaponId id)
         {
             if (_gameManager == null || _weaponController == null || !ValidateBuyWindow()) return;
@@ -639,7 +839,7 @@ namespace CS2Prototype.UI
             bool bought = _gameManager.TryBuyDefuseKit();
             RefreshUI();
             if (statusText != null)
-                statusText.text = bought ? "Kit de defuse comprado (-)." : (_gameManager.HasDefuseKit ? "Você já tem kit." : "Kit indisponível (só CT /  / janela fechada).");
+                statusText.text = bought ? "Kit de defuse comprado (-$400)." : (_gameManager.HasDefuseKit ? "Você já tem kit." : "Kit indisponível (só CT / sem dinheiro / janela fechada).");
         }
 
         private void RefreshGrenadeCards(bool canBuy, int money)
@@ -681,14 +881,14 @@ namespace CS2Prototype.UI
             int price = GameManager.UtilityPrice(type);
             if (_gameManager.PlayerMoney < price)
             {
-                if (statusText != null) statusText.text = $"Dinheiro insuficiente para {LabelUtility(type)} ().";
+                if (statusText != null) statusText.text = $"Dinheiro insuficiente para {LabelUtility(type)} (${price}).";
                 _audio?.PlaySound(SoundType.DryFire, 0.6f);
                 return;
             }
             if (_gameManager.TryBuyUtility(type))
             {
                 _audio?.PlaySound(SoundType.BuySuccess, 0.8f);
-                if (statusText != null) statusText.text = $"{LabelUtility(type)} comprada (-).";
+                if (statusText != null) statusText.text = $"{LabelUtility(type)} comprada (-${price}).";
                 RefreshUI();
             }
             else
@@ -697,5 +897,37 @@ namespace CS2Prototype.UI
                 if (statusText != null) statusText.text = $"Não foi possível comprar {LabelUtility(type)}. {BuyBlockedReason()}";
             }
         }
+
+        private bool AlreadyOwns(WeaponId id)
+        {
+            return _weaponController != null && _weaponController.HasWeapon(id);
+        }
+
+        private void TryRefund()
+        {
+            if (_gameManager == null) return;
+            if (_gameManager.TryRefundLastPurchase(out int amount))
+            {
+                _audio?.PlaySound(SoundType.BuySuccess, 0.7f);
+                if (statusText != null) statusText.text = $"Compra reembolsada (+${amount}).";
+                RefreshUI();
+            }
+            else
+            {
+                _audio?.PlaySound(SoundType.DryFire, 0.5f);
+                if (statusText != null) statusText.text = "Nada para reembolsar (ou janela/estado inválido).";
+            }
+        }
+
+        private static void SetCardAffordable(Button button, bool affordable)
+        {
+            if (button == null) return;
+            button.interactable = true; // keep clickable for feedback
+            var img = button.GetComponent<Image>();
+            if (img != null) img.color = affordable ? MirageMenuPalette.Card : new Color(.20f, .16f, .16f, .95f);
+            var accent = button.transform.Find("Accent")?.GetComponent<Image>();
+            if (accent != null) accent.color = affordable ? MirageMenuPalette.Gold : new Color(.50f, .24f, .24f, 1f);
+        }
     }
 }
+

@@ -8,17 +8,33 @@ namespace CS2Prototype.Core
     /// <summary>Original local arenas. Geometry is created only when first selected.</summary>
     public sealed class MirageArenaCatalog : MonoBehaviour
     {
-        internal enum Arena { Astrolabio, DocaNove, Prisma, Horizonte, Torre, Expresso }
-        public const int Count = 6;
-        private static readonly string[] Ids = { "astrolabio", "doca9", "prisma", "horizonte", "torre", "expresso" };
-        private static readonly string[] Titles = { "ASTROLÁBIO", "DOCA NOVE", "PRISMA", "ESTAÇÃO HORIZONTE", "TORRE SOLAR", "EXPRESSO" };
+        internal enum Arena { Astrolabio, DocaNove, Prisma, Horizonte, Torre, Expresso, Circuito, Fundicao, Mirante }
+        public const int Count = 9;
+        public const int BuiltInArenaCount = 9;
+        private static readonly string[] Ids = { "astrolabio", "doca9", "prisma", "horizonte", "torre", "expresso", "circuito", "fundicao", "mirante" };
+        private static readonly string[] ImportIds = { "astrolabio", "doca-nove", "prisma", "estacao-horizonte", "torre-solar", "expresso", "circuito", "fundicao", "mirante" };
+        private static readonly string[] Titles = { "ASTROLÁBIO", "DOCA NOVE", "PRISMA", "ESTAÇÃO HORIZONTE", "TORRE SOLAR", "EXPRESSO", "CIRCUITO", "FUNDIÇÃO", "MIRANTE" };
         private static readonly string[] Details = {
             "Placas trocam os três atalhos do observatório.",
             "A maré fecha o túnel. As duas docas ficam abertas.",
             "Sincronize duas placas para girar o labirinto.",
             "A composição ferroviária alterna a cobertura no pátio.",
             "Suba ao A pelo elevador central ou pelas duas rampas.",
-            "Cruze os vagões pelas portas laterais e pelas plataformas."
+            "Cruze os vagões pelas portas laterais e pelas plataformas.",
+            "Duas plataformas móveis cruzam o pátio central em ciclos alternados.",
+            "Correias e passarelas dividem a fundição entre calor e cobertura.",
+            "Mirante alto com rampas laterais e rotas seguras pelo terraço."
+        };
+        private static readonly string[][] AliasSets = {
+            new[] { "astro", "astrolabio" },
+            new[] { "doca9", "doca_nove", "doca-nove" },
+            new[] { "prisma" },
+            new[] { "horizonte", "estacao_horizonte", "estacao-horizonte" },
+            new[] { "torre", "torre_solar", "torre-solar" },
+            new[] { "expresso" },
+            new[] { "circuito", "circuit" },
+            new[] { "fundicao", "fundição", "foundry" },
+            new[] { "mirante", "overlook" }
         };
 
         internal Arena Kind { get; private set; }
@@ -43,7 +59,37 @@ namespace CS2Prototype.Core
             }
         }
 
-        public static bool IsLocalArena(string mapId) => mapId == MirageReactorMap.MapId || Array.IndexOf(Ids, mapId) >= 0;
+        public static bool IsLocalArena(string mapId)
+        {
+            if (string.IsNullOrWhiteSpace(mapId)) return false;
+            string normalized = MapDefinition.NormalizeId(mapId);
+            if (normalized == MapDefinition.NormalizeId(MirageReactorMap.MapId)) return true;
+            for (int i = 0; i < Ids.Length; i++)
+            {
+                if (normalized == MapDefinition.NormalizeId(Ids[i]) || normalized == MapDefinition.NormalizeId(ImportIds[i]))
+                    return true;
+                string[] aliases = AliasSets[i];
+                for (int a = 0; a < aliases.Length; a++)
+                    if (normalized == MapDefinition.NormalizeId(aliases[a])) return true;
+            }
+            return false;
+        }
+
+        public static string ResolveBuiltInId(string mapId)
+        {
+            if (string.IsNullOrWhiteSpace(mapId)) return string.Empty;
+            string normalized = MapDefinition.NormalizeId(mapId);
+            if (normalized == MapDefinition.NormalizeId(MirageReactorMap.MapId)) return MirageReactorMap.MapId;
+            for (int i = 0; i < Ids.Length; i++)
+            {
+                if (normalized == MapDefinition.NormalizeId(Ids[i]) || normalized == MapDefinition.NormalizeId(ImportIds[i]))
+                    return Ids[i];
+                string[] aliases = AliasSets[i];
+                for (int a = 0; a < aliases.Length; a++)
+                    if (normalized == MapDefinition.NormalizeId(aliases[a])) return Ids[i];
+            }
+            return string.Empty;
+        }
         public static MapDefinition[] Extend(MapDefinition[] original, Transform parent)
         {
             if (original == null || original.Length == 0 || original[0] == null) return original;
@@ -99,6 +145,15 @@ namespace CS2Prototype.Core
             def.mapId = Ids[i];
             def.displayName = Titles[i];
             def.subtitle = Details[i];
+            def.importId = ImportIds[i];
+            def.aliases = AliasSets[i];
+            def.author = "Mirage Team";
+            def.version = "1.0.0";
+            def.sourceKind = "built-in";
+            def.workshopId = string.Empty;
+            def.importSource = "mirage://arena/" + ImportIds[i];
+            def.workshopCompatible = true;
+            def.tags = BuildTags(Kind);
             Vector3 center = def.transform.position;
             def.radarBounds = new Rect(center.x - 32f, center.z - 36f, 64f, 72f);
             def.menuCamCenter = new Vector3(0, 2, 0);
@@ -106,13 +161,30 @@ namespace CS2Prototype.Core
             def.menuCamHeight = 21;
             def.sunEuler = new Vector3(32, 130 + i * 38, 0);
             def.sunIntensity = i == 3 ? 1.15f : .85f;
-            def.sunColor = new[] { C(255, 195, 133), C(170, 225, 244), C(198, 202, 255), C(255, 148, 98) }[i % 4];
-            def.skyColor = new[] { C(41, 54, 90), C(45, 92, 117), C(51, 45, 90), C(124, 66, 67) }[i % 4];
+            def.sunColor = new[] { C(255, 195, 133), C(170, 225, 244), C(198, 202, 255), C(255, 148, 98), C(255, 214, 160), C(255, 170, 120) }[i % 6];
+            def.skyColor = new[] { C(41, 54, 90), C(45, 92, 117), C(51, 45, 90), C(124, 66, 67), C(54, 72, 92), C(92, 58, 52) }[i % 6];
             def.ambientSky = Color.Lerp(def.skyColor, C(205, 222, 251), .37f);
             def.ambientEquator = Color.Lerp(def.skyColor, C(189, 173, 176), .22f);
             def.ambientGround = C(51, 53, 65);
             def.fogColor = def.skyColor;
             def.fogDensity = i == 1 ? .011f : .006f;
+        }
+
+        private static string[] BuildTags(Arena kind)
+        {
+            switch (kind)
+            {
+                case Arena.Astrolabio: return new[] { "arena", "competitive", "mechanism", "mid" };
+                case Arena.DocaNove: return new[] { "arena", "competitive", "water", "flanks" };
+                case Arena.Prisma: return new[] { "arena", "competitive", "puzzle", "mid" };
+                case Arena.Horizonte: return new[] { "arena", "competitive", "moving-cover", "rail" };
+                case Arena.Torre: return new[] { "arena", "competitive", "vertical", "lift" };
+                case Arena.Expresso: return new[] { "arena", "competitive", "lanes", "train" };
+                case Arena.Circuito: return new[] { "arena", "competitive", "moving-platform", "workshop-ready" };
+                case Arena.Fundicao: return new[] { "arena", "competitive", "industrial", "workshop-ready" };
+                case Arena.Mirante: return new[] { "arena", "competitive", "vertical", "workshop-ready" };
+                default: return new[] { "arena", "competitive" };
+            }
         }
 
         private void Build()
@@ -185,6 +257,9 @@ namespace CS2Prototype.Core
                 case Arena.Horizonte: BuildHorizonte(mechanism); break;
                 case Arena.Torre: BuildTower(mechanism); break;
                 case Arena.Expresso: BuildExpress(); break;
+                case Arena.Circuito: BuildCircuito(mechanism); break;
+                case Arena.Fundicao: BuildFundicao(mechanism); break;
+                case Arena.Mirante: BuildMirante(mechanism); break;
             }
         }
 
@@ -251,6 +326,71 @@ namespace CS2Prototype.Core
             int index = map.waypoints.Length;
             Array.Resize(ref map.waypoints, index + 1);
             map.waypoints[index] = Marker("Rota " + index, point, generatedRoot);
+        }
+
+        private void BuildCircuito(MirageArenaMechanism m)
+        {
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Box("Pilar de circuito", new Vector3(side * 10, 2.1f, side * 8), new Vector3(1.8f, 4.2f, 1.8f), wall);
+                Box("Bancada de controle", new Vector3(side * 6, .75f, -side * 14), new Vector3(3.2f, 1.5f, 1.8f), trim);
+                Cosmetic("Faixa de pista", new Vector3(0, -.045f, side * 18), new Vector3(18f, .02f, .35f), side < 0 ? emit2 : emit);
+                Crate("Caixa de serviço", new Vector3(side * 18, 0, side * 4), new Vector3(2.2f, 1.6f, 2.2f));
+                Sign(side < 0 ? "PÁTIO A" : "PÁTIO B", new Vector3(side * 18, 2.7f, side * 2), side < 0 ? 90 : -90, Color.white, .07f);
+            }
+            for (int i = -2; i <= 2; i++)
+            {
+                Box("Barreira central", new Vector3(i * 4.5f, 1.1f, 0), new Vector3(2.2f, 2.2f, 1.1f), i % 2 == 0 ? wall : trim);
+            }
+            m.Gates = new[] { Gate(-11, 0, 4.2f), Gate(11, 0, 4.2f) };
+            m.Pads = new[] { Pad(-4, -16, emit), Pad(4, 16, emit2) };
+            m.Caption = Sign("CIRCUITO   /   PLACAS ALTERNAM AS PASSAGENS", new Vector3(0, 3.5f, -5), 180, C(255, 214, 147), .07f);
+            Sign("PLACA ÂMBAR", new Vector3(-4, 1.1f, -17.5f), 180, C(255, 214, 147), .055f);
+            Sign("PLACA AZUL", new Vector3(4, 1.1f, 17.5f), 0, C(141, 211, 255), .055f);
+            Route(new Vector3(-18, .1f, 0)); Route(new Vector3(18, .1f, 0));
+            Route(new Vector3(0, .1f, -8)); Route(new Vector3(0, .1f, 8));
+        }
+
+        private void BuildFundicao(MirageArenaMechanism m)
+        {
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Box("Parede de fundição", new Vector3(side * 14, 2f, 0), new Vector3(1.4f, 4f, 18f), wall);
+                Box("Passarela", new Vector3(side * 20, 1.1f, side * 10), new Vector3(6f, .25f, 8f), trim);
+                Box("Guarda da passarela", new Vector3(side * 23.1f, 1.7f, side * 10), new Vector3(.25f, 1.1f, 8f), dark);
+                Cosmetic("Tubo quente", new Vector3(side * 9, 2.6f, side * 12), new Vector3(8f, .35f, .35f), side < 0 ? emit2 : emit);
+                Crate("Lingoteira", new Vector3(side * 17, 0, -side * 18), new Vector3(2.8f, 1.8f, 2.2f));
+            }
+            Box("Plataforma central", new Vector3(0, .35f, 0), new Vector3(8f, .7f, 8f), trim);
+            Box("Núcleo da fornalha", new Vector3(0, 1.5f, 0), new Vector3(2.8f, 3f, 2.8f), dark);
+            Cosmetic("Brasa", new Vector3(0, .72f, 0), new Vector3(2.2f, .05f, 2.2f), emit);
+            m.Gates = new[] { Gate(0, -10, 5.6f), Gate(0, 10, 5.6f) };
+            m.Pads = new[] { Pad(-6, -18, emit), Pad(6, 18, emit2) };
+            m.Caption = Sign("FUNDIÇÃO   /   CONTROLE AS PORTAS TÉRMICAS", new Vector3(0, 3.6f, -6), 180, C(255, 180, 120), .07f);
+            Route(new Vector3(-20, .1f, 0)); Route(new Vector3(20, .1f, 0));
+            Route(new Vector3(0, .1f, -18)); Route(new Vector3(0, .1f, 18));
+        }
+
+        private void BuildMirante(MirageArenaMechanism m)
+        {
+            map.radarDeckHeight = 4f;
+            Box("Terraço mirante", new Vector3(0, 3.75f, 0), new Vector3(12f, .5f, 14f), wall);
+            Box("Parede do mirante", new Vector3(0, 4.75f, -6.5f), new Vector3(12f, 1.5f, .8f), trim);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var ramp = Box("Rampa do mirante", new Vector3(side * 10, 1.85f, side * 10), new Vector3(4.6f, .4f, 12.8f), trim);
+                ramp.localRotation = Quaternion.Euler(side * 18.435f, side > 0 ? 90 : -90, 0);
+                Box("Torre de apoio", new Vector3(side * 10, 1.9f, 0), new Vector3(2.2f, 3.8f, 2.2f), dark);
+                Box("Cabine", new Vector3(side * 18, 1.2f, -side * 12), new Vector3(4.8f, 2.4f, 3.2f), wall);
+                Cosmetic("Janela de cabine", new Vector3(side * 18, 1.6f, -side * 10.35f), new Vector3(3.6f, .8f, .1f), emit2);
+                Crate("Suprimentos", new Vector3(side * 5, 0, side * 20), new Vector3(2.1f, 1.6f, 2.1f));
+                Route(new Vector3(side * 10, .1f, side * 20));
+                Route(new Vector3(side * 10, 2.1f, side * 10));
+                Route(new Vector3(side * 4, 4.1f, side * 4));
+            }
+            m.Lift = Box("Elevador de serviço", new Vector3(0, -2.25f, 12), new Vector3(3.6f, 4.5f, 3.6f), accent);
+            m.Pads = new[] { Pad(0, 16, second), Plate("Chamar no terraço", new Vector3(0, 4.02f, 4.5f), new Vector3(2.6f, .04f, 2.6f), second) };
+            m.Caption = Sign("MIRANTE   /   CHAME O ELEVADOR OU USE AS RAMPAS", new Vector3(0, 5.8f, -2), 180, C(180, 225, 255), .065f);
         }
 
         private void BuildTower(MirageArenaMechanism mechanism)

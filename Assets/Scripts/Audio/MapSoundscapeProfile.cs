@@ -75,17 +75,21 @@ namespace CS2Prototype.Audio
                         Sine(172, time, .43) * (.016 * swell * drift),
                     // Slow waves beneath the pier with a distant metallic resonance, not footfalls.
                     Palette.DocaNove => water * (.14 + .72 * swell * swell) +
-                        Sine(136, time, .77) * (.018 * drift * drift) + motor * .17,
+                        Sine(136, time, .77) * (.018 * drift * drift) + motor * .17 +
+                        Sine(68, time, .33) * (.010 * swell), // slow hull/water pressure
                     // Low electric shimmer, layered without sudden beeps or instrument-like notes.
                     Palette.Prisma => wind * .13 + motor * .09 +
                         (Sine(107, time, .21) + .31 * Sine(214, time, .56)) * (.014 + .022 * gust) +
-                        Sine(163, time, .38) * (.008 + .018 * swell * drift),
+                        Sine(163, time, .38) * (.008 + .018 * swell * drift) +
+                        Sine(54, time, .11) * (.006 * drift), // low transformer bed
                     // An enclosed ventilation wash with a broad, low rolling swell.
                     Palette.Horizonte => wind * (.10 + .14 * swell) + motor * (.26 + .59 * drift * drift) +
                         Sine(74, time, .44) * (.024 * drift * gust) +
-                        Sine(148, time, .78) * (.012 + .018 * drift),
+                        Sine(148, time, .78) * (.012 + .018 * drift) +
+                        Sine(58, time, .19) * (.008 * swell), // deep duct pressure
                     Palette.Reactor => motor * (.38 + .18 * swell) + wind * .12 +
-                        Sine(82, time, .31) * (.018 + .014 * drift) + Sine(164, time, .63) * .008,
+                        Sine(82, time, .31) * (.018 + .014 * drift) + Sine(164, time, .63) * .008 +
+                        Sine(41, time, .52) * (.010 + .006 * swell), // reactor sub hum
                     _ => 0.0
                 };
 

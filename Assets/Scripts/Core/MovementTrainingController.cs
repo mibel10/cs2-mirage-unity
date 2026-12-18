@@ -132,7 +132,8 @@ namespace CS2Prototype.Core
             if (hasFinish && Drill != MovementTrainingDrill.CounterStrafe) finishRing.Ring(game.ActiveMap.transform.TransformPoint(finish), new Color(.3f, 1f, .45f));
             else finishRing.Hide();
             if (Metrics.Phase is MovementTrainingPhase.Ready or MovementTrainingPhase.Finished or MovementTrainingPhase.Cancelled) return;
-            if (!game.CanSamplePractice || health == null || health.IsDead)
+            if (health == null && pawn != null) health = pawn.GetComponent<HealthSystem>();
+            if (!game.CanSamplePractice || (health != null && health.IsDead))
             { Cancel("Tentativa interrompida por pausa, menu, foco ou morte (sem resultado)"); return; }
             Vector2 axes = CrossPlatformInput.GetMoveAxis();
             Vector3 wish = pawn.transform.right * axes.x + pawn.transform.forward * axes.y;

@@ -284,7 +284,7 @@ namespace CS2Prototype.Player
                     nearest = Mathf.Min(nearest, all[i].distance);
                     blocked = true;
                 }
-                return blocked ? Mathf.Max(.04f, nearest - .16f) : Mathf.Min(maxDistance, .4f);
+                return blocked ? Mathf.Max(.04f, nearest - .16f) : maxDistance;
             }
             for (int i = 0; i < hits; i++)
             {

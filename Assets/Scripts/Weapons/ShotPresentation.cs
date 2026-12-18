@@ -30,8 +30,11 @@ namespace CS2Prototype.Weapons
         {
             float initial = weapon.hasScope && !settledScope ? weapon.unscopedSpread : weapon.standingSpread;
             if (grounded && crouched) initial *= weapon.crouchSpreadMultiplier;
-            return Mathf.Max(0f, initial + (grounded ? Mathf.Clamp01(moveFactor) * weapon.moveSpreadPenalty
-                : weapon.airSpreadPenalty) + bloom);
+            float movement = grounded ? Mathf.Clamp01(moveFactor) * weapon.moveSpreadPenalty : weapon.airSpreadPenalty;
+            // Scoped rifles feel tighter when settled but still punish movement hard.
+            if (settledScope && weapon.hasScope)
+                movement *= .35f;
+            return Mathf.Max(0f, initial + movement + bloom);
         }
 
         internal static Vector2 Pattern(WeaponDefinition weapon, int sequence)
@@ -44,23 +47,28 @@ namespace CS2Prototype.Weapons
             float pitch = 1f - Mathf.Exp(-.18f * t);
             // Unsprayed sidearms settle after each deliberate shot. Other tools
             // get a deterministic, model-specific sway instead of random drift.
-            float pitchGain = weapon.isAutomatic ? 1.9f : .86f;
+            float pitchGain = weapon.isAutomatic ? 1.9f : weapon.hasScope ? 1.15f : .86f;
             float phase = .31f * (int)weapon.id;
             float yaw = Mathf.Sin(t * .50f + phase) * Mathf.Clamp01(t * .21f);
-            return new Vector2(yaw * weapon.recoilYawVariance * 1.8f, pitch * weapon.recoilPitch * pitchGain);
+            float horizontal = weapon.isAutomatic ? 1.8f : weapon.slot == WeaponSlot.Secondary ? 1.15f : 1.35f;
+            return new Vector2(yaw * weapon.recoilYawVariance * horizontal, pitch * weapon.recoilPitch * pitchGain);
         }
 
         internal static float AddedBloom(WeaponDefinition weapon, int sequence, WeaponFireMode mode)
         {
             float lengthFactor = sequence <= 0 ? .76f : sequence <= 2 ? 1f : 1.18f;
             float modeFactor = mode == WeaponFireMode.Fanning ? 1.25f : mode == WeaponFireMode.Burst ? .91f : 1f;
-            return weapon.recoilBloomPerShot * lengthFactor * modeFactor;
+            float classFactor = weapon.hasScope ? 1.2f : weapon.slot == WeaponSlot.Secondary ? .92f : 1f;
+            return weapon.recoilBloomPerShot * lengthFactor * modeFactor * classFactor;
         }
 
         internal static float ScopeEase(float from, float to, float normalizedTime)
         {
             float t = Mathf.Clamp01(normalizedTime);
-            return Mathf.Lerp(from, to, t * t * (3f - 2f * t));
+            // Slightly snappier than pure smoothstep for a CS-like zoom feel.
+            float eased = t * t * (3f - 2f * t);
+            eased = Mathf.Lerp(eased, 1f - Mathf.Pow(1f - t, 3f), .35f);
+            return Mathf.Lerp(from, to, eased);
         }
     }
 }

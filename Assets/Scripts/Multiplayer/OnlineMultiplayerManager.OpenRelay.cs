@@ -199,6 +199,7 @@ namespace CS2Prototype.Multiplayer
         {
             bool valid=TryParseInviteCode(_lastJoinedInviteCode,out _,out var code);
             string player=LocalPlayerName,team=LocalTeam;
+            string map = string.IsNullOrWhiteSpace(CurrentMapId) ? "mirage" : CurrentMapId;
             OpenGuestTicket resume = _openPresentedTicket ?? _openGuestTicket;
             if (resume != null && _openPresentedTicket == null)
             {
@@ -217,6 +218,7 @@ namespace CS2Prototype.Multiplayer
             _openRetryCode=code;
             _openRetryName=player;
             _openRetryTeam=team;
+            _openRetryMap=map;
             _openRetryAt=Time.realtimeSinceStartupAsDouble+1.5d;
             IsConnecting=true;
             SetStatus($"Reconectando ao mesmo convite Relay ({_reconnectAttempts}/3)...");
@@ -228,8 +230,9 @@ namespace CS2Prototype.Multiplayer
             TickOpenReservations(now);
             if (_openRetryCode != null && now >= _openRetryAt)
             {
-                string code=_openRetryCode,name=_openRetryName,team=_openRetryTeam;
-                StartOpenRelayMatch(false,code,name,team,"mirage",resume:_openRetryTicket);
+                string code=_openRetryCode,name=_openRetryName,team=_openRetryTeam,map=string.IsNullOrWhiteSpace(_openRetryMap)?"mirage":_openRetryMap;
+                _openRetryCode=null;
+                StartOpenRelayMatch(false,code,name,team,map,resume:_openRetryTicket);
             }
             else if (_openHandshakeDeadline>0 && now >= _openHandshakeDeadline)
             {

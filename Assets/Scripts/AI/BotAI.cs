@@ -354,12 +354,17 @@ namespace CS2Prototype.AI
 
         private void Update()
         {
-            if (Time.time < blindUntil) return;
             if (_isDead || !_initialized) return;
             if (!LocalSimulationAllowed)
             {
                 LeaveDefuse(); _plantProgress = 0; _seesPlayer = false;
                 _teamDirector?.Leave(this); _teamDirector = null;
+                return;
+            }
+            if (Time.time < blindUntil)
+            {
+                _seesPlayer = false; _burstRemaining = 0;
+                ApplyGravityAndMove(Vector3.zero);
                 return;
             }
             if (!_difficultySynced) SyncDifficultyProfile();
@@ -389,7 +394,8 @@ namespace CS2Prototype.AI
             float now = Time.time;
             if (_reloadUntil > 0f && now >= _reloadUntil)
             {
-                _roundsInMagazine = 30; _reloadUntil = 0f; _burstRemaining = 0;
+                _roundsInMagazine = _equippedWeapon != null ? Mathf.Max(1, _equippedWeapon.magazineSize) : 30;
+                _reloadUntil = 0f; _burstRemaining = 0;
             }
             if (now >= _nextPerception)
             {

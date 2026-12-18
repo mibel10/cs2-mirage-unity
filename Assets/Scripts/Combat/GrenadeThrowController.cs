@@ -442,8 +442,11 @@ namespace CS2Prototype.Combat
         public static void ClearRound()
         {
             GrenadeThrowController.ResetOnlineUtilities();
-            foreach (GrenadeBehavior item in active)
+            if (active.Count == 0) return;
+            var snapshot = new List<GrenadeBehavior>(active);
+            foreach (GrenadeBehavior item in snapshot)
                 if (item != null) { item.exploded = true; Destroy(item.gameObject); }
+            active.Clear();
         }
 
         internal void Cancel() { exploded = true; Destroy(gameObject); }
@@ -667,8 +670,11 @@ namespace CS2Prototype.Combat
 
         public static void ClearRound()
         {
-            foreach (FireArea area in active)
+            if (active.Count == 0) return;
+            var snapshot = new List<FireArea>(active);
+            foreach (FireArea area in snapshot)
                 if (area != null) { area.enabled = false; Destroy(area.gameObject); }
+            active.Clear();
         }
 
         private void AddBoundary()

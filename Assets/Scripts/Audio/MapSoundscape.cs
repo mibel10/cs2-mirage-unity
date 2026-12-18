@@ -11,6 +11,7 @@ namespace CS2Prototype.Audio
         private MapSoundscapeProfile.Palette _requested, _rendering, _playing, _failed;
         private Task<float[]> _render;
         private AudioSource _voice;
+        private AudioLowPassFilter _filter;
         private float _cueUntil, _fade;
         private float _duck = 1f;
         private float _externalDuck = 1f, _externalDuckTarget = 1f;
@@ -30,6 +31,9 @@ namespace CS2Prototype.Audio
             _voice.dopplerLevel = 0f;
             _voice.reverbZoneMix = 0f;
             _voice.priority = 250;
+            _filter = gameObject.AddComponent<AudioLowPassFilter>();
+            _filter.cutoffFrequency = 16000f;
+            _filter.lowpassResonanceQ = 1f;
         }
 
         internal void Select(string mapId)
@@ -45,8 +49,8 @@ namespace CS2Prototype.Audio
 
         internal void DuckForCue()
         {
-            _cueUntil = Time.unscaledTime + .25f;
-            _duck = .18f;
+            _cueUntil = Time.unscaledTime + .28f;
+            _duck = Mathf.Min(_duck, .18f);
             if (_voice != null) _voice.volume = BedVolume * _fade * _duck * _externalDuck;
         }
 
@@ -68,11 +72,21 @@ namespace CS2Prototype.Audio
         {
             if (_voice == null) return;
             float dt = Time.unscaledDeltaTime;
-            _duck = Mathf.MoveTowards(_duck, Time.unscaledTime < _cueUntil ? .18f : 1f, dt * 1.7f);
+            float duckTarget = Time.unscaledTime < _cueUntil ? .18f : 1f;
+            // Duck down fast for cues, recover smoothly so ambience doesn't "pump".
+            float duckSpeed = _duck > duckTarget ? 10f : 1.6f;
+            _duck = Mathf.MoveTowards(_duck, duckTarget, dt * duckSpeed);
             _fade = Mathf.MoveTowards(_fade, _playing == _requested && _voice.clip != null ? 1f : 0f,
                 dt * (_playing == _requested ? 1.65f : 5f));
             _externalDuck = Mathf.MoveTowards(_externalDuck, _externalDuckTarget, dt * 2.5f);
-            _voice.volume = BedVolume * _fade * _duck * _externalDuck;
+            float targetVol = BedVolume * _fade * _duck * _externalDuck;
+            _voice.volume = targetVol;
+            if (_filter != null)
+            {
+                // When heavily ducked/tensioned, darken ambience a bit for clarity.
+                float clarity = Mathf.Clamp01(_duck * _externalDuck);
+                _filter.cutoffFrequency = Mathf.Lerp(2400f, 16000f, Mathf.SmoothStep(0f, 1f, clarity));
+            }
             if (_playing != _requested && _fade <= 0f) StopVoice();
 
             if (_render == null || !_render.IsCompleted)

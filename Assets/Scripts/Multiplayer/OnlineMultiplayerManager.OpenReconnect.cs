@@ -20,6 +20,9 @@ namespace CS2Prototype.Multiplayer
         {
             internal string Value;
             internal int PeerId, Kills, Deaths;
+            internal int SnapshotSequence;
+            internal string MapId;
+            internal string RoomSession;
         }
 
         private sealed class OpenResumeReservation
@@ -28,6 +31,7 @@ namespace CS2Prototype.Multiplayer
             internal double Deadline;
             internal int Round, Ct, T, MatchEpoch, RulesRevision;
             internal string RoomSession;
+            internal string MapId;
             internal GameManager.LocalRoundPhase Phase;
         }
 
@@ -76,34 +80,49 @@ namespace CS2Prototype.Multiplayer
             var game = FindFirstObjectByType<GameManager>();
             if (game == null || !game.IsOnlineMatch || game.RoundNumber <= 0 ||
                 !(HasRoomRuntime ? OpenRoomRoundInProgress() : game.CurrentRoundPhase is GameManager.LocalRoundPhase.Live or GameManager.LocalRoundPhase.BuyFreeze))
+            {
+                Telemetry.RecordStateValidationFailure("open_reconnect_reserve_state");
                 return false;
+            }
             _openReservations[credential] = new OpenResumeReservation
             {
                 Peer = peer, Deadline = Time.realtimeSinceStartupAsDouble + OpenReservationSeconds,
                 Round = game.RoundNumber, Ct = game.CtScore, T = game.TScore, Phase = game.CurrentRoundPhase,
-                RoomSession = HasRoomRuntime ? _roomSession : null, MatchEpoch = _openMatchEpoch, RulesRevision = _rulesRevision
+                RoomSession = HasRoomRuntime ? _roomSession : null, MapId = CurrentMapId,
+                MatchEpoch = _openMatchEpoch, RulesRevision = _rulesRevision
             };
             // Keep the authoritative roster identity reserved but remove the
             // disconnected object from play. Do not freeze the open match.
             if (RemotePlayers.TryGetValue(peer.peerId, out var avatar) && avatar != null)
                 avatar.gameObject.SetActive(false);
             game.DropOnlineC4ForSuspendedPeer(this, peer.peerId);
+            Telemetry.RecordReconnectAttempt();
             return true;
         }
 
         private bool TryResumeOpenGuest(IPEndPoint sender, string credential)
         {
-            if (!IsOpenTicket(credential) || !_openReservations.Remove(credential, out var reserved))
+            if (!IsOpenTicket(credential))
             {
+                Telemetry.RecordStateValidationFailure("open_reconnect_ticket_format");
                 SendReliableToEndpoint(sender, "REJECT|A reserva de reconexão não está mais disponível. Entre novamente.");
                 return false;
             }
+            if (!_openReservations.TryGetValue(credential, out var reserved))
+            {
+                Telemetry.RecordReconnectFailure("open_reservation_missing");
+                SendReliableToEndpoint(sender, "REJECT|A reserva de reconexão não está mais disponível. Entre novamente.");
+                return false;
+            }
+            _openReservations.Remove(credential);
+
             var game = FindFirstObjectByType<GameManager>();
             bool hasGame = game != null && game.IsOnlineMatch;
             _roomActors.TryGetValue(reserved.Peer.peerId, out var actor);
             bool room = reserved.RoomSession != null;
             double now = Time.realtimeSinceStartupAsDouble;
-            bool valid = hasGame && (room
+            bool sameMap = string.IsNullOrEmpty(reserved.MapId) || string.Equals(reserved.MapId, CurrentMapId, StringComparison.OrdinalIgnoreCase);
+            bool valid = sameMap && hasGame && (room
                 ? OpenRoomResumeWindow(now, reserved.Deadline, reserved.RoomSession == _roomSession && HasRoomRuntime,
                     reserved.MatchEpoch == _openMatchEpoch && reserved.RulesRevision == _rulesRevision,
                     OpenRoomRoundInProgress(), reserved.Round, game.RoundNumber, actor != null && !actor.State.connected)
@@ -111,6 +130,7 @@ namespace CS2Prototype.Multiplayer
                     reserved.Ct == game.CtScore && reserved.T == game.TScore && reserved.Phase == game.CurrentRoundPhase);
             if (!valid)
             {
+                Telemetry.RecordReconnectFailure("open_reservation_invalid");
                 SetRoomPeerConnected(reserved.Peer.peerId, false, remove: true);
                 SendReliableToEndpoint(sender, "REJECT|A rodada mudou durante a reconexão. Entre novamente.");
                 return false;
@@ -129,9 +149,11 @@ namespace CS2Prototype.Multiplayer
             reserved.Peer.openResumeUsed = true;
             if (!AdmitPeer(sender, reserved.Peer.name, reserved.Peer.team, openTicket: true, reservedOpenPeer: reserved.Peer))
             {
+                Telemetry.RecordReconnectFailure("open_admit_failed");
                 SetRoomPeerConnected(reserved.Peer.peerId, false, remove: true);
                 return false;
             }
+            Telemetry.RecordReconnectSuccess();
             return true;
         }
 
@@ -156,15 +178,32 @@ namespace CS2Prototype.Multiplayer
             if (_sessionPool != MirageMatchPool.Open || _matchRelay?.IsOpenMatchBridge != true) return false;
             bool markedResume = fields.Length == 7 && fields[5] == OpenResumedCapability;
             bool revalidated = markedResume && IsOpenTicket(fields[6]) && _openPresentedTicket != null &&
-                _openPresentedTicket.PeerId == LocalPeerId;
+                _openPresentedTicket.PeerId == LocalPeerId &&
+                (string.IsNullOrEmpty(_openPresentedTicket.MapId) || string.Equals(_openPresentedTicket.MapId, CurrentMapId, StringComparison.OrdinalIgnoreCase));
             if (fields.Length == 7 && (fields[5] == OpenTicketCapability || revalidated) && IsOpenTicket(fields[6]))
-                _openGuestTicket = new OpenGuestTicket { Value = fields[6], PeerId = LocalPeerId };
+            {
+                _openGuestTicket = new OpenGuestTicket
+                {
+                    Value = fields[6],
+                    PeerId = LocalPeerId,
+                    Kills = revalidated ? _openPresentedTicket.Kills : 0,
+                    Deaths = revalidated ? _openPresentedTicket.Deaths : 0,
+                    SnapshotSequence = revalidated ? _openPresentedTicket.SnapshotSequence : 0,
+                    MapId = CurrentMapId,
+                    RoomSession = _roomSession
+                };
+            }
             if (revalidated)
             {
                 LocalOnlineKills = _openPresentedTicket.Kills;
                 LocalOnlineDeaths = _openPresentedTicket.Deaths;
                 _openRoundSyncDeadline = Time.realtimeSinceStartupAsDouble + OpenRoundSyncTimeout;
+                Telemetry.RecordReconnectSuccess();
                 SetStatus("Conexão restaurada. Aguardando sincronização da rodada.");
+            }
+            else if (markedResume)
+            {
+                Telemetry.RecordReconnectFailure("open_resume_not_revalidated");
             }
             _openPresentedTicket = null;
             return revalidated;
@@ -180,10 +219,14 @@ namespace CS2Prototype.Multiplayer
                 if (expired != null)
                     foreach (string key in expired)
                         if (_openReservations.Remove(key, out var reservation))
+                        {
+                            Telemetry.RecordReconnectFailure("open_reservation_expired");
                             SetRoomPeerConnected(reservation.Peer.peerId, false, remove: true);
+                        }
             }
             if (_openRoundSyncDeadline > 0d && _openRoundSyncDeadline <= now)
             {
+                Telemetry.RecordReconnectFailure("open_round_sync_timeout");
                 Disconnect();
                 ConnectionError("O anfitrião não sincronizou a rodada após a reconexão.");
             }
@@ -193,6 +236,7 @@ namespace CS2Prototype.Multiplayer
         {
             if (_openRoundSyncDeadline <= 0d) return;
             _openRoundSyncDeadline = 0d;
+            Telemetry.RecordReconnectSuccess();
             SetStatus("Reconectado à rodada na sala aberta.");
         }
 

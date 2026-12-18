@@ -5,6 +5,22 @@ using UnityEngine;
 
 namespace CS2Prototype.Core
 {
+    [Serializable]
+    public sealed class MatchReviewStoreSummary
+    {
+        public int totalSessions;
+        public int completedSessions;
+        public int partialSessions;
+        public int totalKills;
+        public int totalDeaths;
+        public float totalDamageDealt;
+        public float totalDamageReceived;
+        public int totalFlashHits;
+        public float totalGrenadeDamage;
+        public string latestSessionId;
+        public string latestEndedUtc;
+    }
+
     /// <summary>Local review journal, never a ranked/authenticated backend. At most 12 terminal sessions,
     /// 256 events and 128 own death points per session; no live positions are written to disk.</summary>
     public sealed class MatchReviewStore
@@ -37,6 +53,47 @@ namespace CS2Prototype.Core
             kept = true;
             if (_records.Count > MaxRecords) _records.RemoveRange(MaxRecords, _records.Count - MaxRecords);
             // A gravação pode falhar sem descartar a revisão disponível nesta sessão.
+            return !persist || Save();
+        }
+
+        public MatchReviewRecord Latest() => _records.Count > 0 ? _records[0].Copy() : null;
+
+        public IReadOnlyList<MatchReviewRecord> Snapshot()
+        {
+            var list = new List<MatchReviewRecord>(_records.Count);
+            for (int i = 0; i < _records.Count; i++) list.Add(_records[i].Copy());
+            return list;
+        }
+
+        public MatchReviewStoreSummary GetSummary()
+        {
+            var summary = new MatchReviewStoreSummary();
+            summary.totalSessions = _records.Count;
+            for (int i = 0; i < _records.Count; i++)
+            {
+                MatchReviewRecord r = _records[i];
+                if (r == null) continue;
+                if (r.end == MatchReviewEnd.Completed && !r.IsPartial) summary.completedSessions++;
+                else summary.partialSessions++;
+                if (r.killsKnown) summary.totalKills += Math.Max(0, r.kills);
+                if (r.deathsKnown) summary.totalDeaths += Math.Max(0, r.deaths);
+                if (r.damageDealtKnown) summary.totalDamageDealt += Math.Max(0f, r.damageDealt);
+                if (r.damageReceivedKnown) summary.totalDamageReceived += Math.Max(0f, r.damageReceived);
+                summary.totalFlashHits += Math.Max(0, r.flashHits);
+                summary.totalGrenadeDamage += Math.Max(0f, r.grenadeDamage);
+            }
+            if (_records.Count > 0 && _records[0] != null)
+            {
+                summary.latestSessionId = _records[0].sessionId;
+                summary.latestEndedUtc = _records[0].endedUtc;
+            }
+            return summary;
+        }
+
+        public bool Clear(bool persist = true)
+        {
+            _records.Clear();
+            LastError = null;
             return !persist || Save();
         }
 

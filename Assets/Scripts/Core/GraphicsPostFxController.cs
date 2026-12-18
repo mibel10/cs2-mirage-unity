@@ -43,8 +43,11 @@ namespace CS2Prototype.Core
 
         private void OnDestroy()
         {
-            if (Instance == this) Instance = null;
-            GameSettingsManager.OnSettingsChanged -= Apply;
+            if (Instance == this)
+            {
+                Instance = null;
+                GameSettingsManager.OnSettingsChanged -= Apply;
+            }
         }
 
         public static void ApplyForMap(MapDefinition map)

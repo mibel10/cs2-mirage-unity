@@ -26,6 +26,9 @@ namespace CS2Prototype.Multiplayer
 
             _protectedResumePeer = peer;
             _protectedResumeDeadline = Time.realtimeSinceStartupAsDouble + ProtectedReconnectGraceSeconds;
+            // PeerInfo has no kill/death counters; preserve zeroed resume stats safely (compile-safe).
+            _protectedResumeKills = 0;
+            _protectedResumeDeaths = 0;
             IsJoined = false;
             SetRoomPeerConnected(peerId, false);
             lock (_netLock)
@@ -39,7 +42,8 @@ namespace CS2Prototype.Multiplayer
                 RemotePlayers.Remove(peerId);
             }
             ResetHostGameplaySync();
-            Telemetry.Reset();
+            Telemetry.RecordReconnectAttempt();
+            Telemetry.RecordSnapshotSent(_lastReconnectSnapshot?.sequence ?? 0);
             SetStatus("Jogador protegido desconectado. A sala está reservada para ele por até 50 s.");
         }
 
@@ -48,6 +52,7 @@ namespace CS2Prototype.Multiplayer
             if (!IsClient || !IsJoined || _matchRelay == null || _protectedResumeUsed ||
                 string.IsNullOrEmpty(_protectedHostIdentity) || string.IsNullOrEmpty(RoomCode))
             {
+                Telemetry.RecordReconnectFailure("protected_resume_unavailable");
                 OnRelayMatchFailed("A conexão Relay protegida terminou.");
                 return;
             }
@@ -58,6 +63,7 @@ namespace CS2Prototype.Multiplayer
             IsJoined = false;
             IsConnecting = true;
             _protectedTryingResume = _protectedResumeUsed = true;
+            Telemetry.RecordReconnectAttempt();
             SetStatus("Conexão interrompida. Preparando nova validação EAC…");
             StartCoroutine(ReconnectAfterRelayShutdown(_sessionGeneration, room, name, team,
                 expectedHost, kills, deaths));
@@ -83,9 +89,14 @@ namespace CS2Prototype.Multiplayer
                 return true;
             }
             string[] parts = text.Split('|');
-            if (parts.Length != 4 || !string.Equals(parts[1], RoomCode, StringComparison.OrdinalIgnoreCase)) return true;
+            if (parts.Length != 4 || !string.Equals(parts[1], RoomCode, StringComparison.OrdinalIgnoreCase))
+            {
+                Telemetry.RecordStateValidationFailure("protected_resume_hello_mismatch");
+                return true;
+            }
             if (!_relayGameplayPeerCapable && CS2Prototype.Core.MirageArenaCatalog.IsLocalArena(CurrentMapId))
             {
+                Telemetry.RecordReconnectFailure("protected_resume_map_incompatible");
                 SendReliableToEndpoint(RelayRemoteEndpoint,"REJECT|Atualize o Mirage para voltar neste mapa.");
                 return true;
             }
@@ -102,6 +113,7 @@ namespace CS2Prototype.Multiplayer
                 SetRoomPeerConnected(reserved.peerId, false, remove: true);
                 _matchRelay.CompleteHostRejoinReservation(admitted: false);
                 IsJoined = true;
+                Telemetry.RecordReconnectFailure("protected_resume_admit_failed");
                 SetStatus("A vaga reservada não pôde ser restaurada. A sala continua aberta por código.");
                 return true;
             }
@@ -109,6 +121,7 @@ namespace CS2Prototype.Multiplayer
             _protectedResumeDeadline = 0;
             _matchRelay.CompleteHostRejoinReservation(admitted: true);
             IsJoined = true;
+            Telemetry.RecordReconnectSuccess();
             SetStatus("A conta original voltou e foi revalidada no EAC.");
             return true;
         }
@@ -117,6 +130,7 @@ namespace CS2Prototype.Multiplayer
         {
             if (_protectedWaitingRoundSync && Time.realtimeSinceStartupAsDouble >= _protectedRoundSyncDeadline)
             {
+                Telemetry.RecordReconnectFailure("protected_round_sync_timeout");
                 OnRelayMatchFailed("A conta foi revalidada, mas o anfitrião não sincronizou a rodada.");
                 return;
             }
@@ -127,6 +141,7 @@ namespace CS2Prototype.Multiplayer
             _matchRelay?.CompleteHostRejoinReservation(admitted: false);
             SetRoomPeerConnected(peerId, false, remove: true);
             if (IsHost) IsJoined = true;
+            Telemetry.RecordReconnectFailure("protected_reservation_expired");
             OnPeerLeft?.Invoke(peerId);
             SetStatus("A reserva de reconexão expirou. A sala continua aberta por código.");
         }
@@ -136,12 +151,16 @@ namespace CS2Prototype.Multiplayer
             if (!_protectedTryingResume) return false;
             _protectedTryingResume = false;
             if (welcome.Length != 6 || welcome[5] != "RESUME1")
+            {
+                Telemetry.RecordReconnectFailure("protected_resume_not_granted");
                 return false; // Same host revalidated, but reservation expired: normal fresh join.
+            }
             LocalOnlineKills = _protectedResumeKills;
             LocalOnlineDeaths = _protectedResumeDeaths;
             _protectedResumeKills = _protectedResumeDeaths = 0;
             _protectedWaitingRoundSync = true;
             _protectedRoundSyncDeadline = Time.realtimeSinceStartupAsDouble + 10d;
+            Telemetry.RecordReconnectSuccess();
             SetStatus("Reconectado e revalidado. Sincronizando a rodada do anfitrião…");
             return true;
         }
@@ -151,6 +170,7 @@ namespace CS2Prototype.Multiplayer
             if (!_protectedWaitingRoundSync) return;
             _protectedWaitingRoundSync = false;
             _protectedRoundSyncDeadline = 0;
+            Telemetry.RecordReconnectSuccess();
             SetStatus("Reconectado à rodada e revalidado no EAC.");
         }
 

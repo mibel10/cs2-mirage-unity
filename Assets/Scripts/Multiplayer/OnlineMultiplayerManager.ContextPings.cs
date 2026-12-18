@@ -41,10 +41,19 @@ namespace CS2Prototype.Multiplayer
         {
             if (!IsHost || !_roomActors.TryGetValue(peer, out var actor) || !actor.State.Alive ||
                 _roomMatch?.phase != RoomMatchPhase.Live || round != _roomMatch.round || RoomGame?.CustomRoomIsPaused == true ||
-                !BombInteractionRules.Finite(aim) || aim.sqrMagnitude < .98f || aim.sqrMagnitude > 1.02f) return false;
+                !BombInteractionRules.Finite(aim) || aim.sqrMagnitude < .98f || aim.sqrMagnitude > 1.02f)
+            {
+                Telemetry.RecordStateValidationFailure("context_ping_rejected");
+                return false;
+            }
             double now = Time.realtimeSinceStartupAsDouble;
-            if (_pingSequences.TryGetValue(peer, out int previous) && sequence <= previous ||
-                _pingCadence.TryGetValue(peer, out double next) && now < next || now - actor.LastPose > 1.5) return false;
+            if (_pingSequences.TryGetValue(peer, out int previous) && sequence <= previous)
+            {
+                Telemetry.RecordStateValidationFailure("context_ping_stale_sequence");
+                return false;
+            }
+            if (_pingCadence.TryGetValue(peer, out double next) && now < next || now - actor.LastPose > 1.5)
+                return false;
             float heading = Mathf.Atan2(aim.x, aim.z) * Mathf.Rad2Deg;
             if (Mathf.Abs(Mathf.DeltaAngle(actor.State.yaw, heading)) > 65) return false;
             _pingSequences[peer] = sequence; _pingCadence[peer] = now + .85;
