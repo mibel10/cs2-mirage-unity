@@ -105,7 +105,15 @@ namespace CS2Prototype.Multiplayer
             if (TryAdmitReservedProtectedGuest(text)) return;
             int count = _hostPeers.Count;
             try { ProcessPacket(RelayRemoteEndpoint, text); }
-            catch (Exception) { UnityEngine.Debug.LogWarning("[Online] Pacote da sala protegida descartado apos erro de processamento."); }
+            catch (Exception)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now - _lastProtectedRelayPacketWarnAt >= 1d)
+                {
+                    _lastProtectedRelayPacketWarnAt = now;
+                    UnityEngine.Debug.LogWarning("[Online] Pacote da sala protegida descartado apos erro de processamento.");
+                }
+            }
             if (IsHost && _hostPeers.Count > count)
             {
                 IsJoined = true;

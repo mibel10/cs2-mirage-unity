@@ -117,6 +117,10 @@ namespace CS2Prototype.Multiplayer
 
         // Host peer tracking (protected by _netLock)
         private readonly Dictionary<int, PeerInfo> _hostPeers = new Dictionary<int, PeerInfo>();
+        private readonly List<IPEndPoint> _broadcastTargets = new List<IPEndPoint>(10);
+        private IPEndPoint[] _broadcastScratch = new IPEndPoint[10];
+        private double _lastProtectedRelayPacketWarnAt;
+        private double _lastOpenRelayPacketWarnAt;
         private readonly Dictionary<string, int> _endpointToPeerId = new Dictionary<string, int>();
         private int _nextPeerId = 2;
 
@@ -429,35 +433,43 @@ namespace CS2Prototype.Multiplayer
 
         private void BroadcastReliableFromHost(string payload, int excludePeerId = -1)
         {
-            List<IPEndPoint> targets = new List<IPEndPoint>();
+            int count = 0;
             lock (_netLock)
             {
+                _broadcastTargets.Clear();
                 foreach (var kv in _hostPeers)
                 {
                     if (kv.Key == excludePeerId) continue;
-                    targets.Add(kv.Value.endPoint);
+                    _broadcastTargets.Add(kv.Value.endPoint);
                 }
+                count = _broadcastTargets.Count;
+                if (_broadcastScratch.Length < count) _broadcastScratch = new IPEndPoint[count];
+                _broadcastTargets.CopyTo(_broadcastScratch, 0);
             }
-            for (int i = 0; i < targets.Count; i++)
+            for (int i = 0; i < count; i++)
             {
-                SendReliableToEndpoint(targets[i], payload);
+                SendReliableToEndpoint(_broadcastScratch[i], payload);
             }
         }
 
         private void BroadcastUnreliableFromHost(string payload, int excludePeerId = -1)
         {
-            List<IPEndPoint> targets = new List<IPEndPoint>();
+            int count = 0;
             lock (_netLock)
             {
+                _broadcastTargets.Clear();
                 foreach (var kv in _hostPeers)
                 {
                     if (kv.Key == excludePeerId) continue;
-                    targets.Add(kv.Value.endPoint);
+                    _broadcastTargets.Add(kv.Value.endPoint);
                 }
+                count = _broadcastTargets.Count;
+                if (_broadcastScratch.Length < count) _broadcastScratch = new IPEndPoint[count];
+                _broadcastTargets.CopyTo(_broadcastScratch, 0);
             }
-            for (int i = 0; i < targets.Count; i++)
+            for (int i = 0; i < count; i++)
             {
-                SendRawUdp(targets[i], payload);
+                SendRawUdp(_broadcastScratch[i], payload);
             }
         }
 

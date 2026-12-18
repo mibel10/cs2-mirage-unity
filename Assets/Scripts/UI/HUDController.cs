@@ -458,7 +458,9 @@ namespace CS2Prototype.UI
 
             if (tabScoreboardRoot != null)
             {
-                tabScoreboardRoot.SetActive(CrossPlatformInput.GetScoreboardHeld());
+                bool showScoreboard = CrossPlatformInput.GetScoreboardHeld();
+                if (tabScoreboardRoot.activeSelf != showScoreboard)
+                    tabScoreboardRoot.SetActive(showScoreboard);
             }
 
             _radarTimer -= Time.deltaTime;
@@ -623,13 +625,25 @@ namespace CS2Prototype.UI
             if (tabTRowsText != null && tabTRowsText.text != tRows) tabTRowsText.text = tRows;
         }
 
+        private int _lastSpeedU = int.MinValue;
+        private bool _lastSpeedVisible = true;
+
         private void UpdateSpeedometer()
         {
             if (speedText == null) return;
+            bool show = GameSettingsManager.ShowSpeedometer;
+            if (show != _lastSpeedVisible)
+            {
+                _lastSpeedVisible = show;
+                speedText.gameObject.SetActive(show);
+            }
+            if (!show) return;
             if (_playerMovement == null) _playerMovement = FindFirstObjectByType<PlayerMovement>();
             if (_playerMovement == null) return;
 
             int uSpeed = Mathf.RoundToInt(_playerMovement.SourceUnitsSpeed);
+            if (uSpeed == _lastSpeedU) return;
+            _lastSpeedU = uSpeed;
             speedText.text = $"{uSpeed} u/s";
             speedText.color = uSpeed > 265 ? new Color(0.25f, 0.95f, 1f) : (uSpeed > 240 ? new Color(0.95f, 0.72f, 0.22f) : new Color(0.85f, 0.85f, 0.85f));
         }

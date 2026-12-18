@@ -41,7 +41,14 @@ namespace CS2Prototype.UI
         private static int _fireHolders, _interactHolders;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void ResetHolders() => _fireHolders = _interactHolders = 0;
+        private static void ResetHolders()
+        {
+            _fireHolders = _interactHolders = 0;
+            CrossPlatformInput.TouchFireHeld = false;
+            CrossPlatformInput.TouchInteractHeld = false;
+            CrossPlatformInput.TouchCrouchHeld = false;
+            CrossPlatformInput.TouchWalkHeld = false;
+        }
 
         private void Awake()
         {
@@ -49,17 +56,21 @@ namespace CS2Prototype.UI
             _bgImage = GetComponent<Image>();
             if (_bgImage != null) _baseColor = _bgImage.color;
             _baseScale = transform.localScale;
+            enabled = action == TouchButtonAction.CrouchToggle;
         }
 
         private void Update()
         {
-            if (action == TouchButtonAction.CrouchToggle && _bgImage != null && !MobileHudCustomizer.IsEditMode)
+            if (action != TouchButtonAction.CrouchToggle || _bgImage == null || MobileHudCustomizer.IsEditMode) return;
+            Color target = CrossPlatformInput.TouchCrouchToggled
+                ? new Color(0.92f, 0.60f, 0.14f, _baseColor.a)
+                : _baseColor;
+            if ((_bgImage.color - target).maxColorComponent <= 0.01f)
             {
-                Color target = CrossPlatformInput.TouchCrouchToggled
-                    ? new Color(0.92f, 0.60f, 0.14f, _baseColor.a)
-                    : _baseColor;
-                _bgImage.color = Color.Lerp(_bgImage.color, target, 14f * Time.unscaledDeltaTime);
+                if (_bgImage.color != target) _bgImage.color = target;
+                return;
             }
+            _bgImage.color = Color.Lerp(_bgImage.color, target, 14f * Time.unscaledDeltaTime);
         }
 
         public void RefreshBaseScale()

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace CS2Prototype.Core
@@ -7,6 +8,7 @@ namespace CS2Prototype.Core
     /// </summary>
     public static class CrossPlatformInput
     {
+        private static readonly HashSet<string> _missingAxes = new HashSet<string>();
         // Mobile Touch Virtual State (updated by MobileTouchControls)
         public static Vector2 TouchMoveAxis;
         public static Vector2 TouchLookDelta;
@@ -424,8 +426,13 @@ namespace CS2Prototype.Core
 
         private static float GetAxisSafe(string axisName)
         {
+            if (string.IsNullOrEmpty(axisName) || _missingAxes.Contains(axisName)) return 0f;
             try { return Input.GetAxisRaw(axisName); }
-            catch { return 0f; }
+            catch
+            {
+                _missingAxes.Add(axisName);
+                return 0f;
+            }
         }
     }
 }

@@ -1096,7 +1096,7 @@ namespace CS2Prototype.Weapons
             UpdateHUD();
         }
 
-        private readonly RaycastHit[] _hitscanHits = new RaycastHit[32];
+        private RaycastHit[] _hitscanHits = new RaycastHit[32];
         private bool TryHitscanRaycast(Ray ray, float range, out RaycastHit bestHit, out Hitbox bestHitbox, out RemoteHitbox bestRemoteHitbox)
         {
             bestHit = default;
@@ -1107,9 +1107,10 @@ namespace CS2Prototype.Weapons
             int count = Physics.RaycastNonAlloc(ray, hits, range, hitMask, QueryTriggerInteraction.Ignore);
             if (count == hits.Length)
             {
-                // The API does not guarantee which hits survived a full buffer.
-                hits = Physics.RaycastAll(ray, range, hitMask, QueryTriggerInteraction.Ignore);
-                count = hits.Length;
+                // Grow buffer and retry NonAlloc to avoid per-shot GC allocations.
+                _hitscanHits = new RaycastHit[Mathf.Min(hits.Length * 2, 256)];
+                hits = _hitscanHits;
+                count = Physics.RaycastNonAlloc(ray, hits, range, hitMask, QueryTriggerInteraction.Ignore);
             }
             if (count == 0) return false;
             float nearest = float.PositiveInfinity;

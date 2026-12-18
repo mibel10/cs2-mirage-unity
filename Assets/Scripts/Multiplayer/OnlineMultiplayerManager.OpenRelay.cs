@@ -132,7 +132,15 @@ namespace CS2Prototype.Multiplayer
                 return;
             }
             try { ProcessPacket(sender,packet); }
-            catch (Exception) { Debug.LogWarning("[Online] Pacote da sala aberta descartado apos erro de processamento."); }
+            catch (Exception)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now - _lastOpenRelayPacketWarnAt >= 1d)
+                {
+                    _lastOpenRelayPacketWarnAt = now;
+                    Debug.LogWarning("[Online] Pacote da sala aberta descartado apos erro de processamento.");
+                }
+            }
         }
 
         private bool AllowOpenRelayPacket(IPEndPoint sender,string[] p,string command)
