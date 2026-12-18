@@ -94,8 +94,8 @@ namespace CS2Prototype.UI
 
         private void OnDisable()
         {
-            if (IsEditMode) SetEditMode(false, true);
-            else IsEditMode = false;
+            if (Instance != this) return;
+            if (IsEditMode) SetEditMode(false, false);
             if (editorToolbarRoot != null) editorToolbarRoot.SetActive(false);
         }
 
@@ -129,6 +129,10 @@ namespace CS2Prototype.UI
             SetEditMode(!IsEditMode, true);
         }
 
+        private bool _prevInputEnabled = true;
+        private bool _prevCanShoot = true;
+        private bool _hasPrevInputState;
+
         public void SetEditMode(bool enabled, bool saveOnClose)
         {
             bool wasEnabled = IsEditMode;
@@ -138,8 +142,20 @@ namespace CS2Prototype.UI
 
             PlayerMovement pm = FindFirstObjectByType<PlayerMovement>();
             WeaponController wc = FindFirstObjectByType<WeaponController>();
-            if (pm != null) pm.SetInputEnabled(!enabled);
-            if (wc != null) wc.SetCanShoot(!enabled);
+            if (enabled)
+            {
+                _prevInputEnabled = pm != null && pm.IsInputEnabled;
+                _prevCanShoot = wc != null && wc.CanShoot;
+                _hasPrevInputState = true;
+                if (pm != null) pm.SetInputEnabled(false);
+                if (wc != null) wc.SetCanShoot(false);
+            }
+            else if (wasEnabled && _hasPrevInputState)
+            {
+                if (pm != null) pm.SetInputEnabled(_prevInputEnabled);
+                if (wc != null) wc.SetCanShoot(_prevCanShoot);
+                _hasPrevInputState = false;
+            }
 
             if (enabled)
             {

@@ -224,18 +224,7 @@ namespace CS2Prototype.Core
                 SelectMap(0);
             }
 
-            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
-            if (net != null)
-            {
-                net.OnPeerJoined += HandleOnlinePeerJoined;
-                net.OnPeerLeft += HandleOnlinePeerLeft;
-                net.OnRoundStartReceived += HandleOnlineRoundStartReceived;
-                net.OnRoundSyncReceived += HandleOnlineRoundSyncReceived;
-                net.OnRoundEndReceived += HandleOnlineRoundEndReceived;
-                net.OnBombPlantedReceived += HandleOnlineBombPlantedReceived;
-                net.OnBombDefuseRequested += HandleOnlineBombDefuseRequested;
-                net.OnBombExplodedReceived += HandleOnlineBombExplodedReceived;
-            }
+            BindOnlineManager(OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>());
 
             if (useUgsNetworking)
             {
@@ -1100,20 +1089,39 @@ namespace CS2Prototype.Core
                 _playerHealth.OnHealthChanged -= HandlePlayerHealthChanged;
                 _playerHealth.OnDied -= HandlePlayerDied;
             }
-            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
-            if (net != null)
-            {
-                net.OnPeerJoined -= HandleOnlinePeerJoined;
-                net.OnPeerLeft -= HandleOnlinePeerLeft;
-                net.OnRoundStartReceived -= HandleOnlineRoundStartReceived;
-                net.OnRoundSyncReceived -= HandleOnlineRoundSyncReceived;
-                net.OnRoundEndReceived -= HandleOnlineRoundEndReceived;
-                net.OnBombPlantedReceived -= HandleOnlineBombPlantedReceived;
-                net.OnBombDefuseRequested -= HandleOnlineBombDefuseRequested;
-                net.OnBombExplodedReceived -= HandleOnlineBombExplodedReceived;
-            }
+            UnbindOnlineManager();
         }
 
+        private void BindOnlineManager(OnlineMultiplayerManager net)
+        {
+            if (net == null || ReferenceEquals(_boundOnlineManager, net)) return;
+            UnbindOnlineManager();
+            _boundOnlineManager = net;
+            _boundOnlineManager.OnPeerJoined += HandleOnlinePeerJoined;
+            _boundOnlineManager.OnPeerLeft += HandleOnlinePeerLeft;
+            _boundOnlineManager.OnRoundStartReceived += HandleOnlineRoundStartReceived;
+            _boundOnlineManager.OnRoundSyncReceived += HandleOnlineRoundSyncReceived;
+            _boundOnlineManager.OnRoundEndReceived += HandleOnlineRoundEndReceived;
+            _boundOnlineManager.OnBombPlantedReceived += HandleOnlineBombPlantedReceived;
+            _boundOnlineManager.OnBombDefuseRequested += HandleOnlineBombDefuseRequested;
+            _boundOnlineManager.OnBombExplodedReceived += HandleOnlineBombExplodedReceived;
+        }
+
+        private void UnbindOnlineManager()
+        {
+            if (_boundOnlineManager == null) return;
+            _boundOnlineManager.OnPeerJoined -= HandleOnlinePeerJoined;
+            _boundOnlineManager.OnPeerLeft -= HandleOnlinePeerLeft;
+            _boundOnlineManager.OnRoundStartReceived -= HandleOnlineRoundStartReceived;
+            _boundOnlineManager.OnRoundSyncReceived -= HandleOnlineRoundSyncReceived;
+            _boundOnlineManager.OnRoundEndReceived -= HandleOnlineRoundEndReceived;
+            _boundOnlineManager.OnBombPlantedReceived -= HandleOnlineBombPlantedReceived;
+            _boundOnlineManager.OnBombDefuseRequested -= HandleOnlineBombDefuseRequested;
+            _boundOnlineManager.OnBombExplodedReceived -= HandleOnlineBombExplodedReceived;
+            _boundOnlineManager = null;
+        }
+
+        private OnlineMultiplayerManager _boundOnlineManager;
         private bool _protectedReconnectHold;
         private bool HoldForProtectedReconnect
         {

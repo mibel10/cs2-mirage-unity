@@ -158,6 +158,7 @@ namespace CS2Prototype.UI
         private bool _inMainMenu = true;
         private MirageEpicSignIn _lastEpicSignIn;
         private bool _isPaused;
+        private OnlineMultiplayerManager _boundOnlineManager;
         private float _orbitAngle;
         private GameAction? _listeningAction;
 
@@ -440,14 +441,7 @@ namespace CS2Prototype.UI
             BindUgsLobbyUi();
             #endregion
 
-            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
-            if (net != null)
-            {
-                net.OnStatusChanged += HandleOnlineStatusChanged;
-                net.OnHostReady += HandleOnlineHostReady;
-                net.OnClientJoined += HandleOnlineClientJoined;
-                net.OnConnectionFailed += HandleOnlineConnectionFailed;
-            }
+            BindOnlineManager(OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>());
 
             if (playMapButtons != null)
             {
@@ -1197,14 +1191,28 @@ namespace CS2Prototype.UI
 
         private void OnDestroy()
         {
-            OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance;
-            if (net != null)
-            {
-                net.OnStatusChanged -= HandleOnlineStatusChanged;
-                net.OnHostReady -= HandleOnlineHostReady;
-                net.OnClientJoined -= HandleOnlineClientJoined;
-                net.OnConnectionFailed -= HandleOnlineConnectionFailed;
-            }
+            UnbindOnlineManager();
+        }
+
+        private void BindOnlineManager(OnlineMultiplayerManager net)
+        {
+            if (net == null || ReferenceEquals(_boundOnlineManager, net)) return;
+            UnbindOnlineManager();
+            _boundOnlineManager = net;
+            _boundOnlineManager.OnStatusChanged += HandleOnlineStatusChanged;
+            _boundOnlineManager.OnHostReady += HandleOnlineHostReady;
+            _boundOnlineManager.OnClientJoined += HandleOnlineClientJoined;
+            _boundOnlineManager.OnConnectionFailed += HandleOnlineConnectionFailed;
+        }
+
+        private void UnbindOnlineManager()
+        {
+            if (_boundOnlineManager == null) return;
+            _boundOnlineManager.OnStatusChanged -= HandleOnlineStatusChanged;
+            _boundOnlineManager.OnHostReady -= HandleOnlineHostReady;
+            _boundOnlineManager.OnClientJoined -= HandleOnlineClientJoined;
+            _boundOnlineManager.OnConnectionFailed -= HandleOnlineConnectionFailed;
+            _boundOnlineManager = null;
         }
 
         private void OnHostOnlineClicked()

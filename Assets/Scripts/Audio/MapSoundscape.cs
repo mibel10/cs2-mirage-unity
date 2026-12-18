@@ -62,7 +62,8 @@ namespace CS2Prototype.Audio
 
         private void QueueRender()
         {
-            if (_render != null || _requested == _playing || _requested == _failed) return;
+            if (_render != null || _requested == _playing || _requested == _failed || _requested == _rendering ||
+                _requested == MapSoundscapeProfile.Palette.None) return;
             var next = _rendering = _requested;
             // Unity objects are only accessed on the main thread in Update.
             _render = Task.Run(() => MapSoundscapeProfile.Render(next));

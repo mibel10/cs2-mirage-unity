@@ -267,6 +267,7 @@ namespace CS2Prototype.Audio
         public void PlayFootstep(SurfaceType surface, Vector3 position, float volume, bool local, FootstepPace pace, float movementSpeed)
         {
             if (!isActiveAndEnabled || !float.IsFinite(volume) || volume <= 0f) return;
+            if (AudioListener.pause) return;
             bool silentWalk = pace == FootstepPace.Walk;
             if (silentWalk && !local) return;
 
@@ -289,10 +290,6 @@ namespace CS2Prototype.Audio
                 _ => 1.0f
             };
             float noiseBase = Mathf.Clamp01(volume * gaitGain * surfaceLoudness);
-            if (local && !silentWalk)
-                LocalNoise?.Invoke(position + Vector3.up * .75f, noiseBase * 20f);
-            else if (local && silentWalk)
-                LocalNoise?.Invoke(position + Vector3.up * .75f, noiseBase * 3.5f);
 
             SoundType clip = pace == FootstepPace.Ladder ? SoundType.LadderStep :
                 pace == FootstepPace.Landing ? SoundType.LandStep : surface switch
@@ -318,6 +315,10 @@ namespace CS2Prototype.Audio
                 };
             }
             if (!CanPlay(finalVolume)) return;
+            if (local && !silentWalk)
+                LocalNoise?.Invoke(position + Vector3.up * .75f, noiseBase * 20f);
+            else if (local && silentWalk)
+                LocalNoise?.Invoke(position + Vector3.up * .75f, noiseBase * 3.5f);
             RefreshListener();
 
             // Pitch follows pace+speed slightly so slow walk feels softer than a run.
