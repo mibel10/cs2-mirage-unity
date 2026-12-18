@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using CS2Prototype.Core;
 using UnityEngine;
 
@@ -96,6 +96,10 @@ namespace CS2Prototype.UI
             if (_map != null && _map.mapId == "reactor")
                 deckY = _map.transform.TransformPoint(new Vector3(0, _deck < 0 ? 0 : _deck > 0 ? 8.5f : 5, 0)).y;
             var projection = Projection;
+
+            // Subtle frame for readability.
+            DrawRect(vh, projection.View, new Color32(120, 170, 196, 24));
+
             foreach (var part in _blocks)
             {
                 if (part.Collider == null) continue;
@@ -107,17 +111,26 @@ namespace CS2Prototype.UI
                 if (!atLevel && !platform) continue;
                 Vector2 min = projection.Project(b.min), max = projection.Project(b.max);
                 Rect clipped = projection.Clip(Rect.MinMaxRect(min.x, min.y, max.x, max.y));
-                float x1 = clipped.xMin, x2 = clipped.xMax, y1 = clipped.yMin, y2 = clipped.yMax;
-                if (x2 - x1 < .01f || y2 - y1 < .01f) continue;
-                int start = vh.currentVertCount;
-                Color32 c = platform ? new Color32(55, 81, 99, 70) : new Color32(123, 157, 175, 108);
-                vh.AddVert(new Vector3(x1, y1), c, Vector2.zero);
-                vh.AddVert(new Vector3(x2, y1), c, Vector2.zero);
-                vh.AddVert(new Vector3(x2, y2), c, Vector2.zero);
-                vh.AddVert(new Vector3(x1, y2), c, Vector2.zero);
-                vh.AddTriangle(start, start + 1, start + 2);
-                vh.AddTriangle(start + 2, start + 3, start);
+                if (clipped.width < .01f || clipped.height < .01f) continue;
+
+                Color32 fill = platform ? new Color32(64, 98, 118, 78) : new Color32(132, 168, 188, 118);
+                Color32 edge = platform ? new Color32(120, 180, 204, 90) : new Color32(196, 224, 236, 95);
+                DrawRect(vh, clipped, fill);
+                // Top edge highlight for a cleaner tactical read.
+                float edgeH = Mathf.Clamp(clipped.height * 0.18f, 0.8f, 2.2f);
+                DrawRect(vh, new Rect(clipped.xMin, clipped.yMax - edgeH, clipped.width, edgeH), edge);
             }
+        }
+
+        private static void DrawRect(UnityEngine.UI.VertexHelper vh, Rect r, Color32 c)
+        {
+            int start = vh.currentVertCount;
+            vh.AddVert(new Vector3(r.xMin, r.yMin), c, Vector2.zero);
+            vh.AddVert(new Vector3(r.xMax, r.yMin), c, Vector2.zero);
+            vh.AddVert(new Vector3(r.xMax, r.yMax), c, Vector2.zero);
+            vh.AddVert(new Vector3(r.xMin, r.yMax), c, Vector2.zero);
+            vh.AddTriangle(start, start + 1, start + 2);
+            vh.AddTriangle(start + 2, start + 3, start);
         }
     }
 }

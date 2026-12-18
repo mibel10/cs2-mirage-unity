@@ -1,20 +1,22 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.EventSystems;
 using CS2Prototype.Core;
 
 namespace CS2Prototype.UI
 {
     /// <summary>
-    /// Multi-touch safe right-side camera aim pad (tracks its own pointerId so simultaneous thumb touches never cause view jumps).
+    /// Full-screen/right-side touch look pad. Tracks one pointer and accumulates look delta
+    /// without fighting other simultaneous touches.
     /// </summary>
-    public class TouchLookPad : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
+    public class TouchLookPad : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IPointerCancelHandler
     {
         private int _activePointerId = -1;
 
         public void OnPointerDown(PointerEventData eventData)
         {
             if (MobileHudCustomizer.IsEditMode) return;
-            if (_activePointerId == -1) _activePointerId = eventData.pointerId;
+            if (_activePointerId != -1) return;
+            _activePointerId = eventData.pointerId;
         }
 
         public void OnDrag(PointerEventData eventData)
@@ -26,12 +28,14 @@ namespace CS2Prototype.UI
 
         public void OnPointerUp(PointerEventData eventData)
         {
-            if (eventData.pointerId == _activePointerId) _activePointerId = -1;
+            if (eventData.pointerId == _activePointerId)
+                _activePointerId = -1;
         }
 
         public void OnPointerCancel(PointerEventData eventData)
         {
-            if (eventData.pointerId == _activePointerId) _activePointerId = -1;
+            if (eventData.pointerId == _activePointerId)
+                _activePointerId = -1;
         }
 
         private void OnApplicationFocus(bool focused)

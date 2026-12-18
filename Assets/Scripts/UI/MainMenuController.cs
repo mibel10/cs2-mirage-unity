@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using CS2Prototype.Audio;
@@ -10,8 +11,15 @@ using CS2Prototype.Weapons;
 
 namespace CS2Prototype.UI
 {
+    /// <summary>
+    /// Controlador central do menu (navegação, online/UGS, configurações, pausa e lançamento de partida).
+    /// UI redesenhada (estrutura/visual dos elementos dinâmicos e feedback) mantendo API/fluxos intactos.
+    /// </summary>
     public class MainMenuController : MonoBehaviour
     {
+        // ---------------------------------------------------------------------
+        // Serialized references (scene wiring contract - DO NOT RENAME)
+        // ---------------------------------------------------------------------
         [Header("Cameras & Roots")]
         public Camera menuCamera;
         public Camera playerCamera;
@@ -82,7 +90,7 @@ namespace CS2Prototype.UI
         public Button[] skinButtons;
         public Text activeSkinLabel;
 
-        [Header("Settings Tab — Gameplay & Audio")]
+        [Header("Settings Tab - Gameplay & Audio")]
         public Slider sensitivitySlider;
         public Text sensitivityValueText;
         public Slider fovSlider;
@@ -90,7 +98,7 @@ namespace CS2Prototype.UI
         public Slider volumeSlider;
         public Text volumeValueText;
 
-        [Header("Settings Tab — Graphics & Useful Extras")]
+        [Header("Settings Tab - Graphics & Useful Extras")]
         public Button qualityBtn;
         public Button shadowsBtn;
         public Button vsyncBtn;
@@ -102,7 +110,7 @@ namespace CS2Prototype.UI
         public Button touchControlsBtn;
         public Button settingsCloseFromPauseBtn;
 
-        [Header("Settings Tab — Live Crosshair Editor")]
+        [Header("Settings Tab - Live Crosshair Editor")]
         public Button chColorBtn;
         public Slider chSizeSlider;
         public Text chSizeValueText;
@@ -135,6 +143,9 @@ namespace CS2Prototype.UI
         public Button backToMenuBtn;
         public Button pauseQuitBtn;
 
+        // ---------------------------------------------------------------------
+        // Runtime state
+        // ---------------------------------------------------------------------
         private GameManager _gameManager;
         private PlayerMovement _playerMovement;
         private WeaponController _weaponController;
@@ -156,6 +167,156 @@ namespace CS2Prototype.UI
 
         public bool IsInMenuOrPaused => _inMainMenu || _isPaused;
 
+        // ---------------------------------------------------------------------
+        // Visual theme (premium CS2-inspired)
+        // ---------------------------------------------------------------------
+        private static readonly Color UiInk = new Color32(10, 16, 24, 255);
+        private static readonly Color UiPanel = new Color32(17, 26, 36, 248);
+        private static readonly Color UiPanelSoft = new Color32(24, 35, 48, 245);
+        private static readonly Color UiCard = new Color32(30, 43, 58, 255);
+        private static readonly Color UiCardAlt = new Color32(38, 54, 72, 255);
+        private static readonly Color UiLine = new Color32(72, 96, 122, 255);
+        private static readonly Color UiText = new Color32(238, 242, 246, 255);
+        private static readonly Color UiMuted = new Color32(164, 178, 192, 255);
+        private static readonly Color UiAccent = new Color32(228, 164, 64, 255);
+        private static readonly Color UiAccentInk = new Color32(24, 20, 12, 255);
+        private static readonly Color UiSuccess = new Color32(56, 132, 94, 255);
+        private static readonly Color UiInfo = new Color32(58, 120, 176, 255);
+        private static readonly Color UiDanger = new Color32(132, 52, 56, 255);
+        private static readonly Color UiIdle = new Color32(40, 52, 66, 255);
+
+        private static Font ResolveUiFont(params Text[] candidates)
+        {
+            for (int i = 0; i < candidates.Length; i++)
+                if (candidates[i] != null && candidates[i].font != null) return candidates[i].font;
+            return Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        }
+
+        private static void StyleActionButton(Button btn, string label, Color bg, Color fg, int fontSize = 18, FontStyle style = FontStyle.Bold)
+        {
+            if (btn == null) return;
+            Image img = btn.GetComponent<Image>();
+            if (img != null) img.color = bg;
+            ColorBlock colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.08f, 1.08f, 1.08f, 1f);
+            colors.pressedColor = new Color(0.86f, 0.86f, 0.86f, 1f);
+            colors.selectedColor = new Color(1.04f, 1.04f, 1.04f, 1f);
+            colors.disabledColor = new Color(0.7f, 0.7f, 0.7f, 0.55f);
+            colors.colorMultiplier = 1f;
+            colors.fadeDuration = 0.08f;
+            btn.colors = colors;
+            Text t = btn.GetComponentInChildren<Text>(true);
+            if (t == null) return;
+            if (label != null) t.text = label;
+            t.color = fg;
+            t.fontStyle = style;
+            t.alignment = TextAnchor.MiddleCenter;
+            t.resizeTextForBestFit = true;
+            t.resizeTextMinSize = Mathf.Max(10, fontSize - 6);
+            t.resizeTextMaxSize = fontSize;
+            t.raycastTarget = false;
+        }
+
+        private static string GetBtnText(Button btn)
+        {
+            if (btn == null) return string.Empty;
+            Text t = btn.GetComponentInChildren<Text>(true);
+            return t != null ? t.text : string.Empty;
+        }
+
+        private static Image MakePanel(RectTransform parent, string name, Color color, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.offsetMin = offsetMin;
+            rt.offsetMax = offsetMax;
+            Image img = go.GetComponent<Image>();
+            img.color = color;
+            img.raycastTarget = true;
+            return img;
+        }
+
+        private static Text MakeText(Transform parent, string name, Font font, string text, int size, Color color,
+            TextAnchor anchor, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax, FontStyle style = FontStyle.Normal)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Text));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.offsetMin = offsetMin;
+            rt.offsetMax = offsetMax;
+            Text t = go.GetComponent<Text>();
+            t.font = font;
+            t.text = text;
+            t.fontSize = size;
+            t.color = color;
+            t.alignment = anchor;
+            t.fontStyle = style;
+            t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            t.verticalOverflow = VerticalWrapMode.Overflow;
+            t.supportRichText = false;
+            t.raycastTarget = false;
+            return t;
+        }
+
+        private static Button MakeButton(Transform parent, string name, Font font, string label, Color bg, Color fg,
+            Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot, Vector2 anchoredPos, Vector2 size, int fontSize = 18)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.pivot = pivot;
+            rt.anchoredPosition = anchoredPos;
+            rt.sizeDelta = size;
+            Button btn = go.GetComponent<Button>();
+            btn.targetGraphic = go.GetComponent<Image>();
+            Text text = MakeText(rt, "Label", font, label, fontSize, fg, TextAnchor.MiddleCenter,
+                Vector2.zero, Vector2.one, new Vector2(10, 4), new Vector2(-10, -4), FontStyle.Bold);
+            text.resizeTextForBestFit = true;
+            text.resizeTextMinSize = Mathf.Max(10, fontSize - 6);
+            text.resizeTextMaxSize = fontSize;
+            StyleActionButton(btn, label, bg, fg, fontSize);
+            return btn;
+        }
+
+        private RectTransform BuildModalShell(Transform parent, string name, string eyebrow, string title, string subtitle,
+            out Text titleText, out Text subtitleText, out RectTransform body, out Button closeButton)
+        {
+            Font font = ResolveUiFont(playMapNameText, onlineStatusText, activeSkinLabel);
+            RectTransform overlay = MakePanel((RectTransform)parent, name, new Color32(7, 12, 18, 236), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero).rectTransform;
+
+            RectTransform window = MakePanel(overlay, "Window", UiPanel, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero).rectTransform;
+            window.pivot = new Vector2(0.5f, 0.5f);
+            window.anchoredPosition = Vector2.zero;
+            window.sizeDelta = new Vector2(1180, 700);
+
+            MakePanel(window, "TopAccent", UiAccent, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -4), Vector2.zero);
+            MakePanel(window, "Header", UiInk, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -118), Vector2.zero);
+            MakeText(window, "Eyebrow", font, eyebrow, 13, UiAccent, TextAnchor.MiddleLeft,
+                new Vector2(0, 1), new Vector2(0, 1), new Vector2(28, -42), new Vector2(520, -18), FontStyle.Bold);
+            titleText = MakeText(window, "Title", font, title, 34, UiText, TextAnchor.MiddleLeft,
+                new Vector2(0, 1), new Vector2(0, 1), new Vector2(28, -92), new Vector2(760, -44), FontStyle.Bold);
+            subtitleText = MakeText(window, "Subtitle", font, subtitle, 16, UiMuted, TextAnchor.MiddleLeft,
+                new Vector2(0, 1), new Vector2(1, 1), new Vector2(28, -118), new Vector2(-220, -92), FontStyle.Normal);
+
+            closeButton = MakeButton(window, "Close", font, "FECHAR", UiCardAlt, UiText,
+                new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-28, -34), new Vector2(150, 44), 16);
+
+            body = MakePanel(window, "Body", UiPanelSoft, new Vector2(0, 0), new Vector2(1, 1), new Vector2(20, 20), new Vector2(-20, -136)).rectTransform;
+            MakePanel(body, "BodyLine", UiLine, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -2), Vector2.zero);
+            return overlay;
+        }
+
+        // ---------------------------------------------------------------------
+        // Lifecycle
+        // ---------------------------------------------------------------------
         private void Awake()
         {
             _gameManager = FindFirstObjectByType<GameManager>();
@@ -232,7 +393,7 @@ namespace CS2Prototype.UI
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 _listeningAction = null;
-                if (keybindHintText != null) keybindHintText.text = "Click any action to rebind";
+                if (keybindHintText != null) keybindHintText.text = "Clique em uma ação para remapear.";
                 RefreshKeybindsUI();
                 return;
             }
@@ -245,7 +406,7 @@ namespace CS2Prototype.UI
                     KeybindManager.SetKey(_listeningAction.Value, kc);
                     _listeningAction = null;
                     PlayClick();
-                    if (keybindHintText != null) keybindHintText.text = $"Bound to [{kc}]!";
+                    if (keybindHintText != null) keybindHintText.text = $"Tecla definida: [{kc}]";
                     RefreshKeybindsUI();
                     return;
                 }
@@ -347,7 +508,7 @@ namespace CS2Prototype.UI
                         {
                             PlayClick();
                             _listeningAction = (GameAction)idx;
-                            if (keybindHintText != null) keybindHintText.text = $"Press any key for {(GameAction)idx} (ESC to cancel)...";
+                            if (keybindHintText != null) keybindHintText.text = $"Pressione uma tecla para {(GameAction)idx} (ESC para cancelar)...";
                             RefreshKeybindsUI();
                         });
                     }
@@ -371,7 +532,7 @@ namespace CS2Prototype.UI
                     PlayClick();
                     _listeningAction = null;
                     KeybindManager.ResetToDefaults();
-                    if (keybindHintText != null) keybindHintText.text = "Keybinds reset to CS2 defaults.";
+                    if (keybindHintText != null) keybindHintText.text = "Atalhos restaurados para o padrão.";
                     RefreshKeybindsUI();
                 });
             }
@@ -417,6 +578,9 @@ namespace CS2Prototype.UI
             if (chGapSlider != null) chGapSlider.onValueChanged.AddListener(v => { GameSettingsManager.SetCrosshairGap(v); RefreshSettingsUI(); });
         }
 
+        // ---------------------------------------------------------------------
+        // Pause / settings panel navigation
+        // ---------------------------------------------------------------------
         private void OpenSettingsFromPause()
         {
             if (pauseMenuRoot != null) pauseMenuRoot.SetActive(false);
@@ -466,21 +630,24 @@ namespace CS2Prototype.UI
             if (!_inMainMenu && pauseMenuRoot != null) pauseMenuRoot.SetActive(true);
         }
 
+        // ---------------------------------------------------------------------
+        // Settings / visuals refresh (redesigned feedback)
+        // ---------------------------------------------------------------------
         private void RefreshSettingsUI()
         {
-            SetBtnText(qualityBtn, "QUALITY: " + GameSettingsManager.QualityNames[GameSettingsManager.QualityLevel]);
-            SetBtnText(shadowsBtn, "SHADOWS: " + (GameSettingsManager.ShadowsEnabled ? "ON" : "OFF"));
-            SetBtnText(vsyncBtn, "VSYNC: " + (GameSettingsManager.VSyncEnabled ? "ON" : "OFF"));
-            SetBtnText(fpsCapBtn, "FPS LIMIT: " + GameSettingsManager.FpsCapNames[GameSettingsManager.FpsCapIndex]);
-            SetBtnText(fullscreenBtn, "DISPLAY: " + (GameSettingsManager.IsFullscreen ? "FULLSCREEN" : "WINDOWED"));
-            SetBtnText(showFpsBtn, "SHOW FPS: " + (GameSettingsManager.ShowFps ? "ON" : "OFF"));
-            SetBtnText(leftHandBtn, GameSettingsManager.LeftHandedViewmodel ? "ESQUERDA" : "DIREITA");
-            SetBtnText(showSpeedBtn, "SPEEDOMETER: " + (GameSettingsManager.ShowSpeedometer ? "ON" : "OFF"));
-            SetBtnText(touchControlsBtn, "TOUCH UI: " + GameSettingsManager.TouchModeNames[GameSettingsManager.TouchControlsMode]);
+            StyleActionButton(qualityBtn, "QUALIDADE: " + GameSettingsManager.QualityNames[GameSettingsManager.QualityLevel], UiCardAlt, UiText, 16);
+            StyleActionButton(shadowsBtn, "SOMBRAS: " + (GameSettingsManager.ShadowsEnabled ? "LIGADAS" : "DESLIGADAS"), GameSettingsManager.ShadowsEnabled ? UiInfo : UiIdle, UiText, 16);
+            StyleActionButton(vsyncBtn, "VSYNC: " + (GameSettingsManager.VSyncEnabled ? "LIGADO" : "DESLIGADO"), GameSettingsManager.VSyncEnabled ? UiInfo : UiIdle, UiText, 16);
+            StyleActionButton(fpsCapBtn, "LIMITE FPS: " + GameSettingsManager.FpsCapNames[GameSettingsManager.FpsCapIndex], UiCardAlt, UiText, 16);
+            StyleActionButton(fullscreenBtn, "TELA: " + (GameSettingsManager.IsFullscreen ? "CHEIA" : "JANELA"), UiCardAlt, UiText, 16);
+            StyleActionButton(showFpsBtn, "MOSTRAR FPS: " + (GameSettingsManager.ShowFps ? "SIM" : "NÃO"), GameSettingsManager.ShowFps ? UiInfo : UiIdle, UiText, 16);
+            StyleActionButton(leftHandBtn, GameSettingsManager.LeftHandedViewmodel ? "ESQUERDA" : "DIREITA", UiCardAlt, UiText, 16);
+            StyleActionButton(showSpeedBtn, "VELOCÍMETRO: " + (GameSettingsManager.ShowSpeedometer ? "LIGADO" : "DESLIGADO"), GameSettingsManager.ShowSpeedometer ? UiInfo : UiIdle, UiText, 16);
+            StyleActionButton(touchControlsBtn, "TOUCH UI: " + GameSettingsManager.TouchModeNames[GameSettingsManager.TouchControlsMode], UiCardAlt, UiText, 16);
 
-            SetBtnText(chColorBtn, "COLOR: " + GameSettingsManager.ColorNames[GameSettingsManager.CrosshairColorIndex]);
-            SetBtnText(chDynamicBtn, "STYLE: " + (GameSettingsManager.CrosshairDynamic ? "DYNAMIC" : "STATIC"));
-            SetBtnText(chDotBtn, "CENTER DOT: " + (GameSettingsManager.CrosshairDot ? "ON" : "OFF"));
+            StyleActionButton(chColorBtn, "COR: " + GameSettingsManager.ColorNames[GameSettingsManager.CrosshairColorIndex], UiCardAlt, UiText, 16);
+            StyleActionButton(chDynamicBtn, "ESTILO: " + (GameSettingsManager.CrosshairDynamic ? "DINÂMICO" : "ESTÁTICO"), GameSettingsManager.CrosshairDynamic ? UiInfo : UiIdle, UiText, 16);
+            StyleActionButton(chDotBtn, "PONTO CENTRAL: " + (GameSettingsManager.CrosshairDot ? "LIGADO" : "DESLIGADO"), GameSettingsManager.CrosshairDot ? UiInfo : UiIdle, UiText, 16);
 
             if (chSizeValueText != null) chSizeValueText.text = Mathf.RoundToInt(GameSettingsManager.CrosshairSize).ToString();
             if (chThickValueText != null) chThickValueText.text = Mathf.RoundToInt(GameSettingsManager.CrosshairThickness).ToString();
@@ -508,7 +675,7 @@ namespace CS2Prototype.UI
         private void SetBtnText(Button btn, string text)
         {
             if (btn == null) return;
-            Text t = btn.GetComponentInChildren<Text>();
+            Text t = btn.GetComponentInChildren<Text>(true);
             if (t != null) t.text = text;
         }
 
@@ -563,7 +730,7 @@ namespace CS2Prototype.UI
             WeaponSkinId active = WeaponSkinManager.ActiveSkin;
             if (activeSkinLabel != null)
             {
-                activeSkinLabel.text = "Equipped Skin: " + WeaponSkinManager.GetSkinDisplayName(active);
+                activeSkinLabel.text = "Skin equipada: " + WeaponSkinManager.GetSkinDisplayName(active);
             }
 
             if (skinButtons != null)
@@ -571,12 +738,8 @@ namespace CS2Prototype.UI
                 for (int i = 0; i < skinButtons.Length; i++)
                 {
                     if (skinButtons[i] == null) continue;
-                    Image img = skinButtons[i].GetComponent<Image>();
-                    if (img != null)
-                    {
-                        bool isSelected = ((WeaponSkinId)i == active);
-                        img.color = isSelected ? new Color(0.90f, 0.58f, 0.12f, 1f) : new Color(0.16f, 0.20f, 0.26f, 0.95f);
-                    }
+                    bool isSelected = ((WeaponSkinId)i == active);
+                    StyleActionButton(skinButtons[i], null, isSelected ? UiAccent : UiCard, isSelected ? UiAccentInk : UiText, 16);
                 }
             }
         }
@@ -584,7 +747,7 @@ namespace CS2Prototype.UI
         internal void PreviewArena(string mapId)
         {
             if (_gameManager == null || _gameManager.IsOnlineMatch || _gameManager.maps == null) return;
-            for (int i=0;i<_gameManager.maps.Length;i++)
+            for (int i = 0; i < _gameManager.maps.Length; i++)
                 if (_gameManager.maps[i] != null && _gameManager.maps[i].mapId == mapId)
                 {
                     SelectMap(i); ShowTab(0); PlayClick(); return;
@@ -601,13 +764,13 @@ namespace CS2Prototype.UI
                     GameAction act = (GameAction)i;
                     if (_listeningAction.HasValue && _listeningAction.Value == act)
                     {
-                        keybindValueTexts[i].text = "[ PRESS KEY... ]";
-                        keybindValueTexts[i].color = new Color(1f, 0.85f, 0.25f);
+                        keybindValueTexts[i].text = "[ PRESSIONE UMA TECLA... ]";
+                        keybindValueTexts[i].color = UiAccent;
                     }
                     else
                     {
                         keybindValueTexts[i].text = KeybindManager.GetKey(act).ToString();
-                        keybindValueTexts[i].color = Color.white;
+                        keybindValueTexts[i].color = UiText;
                     }
                 }
             }
@@ -615,18 +778,12 @@ namespace CS2Prototype.UI
             if (scrollJumpToggleText != null)
             {
                 scrollJumpToggleText.text = KeybindManager.ScrollWheelJump
-                    ? "SCROLL WHEEL DOWN = JUMP (BHOP): ON"
-                    : "SCROLL WHEEL DOWN = JUMP (BHOP): OFF";
+                    ? "SCROLL PARA BAIXO = PULAR (BHOP): ATIVO"
+                    : "SCROLL PARA BAIXO = PULAR (BHOP): DESATIVADO";
             }
             if (scrollJumpToggleBtn != null)
             {
-                Image img = scrollJumpToggleBtn.GetComponent<Image>();
-                if (img != null)
-                {
-                    img.color = KeybindManager.ScrollWheelJump
-                        ? new Color(0.18f, 0.62f, 0.34f, 1f)
-                        : new Color(0.22f, 0.24f, 0.28f, 1f);
-                }
+                StyleActionButton(scrollJumpToggleBtn, null, KeybindManager.ScrollWheelJump ? UiSuccess : UiIdle, UiText, 15);
             }
         }
 
@@ -643,6 +800,9 @@ namespace CS2Prototype.UI
             menuCamera.transform.LookAt(pivot + Vector3.up * 1.5f);
         }
 
+        // ---------------------------------------------------------------------
+        // Map catalog + model editor (redesigned dynamic UI)
+        // ---------------------------------------------------------------------
         private GameObject _mapCatalog;
         private Button _mapCatalogOpener, _mapCatalogBack;
         private RawImage _mapCatalogPreview;
@@ -662,7 +822,7 @@ namespace CS2Prototype.UI
         {
             if (playMapNameText == null || playMapNameText.transform.parent == null) return;
             Button open = CreateMapCatalogButton(playMapNameText.transform.parent, "MapCatalog", "VER TODOS OS MAPAS",
-                new Vector2(1, 1), new Vector2(1, 1), new Vector2(-14, -10), new Vector2(176, 34));
+                new Vector2(1, 1), new Vector2(1, 1), new Vector2(-14, -10), new Vector2(196, 36));
             _offlineMapLabel = open.GetComponentInChildren<Text>(true);
             open.onClick.AddListener(() => OpenMapCatalog(open, false));
             var name = playMapNameText.rectTransform;
@@ -676,7 +836,7 @@ namespace CS2Prototype.UI
         {
             if (onlineTabPanel == null || playMapNameText == null) return;
             Button open = CreateMapCatalogButton(onlineTabPanel.transform, "RelayMapCatalog", "VER TODOS OS MAPAS",
-                new Vector2(1, 1), new Vector2(1, 1), new Vector2(-21, -16), new Vector2(207, 40));
+                new Vector2(1, 1), new Vector2(1, 1), new Vector2(-21, -16), new Vector2(220, 40));
             _relayArenaLabel = open.GetComponentInChildren<Text>(true);
             open.onClick.AddListener(() => OpenMapCatalog(open, true));
         }
@@ -692,63 +852,80 @@ namespace CS2Prototype.UI
             rt.anchoredPosition = offset;
             rt.sizeDelta = size;
             var image = node.GetComponent<Image>();
-            image.color = new Color32(42, 60, 74, 255);
+            image.color = UiCard;
             var button = node.GetComponent<Button>();
             button.targetGraphic = image;
             var label = new GameObject("Label", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
             label.transform.SetParent(rt, false);
             label.rectTransform.anchorMin = Vector2.zero;
             label.rectTransform.anchorMax = Vector2.one;
-            label.rectTransform.offsetMin = new Vector2(5, 0);
-            label.rectTransform.offsetMax = new Vector2(-5, 0);
-            label.font = playMapNameText?.font ?? onlineStatusText?.font
-                ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            label.fontSize = 17;
+            label.rectTransform.offsetMin = new Vector2(8, 2);
+            label.rectTransform.offsetMax = new Vector2(-8, -2);
+            label.font = ResolveUiFont(playMapNameText, onlineStatusText, activeSkinLabel);
+            label.fontSize = 16;
             label.resizeTextForBestFit = true;
-            label.resizeTextMinSize = 12;
-            label.resizeTextMaxSize = 17;
+            label.resizeTextMinSize = 11;
+            label.resizeTextMaxSize = 16;
             label.alignment = TextAnchor.MiddleCenter;
-            label.color = Color.white;
+            label.color = UiText;
+            label.fontStyle = FontStyle.Bold;
             label.raycastTarget = false;
             label.text = title;
+            StyleActionButton(button, title, UiCard, UiText, 16);
             return button;
         }
 
         private void OpenModelEditor()
         {
             if (_weaponController == null || settingsTabPanel == null) return;
-            var panel = new GameObject("Modelo em primeira pessoa", typeof(RectTransform), typeof(Image));
-            var root = (RectTransform)panel.transform;
-            root.SetParent(settingsTabPanel.transform, false);
-            root.anchorMin = Vector2.zero;
-            root.anchorMax = Vector2.one;
-            root.offsetMin = root.offsetMax = Vector2.zero;
-            panel.GetComponent<Image>().color = new Color32(18,28,38,255);
-            var preview = new GameObject("Prévia", typeof(RectTransform), typeof(RawImage)).GetComponent<RawImage>();
-            preview.transform.SetParent(root, false);
-            preview.rectTransform.sizeDelta = new Vector2(576,324);
-            preview.rectTransform.anchoredPosition = new Vector2(212,28);
-            var camera = new GameObject("Câmera de prévia").AddComponent<Camera>();
+
+            Font font = ResolveUiFont(playMapNameText, onlineStatusText, activeSkinLabel);
+            Text _title;
+            Text _subtitle;
+            RectTransform body;
+            Button closeBtn;
+            RectTransform overlay = BuildModalShell(settingsTabPanel.transform, "ModelEditorModal",
+                "CONFIGURAÇÃO DE VIEWMODEL", "MODELO EM PRIMEIRA PESSOA",
+                "Ajuste posição e escala do modelo para uma visão confortável e competitiva.", out _title, out _subtitle, out body, out closeBtn);
+
+            var previewFrame = MakePanel(body, "PreviewFrame", UiInk, new Vector2(0.52f, 0.08f), new Vector2(0.98f, 0.94f), Vector2.zero, Vector2.zero).rectTransform;
+            MakeText(previewFrame, "PreviewLabel", font, "PRÉVIA AO VIVO", 13, UiAccent, TextAnchor.MiddleLeft,
+                new Vector2(0, 1), new Vector2(1, 1), new Vector2(18, -34), new Vector2(-18, -10), FontStyle.Bold);
+
+            var preview = new GameObject("Preview", typeof(RectTransform), typeof(RawImage)).GetComponent<RawImage>();
+            preview.transform.SetParent(previewFrame, false);
+            preview.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+            preview.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            preview.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            preview.rectTransform.anchoredPosition = new Vector2(0, -10);
+            preview.rectTransform.sizeDelta = new Vector2(520, 292);
+            preview.color = Color.white;
+
+            var camera = new GameObject("Camera de prévia").AddComponent<Camera>();
             camera.enabled = false;
-            camera.transform.SetParent(root, true);
+            camera.transform.SetParent(overlay, true);
             camera.transform.position = Vector3.up * 1000;
             camera.transform.rotation = Quaternion.identity;
             camera.nearClipPlane = .015f;
             camera.farClipPlane = 3;
             camera.fieldOfView = playerCamera != null ? playerCamera.fieldOfView : 75;
             camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color32(48,65,79,255);
-            var texture = new RenderTexture(640,360,16);
+            camera.backgroundColor = new Color32(22, 31, 42, 255);
+            var texture = new RenderTexture(640, 360, 16);
             camera.targetTexture = texture;
             preview.texture = texture;
-            panel.AddComponent<ModelPreviewLifetime>().Bind(camera, texture);
+            overlay.gameObject.AddComponent<ModelPreviewLifetime>().Bind(camera, texture);
+
+            var controls = MakePanel(body, "Controls", UiPanel, new Vector2(0.03f, 0.08f), new Vector2(0.49f, 0.94f), Vector2.zero, Vector2.zero).rectTransform;
+            MakeText(controls, "ControlsTitle", font, "AJUSTES", 13, UiAccent, TextAnchor.MiddleLeft,
+                new Vector2(0, 1), new Vector2(1, 1), new Vector2(20, -34), new Vector2(-20, -10), FontStyle.Bold);
+
             var labels = new Text[4];
             string[] names = { "Lateral", "Altura", "Distância", "Tamanho" };
             void Refresh()
             {
-                for (int i=0; i<4; i++)
-                    labels[i].text = names[i] + "   " + (i == 3 ? $"{GameSettingsManager.ModelScale:P0}" :
-                        $"{GameSettingsManager.ModelOffset[i]*100:+0;-0;0} cm");
+                for (int i = 0; i < 4; i++)
+                    labels[i].text = names[i] + "   " + (i == 3 ? $"{GameSettingsManager.ModelScale:P0}" : $"{GameSettingsManager.ModelOffset[i] * 100:+0;-0;0} cm");
                 _weaponController.RenderPreview(camera);
             }
             void Adjust(int i, int sign)
@@ -760,20 +937,33 @@ namespace CS2Prototype.UI
                 GameSettingsManager.SetModel(offset, scale);
                 Refresh();
             }
-            Button ActionButton(string text, int x, int y, int width) =>
-                CreateMapCatalogButton(root, text, text, Vector2.one*.5f, Vector2.one*.5f,
-                    new Vector2(x,y),new Vector2(width,48));
-            for (int i=0; i<4; i++)
+
+            for (int i = 0; i < 4; i++)
             {
-                int index = i, y = 152 - i*78;
-                labels[i] = MirageHudExtras.AddLabel(root,names[i],null,18,Vector2.one*.5f,
-                    new Vector2(-285,y),new Vector2(245,44),TextAnchor.MiddleCenter);
-                ActionButton("−",-450,y,60).onClick.AddListener(() => Adjust(index,-1));
-                ActionButton("+",-120,y,60).onClick.AddListener(() => Adjust(index,1));
+                int index = i;
+                float y = 150 - i * 86;
+                var row = MakePanel(controls, "Row" + i, UiCard, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero).rectTransform;
+                row.anchoredPosition = new Vector2(0, y);
+                row.sizeDelta = new Vector2(430, 64);
+
+                labels[i] = MakeText(row, "Value", font, names[i], 18, UiText, TextAnchor.MiddleCenter,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-110, -22), new Vector2(110, 22), FontStyle.Bold);
+
+                Button minus = MakeButton(row, "Minus", font, "-", UiCardAlt, UiText,
+                    new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(34, 0), new Vector2(48, 44), 22);
+                Button plus = MakeButton(row, "Plus", font, "+", UiCardAlt, UiText,
+                    new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-34, 0), new Vector2(48, 44), 22);
+                minus.onClick.AddListener(() => Adjust(index, -1));
+                plus.onClick.AddListener(() => Adjust(index, 1));
             }
-            ActionButton("RESTAURAR PADRÃO",-280,-210,260).onClick.AddListener(() =>
-            { GameSettingsManager.SetModel(Vector3.zero,1); Refresh(); });
-            ActionButton("CONCLUIR",214,-210,250).onClick.AddListener(() => Destroy(panel));
+
+            Button reset = MakeButton(controls, "Reset", font, "RESTAURAR PADRÃO", UiCardAlt, UiText,
+                new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-100, 42), new Vector2(190, 44), 15);
+            Button done = MakeButton(controls, "Done", font, "CONCLUÍDO", UiAccent, UiAccentInk,
+                new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(100, 42), new Vector2(170, 44), 16);
+            reset.onClick.AddListener(() => { GameSettingsManager.SetModel(Vector3.zero, 1); Refresh(); });
+            done.onClick.AddListener(() => Destroy(overlay.gameObject));
+            closeBtn.onClick.AddListener(() => Destroy(overlay.gameObject));
             Refresh();
         }
 
@@ -804,22 +994,36 @@ namespace CS2Prototype.UI
             _mapBeforeCatalog = _selectedMapIndex;
             _catalogApply = false;
             _catalogOnline = online;
-            _mapCatalog = new GameObject("Todos os mapas", typeof(RectTransform), typeof(Image));
-            var root = (RectTransform)_mapCatalog.transform;
-            root.SetParent(mainMenuRoot.transform, false);
-            root.SetAsLastSibling();
-            root.anchorMin = Vector2.zero;
-            root.anchorMax = Vector2.one;
-            root.offsetMin = root.offsetMax = Vector2.zero;
-            _mapCatalog.GetComponent<Image>().color = new Color32(17, 27, 38, 252);
 
-            var previewFrame = new GameObject("Quadro da captura da arena", typeof(RectTransform));
+            Text _title;
+            Text _subtitle;
+            RectTransform body;
+            Button closeBtn;
+            RectTransform overlay = BuildModalShell(mainMenuRoot.transform, "MapCatalogModal",
+                online ? "SELEÇÃO DE ARENA ONLINE" : "SELEÇÃO DE ARENA",
+                "CATÁLOGO DE MAPAS",
+                online ? "Escolha o mapa da sala. A seleção fica pronta para criar ou compartilhar." : "Escolha o mapa para sua próxima partida local.",
+                out _title, out _subtitle, out body, out closeBtn);
+            _mapCatalog = overlay.gameObject;
+            closeBtn.onClick.AddListener(CloseMapCatalog);
+
+            // Left: map list
+            RectTransform listPanel = MakePanel(body, "ListPanel", UiPanel, new Vector2(0.03f, 0.06f), new Vector2(0.54f, 0.94f), Vector2.zero, Vector2.zero).rectTransform;
+            MakeText(listPanel, "ListTitle", ResolveUiFont(playMapNameText, onlineStatusText), "MAPAS DISPONÍVEIS", 13, UiAccent, TextAnchor.MiddleLeft,
+                new Vector2(0, 1), new Vector2(1, 1), new Vector2(20, -34), new Vector2(-20, -10), FontStyle.Bold);
+
+            // Right: preview card
+            RectTransform previewCard = MakePanel(body, "PreviewCard", UiInk, new Vector2(0.57f, 0.20f), new Vector2(0.97f, 0.94f), Vector2.zero, Vector2.zero).rectTransform;
+            MakeText(previewCard, "PreviewTitle", ResolveUiFont(playMapNameText, onlineStatusText), "PRÉVIA DA ARENA", 13, UiAccent, TextAnchor.MiddleLeft,
+                new Vector2(0, 1), new Vector2(1, 1), new Vector2(18, -34), new Vector2(-18, -10), FontStyle.Bold);
+
+            var previewFrame = new GameObject("PreviewFrame", typeof(RectTransform));
             var frameBounds = (RectTransform)previewFrame.transform;
-            frameBounds.SetParent(root, false);
-            frameBounds.anchorMin = new Vector2(.55f, .41f);
-            frameBounds.anchorMax = new Vector2(.87f, .73f);
+            frameBounds.SetParent(previewCard, false);
+            frameBounds.anchorMin = new Vector2(0.06f, 0.18f);
+            frameBounds.anchorMax = new Vector2(0.94f, 0.86f);
             frameBounds.offsetMin = frameBounds.offsetMax = Vector2.zero;
-            var preview = new GameObject("Captura feita na arena", typeof(RectTransform), typeof(RawImage));
+            var preview = new GameObject("ArenaCapture", typeof(RectTransform), typeof(RawImage));
             preview.transform.SetParent(frameBounds, false);
             _mapCatalogPreview = preview.GetComponent<RawImage>();
             _mapCatalogPreview.raycastTarget = false;
@@ -827,36 +1031,28 @@ namespace CS2Prototype.UI
             var fit = preview.AddComponent<AspectRatioFitter>();
             fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
             fit.aspectRatio = 16f / 9f;
-            var frame = new GameObject("Ficha da arena", typeof(RectTransform), typeof(Text));
-            var title = (RectTransform)frame.transform;
-            title.SetParent(root, false);
-            title.anchorMin = new Vector2(.56f, .24f);
-            title.anchorMax = new Vector2(.87f, .38f);
-            title.offsetMin = title.offsetMax = Vector2.zero;
-            _mapCatalogCaption = frame.GetComponent<Text>();
-            _mapCatalogCaption.font = playMapNameText?.font ?? onlineStatusText?.font
-                ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            _mapCatalogCaption.fontSize = 18;
+
+            RectTransform infoCard = MakePanel(body, "InfoCard", UiPanel, new Vector2(0.57f, 0.06f), new Vector2(0.97f, 0.18f), Vector2.zero, Vector2.zero).rectTransform;
+            _mapCatalogCaption = MakeText(infoCard, "Caption", ResolveUiFont(playMapNameText, onlineStatusText), "", 16, UiText, TextAnchor.MiddleCenter,
+                new Vector2(0, 0), new Vector2(1, 1), new Vector2(14, 8), new Vector2(-14, -8), FontStyle.Normal);
             _mapCatalogCaption.resizeTextForBestFit = true;
             _mapCatalogCaption.resizeTextMinSize = 11;
             _mapCatalogCaption.resizeTextMaxSize = 18;
-            _mapCatalogCaption.alignment = TextAnchor.UpperCenter;
-            _mapCatalogCaption.color = Color.white;
-            _mapCatalogCaption.raycastTarget = false;
             RefreshArenaCaption(_gameManager.ActiveMap);
 
             int visible = 0;
-            var buttons = new System.Collections.Generic.List<Button>(8);
+            var buttons = new List<Button>(8);
             for (int i = 0; i < _gameManager.maps.Length; i++)
             {
                 var map = _gameManager.maps[i];
                 if (map == null || map.mapId == "training") continue;
                 int index = i;
-                float x = visible % 2 == 0 ? -.5f : .5f;
-                Button row = CreateMapCatalogButton(root, "Map-" + map.mapId, map.displayName,
-                    new Vector2(.29f, .53f), new Vector2(.5f, .5f),
-                    new Vector2(x * 167, 102 - (visible / 2) * 45), new Vector2(157, 40));
-                if (i == _selectedMapIndex) row.image.color = new Color32(87, 71, 39, 255);
+                float x = visible % 2 == 0 ? -0.25f : 0.25f;
+                float rowY = 145 - (visible / 2) * 58;
+                Button row = MakeButton(listPanel, "Map-" + map.mapId, ResolveUiFont(playMapNameText, onlineStatusText), map.displayName,
+                    i == _selectedMapIndex ? UiAccent : UiCard, i == _selectedMapIndex ? UiAccentInk : UiText,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(x * 250, rowY), new Vector2(230, 46), 16);
+                if (i == _selectedMapIndex) row.image.color = UiAccent;
                 row.onClick.AddListener(() =>
                 {
                     var current = OnlineMultiplayerManager.Instance;
@@ -868,18 +1064,28 @@ namespace CS2Prototype.UI
                     PlayClick();
                     SelectMap(index);
                     RefreshArenaCaption(_gameManager.ActiveMap);
+                    // refresh selection visuals
+                    for (int b = 0; b < buttons.Count; b++)
+                    {
+                        var bbtn = buttons[b];
+                        if (bbtn == null) continue;
+                        bool selected = bbtn.name == "Map-" + (_gameManager.ActiveMap != null ? _gameManager.ActiveMap.mapId : "");
+                        StyleActionButton(bbtn, null, selected ? UiAccent : UiCard, selected ? UiAccentInk : UiText, 16);
+                    }
                 });
                 buttons.Add(row);
                 visible++;
             }
-            _mapCatalogBack = CreateMapCatalogButton(root, "Fechar", "VOLTAR",
-                new Vector2(.29f, .53f), new Vector2(.5f, .5f), new Vector2(-82f, -126), new Vector2(157, 44));
+
+            _mapCatalogBack = MakeButton(listPanel, "Back", ResolveUiFont(playMapNameText, onlineStatusText), "VOLTAR",
+                UiCardAlt, UiText, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-120, 44), new Vector2(210, 46), 16);
             _mapCatalogBack.onClick.AddListener(CloseMapCatalog);
-            var confirm = CreateMapCatalogButton(root, "Confirmar arena", "USAR ESTE MAPA",
-                new Vector2(.29f, .53f), new Vector2(.5f, .5f), new Vector2(82f, -126), new Vector2(157, 44));
+            var confirm = MakeButton(listPanel, "Confirm", ResolveUiFont(playMapNameText, onlineStatusText), "USAR ESTE MAPA",
+                UiAccent, UiAccentInk, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(120, 44), new Vector2(210, 46), 16);
             confirm.onClick.AddListener(() => { _catalogApply = true; CloseMapCatalog(); });
             buttons.Add(confirm);
             buttons.Add(_mapCatalogBack);
+
             // Prevent controller navigation from escaping through the overlay to background buttons.
             for (int i = 0; i < buttons.Count; i++)
             {
@@ -899,7 +1105,7 @@ namespace CS2Prototype.UI
             if (_mapCatalogCaption == null || map == null) return;
             string modes = _catalogOnline
                 ? MirageMatchPoolSelection.Current == MirageMatchPool.Protected ? "RELAY PROTEGIDO" : "RELAY ABERTO"
-                : "COMPETITIVO  ·  WINGMAN  ·  MATA-MATA";
+                : "COMPETITIVO  •  WINGMAN  •  MATA-MATA";
             _mapCatalogCaption.text = map.displayName + "\n" + modes + "\n" + map.subtitle;
             if (_mapCatalogPreview != null)
             {
@@ -922,8 +1128,8 @@ namespace CS2Prototype.UI
             if (_gameManager?.maps != null)
                 foreach (var map in _gameManager.maps)
                     if (map != null && map.mapId != "training") count++;
-            if (_offlineMapLabel != null) _offlineMapLabel.text = $"{count} MAPAS · VER LISTA";
-            if (_relayArenaLabel != null) _relayArenaLabel.text = $"{count} MAPAS · VER LISTA";
+            if (_offlineMapLabel != null) _offlineMapLabel.text = $"{count} MAPAS • VER LISTA";
+            if (_relayArenaLabel != null) _relayArenaLabel.text = $"{count} MAPAS • VER LISTA";
             UpdateMapButtonHighlights(playMapButtons, _selectedMapIndex);
             UpdateMapButtonHighlights(onlineMapButtons, _selectedMapIndex);
         }
@@ -934,13 +1140,8 @@ namespace CS2Prototype.UI
             for (int i = 0; i < buttons.Length; i++)
             {
                 if (buttons[i] == null) continue;
-                Image img = buttons[i].GetComponent<Image>();
-                if (img != null)
-                {
-                    img.color = (i == activeIdx)
-                        ? new Color(0.90f, 0.58f, 0.12f, 1f)
-                        : new Color(0.16f, 0.20f, 0.26f, 0.95f);
-                }
+                bool active = (i == activeIdx);
+                StyleActionButton(buttons[i], null, active ? UiAccent : UiCard, active ? UiAccentInk : UiText, 16);
             }
         }
 
@@ -1028,7 +1229,7 @@ namespace CS2Prototype.UI
             string pName = onlineNameInput != null && !string.IsNullOrWhiteSpace(onlineNameInput.text) ? onlineNameInput.text : "Host";
             string mapId = (_gameManager != null && _gameManager.ActiveMap != null) ? _gameManager.ActiveMap.mapId : "mirage";
             if (onlineRoomCodeDisplay != null) onlineRoomCodeDisplay.text = "Gerando código...";
-            if (onlineStatusText != null) onlineStatusText.text = "Criando sala online (aguarde)...";
+            if (onlineStatusText != null) onlineStatusText.text = "Criando sala online. Aguarde...";
             net.StartHostAsync(pName, _selectedOnlineTeam, mapId);
         }
 
@@ -1057,7 +1258,7 @@ namespace CS2Prototype.UI
             if (net.HasRoomOffer)
             {
                 net.AcceptRoomOffer();
-                if (onlineStatusText != null) onlineStatusText.text = "Entrada confirmada. Conectando com as regras exibidas…";
+                if (onlineStatusText != null) onlineStatusText.text = "Entrada confirmada. Conectando com as regras exibidas...";
                 return;
             }
             if (net.IsConnecting)
@@ -1086,7 +1287,7 @@ namespace CS2Prototype.UI
                 return;
             }
             GUIUtility.systemCopyBuffer = net.InviteCode;
-            if (onlineStatusText != null) onlineStatusText.text = "Código copiado! Envie para seus amigos colarem na aba ONLINE.";
+            if (onlineStatusText != null) onlineStatusText.text = "Código copiado. Envie para seus amigos entrarem pela aba ONLINE.";
             HUDController hud = FindFirstObjectByType<HUDController>();
             hud?.ShowWarningToast("CÓDIGO DA SALA COPIADO!", new Color(0.35f, 0.95f, 0.55f), 2.5f);
         }
@@ -1104,7 +1305,7 @@ namespace CS2Prototype.UI
             if (MirageMatchPoolSelection.Current == MirageMatchPool.Protected ||
                 OnlineMultiplayerManager.TryParseInviteCode(clip, out _, out _))
             {
-                if (onlineStatusText != null) onlineStatusText.text = "Código colado! Clique em ENTRAR NA SALA.";
+                if (onlineStatusText != null) onlineStatusText.text = "Código colado. Clique em ENTRAR NA SALA.";
             }
             else
             {
@@ -1123,7 +1324,7 @@ namespace CS2Prototype.UI
             var net = OnlineMultiplayerManager.Instance;
             if (onlineStatusText != null)
                 onlineStatusText.text = net?.HasRoomOffer == true && net.CurrentRoomRules != null
-                    ? "PRÉVIA DA SALA\n" + net.CurrentRoomRules.Summary + "\nClique ENTRAR novamente para confirmar."
+                    ? "PRÉVIA DA SALA\n" + net.CurrentRoomRules.Summary + "\nClique em ENTRAR novamente para confirmar."
                     : msg;
             RefreshProtectedButton();
         }
@@ -1138,7 +1339,7 @@ namespace CS2Prototype.UI
                 if (onlineStatusText != null) onlineStatusText.text = "Código copiado. Aguardando o outro jogador ser validado.";
                 return;
             }
-            if (onlineStatusText != null) onlineStatusText.text = "Sala criada e código copiado! Entrando no mapa...";
+            if (onlineStatusText != null) onlineStatusText.text = "Sala criada e código copiado. Entrando no mapa...";
             EnterOnlineMatchGameplay();
             HUDController hud = FindFirstObjectByType<HUDController>();
             hud?.ShowWarningToast("SALA CRIADA! CÓDIGO COPIADO (ESC PARA COPIAR DE NOVO)", new Color(0.35f, 0.95f, 0.55f), 4.5f);
@@ -1316,7 +1517,7 @@ namespace CS2Prototype.UI
         {
             OnlineMultiplayerManager net = OnlineMultiplayerManager.Instance ?? FindFirstObjectByType<OnlineMultiplayerManager>();
             if (net == null) return;
-            if (onlineStatusText != null) onlineStatusText.text = "Criando sala online (aguarde)...";
+            if (onlineStatusText != null) onlineStatusText.text = "Criando sala online. Aguarde...";
             net.StartHostAsync(playerName, team, mapId);
         }
 
@@ -1348,11 +1549,7 @@ namespace CS2Prototype.UI
         private void SetTabHighlight(Button btn, bool active)
         {
             if (btn == null) return;
-            Image img = btn.GetComponent<Image>();
-            if (img != null)
-            {
-                img.color = active ? new Color(0.90f, 0.58f, 0.12f, 1f) : new Color(0.14f, 0.17f, 0.22f, 0.9f);
-            }
+            StyleActionButton(btn, null, active ? UiAccent : UiIdle, active ? UiAccentInk : UiText, 16);
         }
 
         private void SelectDifficulty(int diff)
@@ -1364,20 +1561,16 @@ namespace CS2Prototype.UI
 
             if (difficultyDescText != null)
             {
-                if (diff == 0) difficultyDescText.text = "EASY: 3 Bots  |  Relaxed aim  |  Great for bhop & warmup";
-                else if (diff == 1) difficultyDescText.text = "NORMAL: 5 Bots  |  Balanced Competitive combat";
-                else difficultyDescText.text = "PRO: 6 Bots  |  Sharp aim & fast fire rate";
+                if (diff == 0) difficultyDescText.text = "FÁCIL: 3 bots  •  Mira leve  •  Bom para aquecimento e movimento";
+                else if (diff == 1) difficultyDescText.text = "NORMAL: 5 bots  •  Combate equilibrado para partidas competitivas";
+                else difficultyDescText.text = "PRO: 6 bots  •  Mira rápida e pressão alta";
             }
         }
 
         private void SetDiffHighlight(Button btn, bool active)
         {
             if (btn == null) return;
-            Image img = btn.GetComponent<Image>();
-            if (img != null)
-            {
-                img.color = active ? new Color(0.90f, 0.58f, 0.12f, 1f) : new Color(0.18f, 0.22f, 0.28f, 1f);
-            }
+            StyleActionButton(btn, null, active ? UiAccent : UiCard, active ? UiAccentInk : UiText, 17);
         }
 
         public void ShowMainMenu()
@@ -1536,7 +1729,7 @@ namespace CS2Prototype.UI
                 _warmupQueue = new WarmupQueueMachine();
 
             _warmupQueue.StartSearching();
-            ShowQueueStatus($"WARMUP QUEUE: SEARCHING ({_selectedGameMode})", new Color(0.35f, 0.95f, 0.55f));
+            ShowQueueStatus($"FILA DE AQUECIMENTO: BUSCANDO ({_selectedGameMode})", new Color(0.35f, 0.95f, 0.55f));
         }
 
         public void CancelWarmupQueue()
@@ -1545,7 +1738,7 @@ namespace CS2Prototype.UI
                 _warmupQueue = new WarmupQueueMachine();
 
             _warmupQueue.Reset();
-            ShowQueueStatus("WARMUP QUEUE: CANCELLED", new Color(1f, 0.75f, 0.25f));
+            ShowQueueStatus("FILA DE AQUECIMENTO: CANCELADA", new Color(1f, 0.75f, 0.25f));
         }
 
         public void SetGameMode(string mode)
@@ -1573,21 +1766,21 @@ namespace CS2Prototype.UI
                 return;
             }
 
-            ShowQueueStatus($"GAME MODE: INVALID ({mode})", new Color(1f, 0.45f, 0.35f));
+            ShowQueueStatus($"MODO DE JOGO: INVÁLIDO ({mode})", new Color(1f, 0.45f, 0.35f));
         }
 
         public void SetGameMode(int mode)
         {
             if (!Enum.IsDefined(typeof(GameMode), mode))
             {
-                ShowQueueStatus($"GAME MODE: INVALID ({mode})", new Color(1f, 0.45f, 0.35f));
+                ShowQueueStatus($"MODO DE JOGO: INVÁLIDO ({mode})", new Color(1f, 0.45f, 0.35f));
                 return;
             }
 
             _selectedGameMode = (GameMode)mode;
             _selectedGameModeRules = GameModeRules.ForMode(_selectedGameMode);
             if (_gameManager != null) _gameManager.SetGameMode(_selectedGameMode);
-            ShowQueueStatus($"GAME MODE: {_selectedGameMode.ToString().ToUpperInvariant()}", new Color(0.35f, 0.85f, 1f));
+            ShowQueueStatus($"MODO DE JOGO: {_selectedGameMode.ToString().ToUpperInvariant()}", new Color(0.35f, 0.85f, 1f));
         }
 
         private void ShowQueueStatus(string message, Color color)

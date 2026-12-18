@@ -1,139 +1,248 @@
-using System;
+﻿using System;
 using CS2Prototype.Core;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 namespace CS2Prototype.UI
 {
     /// <summary>Own canvas only; does not edit, reparent or serialize the scene's HUD/menu.</summary>
     public sealed class PracticeTrainingPanel : MonoBehaviour
     {
+        private static readonly Color PanelBg = new Color(0.04f, 0.07f, 0.10f, 0.985f);
+        private static readonly Color HeaderBg = new Color(0.07f, 0.12f, 0.17f, 1f);
+        private static readonly Color CardBg = new Color(0.08f, 0.13f, 0.18f, 0.96f);
+        private static readonly Color CardBgAlt = new Color(0.06f, 0.10f, 0.15f, 0.96f);
+        private static readonly Color ButtonBg = new Color(0.16f, 0.28f, 0.38f, 1f);
+        private static readonly Color ButtonBgAlt = new Color(0.12f, 0.20f, 0.28f, 1f);
+        private static readonly Color Accent = new Color(0.35f, 0.78f, 1f, 1f);
+        private static readonly Color TextMain = new Color(0.92f, 0.96f, 1f, 1f);
+        private static readonly Color TextMuted = new Color(0.70f, 0.79f, 0.87f, 1f);
+        private static readonly Color Good = new Color(0.60f, 0.92f, 0.72f, 1f);
+
         private PracticeTrainingController owner;
         private Canvas canvas;
-        private GameObject launcher, modal, classicPage, utilityPage, movementPage, retakesPage;
+        private GameObject launcher;
+        private GameObject modal;
+        private GameObject classicPage;
+        private GameObject utilityPage;
+        private GameObject movementPage;
+        private GameObject retakesPage;
+        private GameObject sprayPage;
         private Font font;
-        private UnityEngine.UI.Text map, notice, live, utilityStatus, saved, kind, strength, movementStatus, drill, points;
-        private UnityEngine.UI.InputField saveName;
-        private UnityEngine.UI.Button saveButton;
+        private Text map;
+        private Text notice;
+        private Text live;
+        private Text utilityStatus;
+        private Text saved;
+        private Text kind;
+        private Text strength;
+        private Text movementStatus;
+        private Text drill;
+        private Text points;
+        private InputField saveName;
+        private Button saveButton;
         private GameObject closeSelection;
         private GameObject ownedEventSystem;
-        private UnityEngine.UI.Text clutch, movementComparison, utilityComparison, sprayProgress, sprayComparison;
-        private GameObject sprayPage;
-        private UnityEngine.UI.Button mirageRoute;
-        private int count = 2, formation;
-        private bool siteB, alternate, kit = true;
+        private Text clutch;
+        private Text movementComparison;
+        private Text utilityComparison;
+        private Text sprayProgress;
+        private Text sprayComparison;
+        private Button mirageRoute;
+        private Text modeHint;
+        private int count = 2;
+        private int formation;
+        private bool siteB;
+        private bool alternate;
+        private bool kit = true;
         private bool wasOpen;
         private float nextRefresh;
 
         public void Bind(PracticeTrainingController controller)
         {
             owner = controller;
-            if (canvas != null) return;
+            if (canvas != null)
+                return;
+
             canvas = gameObject.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 75;
-            var scaler = gameObject.AddComponent<UnityEngine.UI.CanvasScaler>();
-            scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1280, 720);
-            scaler.matchWidthOrHeight = .5f;
-            gameObject.AddComponent<UnityEngine.UI.GraphicRaycaster>();
+
+            CanvasScaler scaler = gameObject.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1280f, 720f);
+            scaler.matchWidthOrHeight = 0.5f;
+            gameObject.AddComponent<GraphicRaycaster>();
+
             if (EventSystem.current == null && FindFirstObjectByType<EventSystem>(FindObjectsInactive.Include) == null)
             {
                 ownedEventSystem = new GameObject("Practice / input events", typeof(EventSystem), typeof(StandaloneInputModule));
                 ownedEventSystem.transform.SetParent(transform, false);
             }
+
             font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            var launchButton = Button(transform, "PracticeTools", "TREINOS  [F9]", 0, 0, 210, 44, () => owner.SetPanelOpen(true));
+
+            BuildLauncher();
+            BuildModal();
+            Show(false, false);
+        }
+
+        private void BuildLauncher()
+        {
+            Button launchButton = MakeButton(transform, "PracticeTools", "TREINOS  [F9]", 0f, 0f, 220f, 46f, () => owner.SetPanelOpen(true), ButtonBg);
             launcher = launchButton.gameObject;
-            var launchRect = (RectTransform)launcher.transform;
-            launchRect.anchorMin = launchRect.anchorMax = launchRect.pivot = new Vector2(1, 1);
-            launchRect.anchoredPosition = new Vector2(-22, -146);
-            live = Label(transform, "PracticeLive", "", 15, 0, 0, 410, 92);
-            var liveRect = live.rectTransform;
-            liveRect.anchorMin = liveRect.anchorMax = liveRect.pivot = new Vector2(1, 1);
-            liveRect.anchoredPosition = new Vector2(-22, -196);
-            live.alignment = TextAnchor.UpperRight;
+            RectTransform launchRect = (RectTransform)launcher.transform;
+            launchRect.anchorMin = launchRect.anchorMax = launchRect.pivot = new Vector2(1f, 1f);
+            launchRect.anchoredPosition = new Vector2(-22f, -146f);
+            StyleButtonLabel(launchButton, 16, FontStyle.Bold);
 
-            modal = Panel(transform, "PracticeModal", 0, 0, 1120, 654, new Color(.035f, .05f, .073f, .985f));
-            var rect = (RectTransform)modal.transform;
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f);
+            live = MakeText(transform, "PracticeLive", string.Empty, 15, FontStyle.Normal, TextAnchor.UpperRight, TextMain);
+            RectTransform liveRect = live.rectTransform;
+            liveRect.anchorMin = liveRect.anchorMax = liveRect.pivot = new Vector2(1f, 1f);
+            liveRect.anchoredPosition = new Vector2(-22f, -198f);
+            liveRect.sizeDelta = new Vector2(430f, 96f);
+            live.horizontalOverflow = HorizontalWrapMode.Wrap;
+            live.verticalOverflow = VerticalWrapMode.Overflow;
+        }
+
+        private void BuildModal()
+        {
+            modal = MakePanel(transform, "PracticeModal", 0f, 0f, 1120f, 664f, PanelBg);
+            RectTransform rect = (RectTransform)modal.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
             rect.anchoredPosition = Vector2.zero;
-            Label(modal.transform, "Title", "PRÁTICA OFFLINE", 25, 26, 17, 700, 38);
-            closeSelection = Button(modal.transform, "Close", "VOLTAR AO MUNDO  [F9]", 810, 18, 284, 38, () => owner.SetPanelOpen(false)).gameObject;
-            Label(modal.transform, "Safety", "Só treino: sem rede, MMR, bots extras ou alteração de física/armas. F8 = reinício rápido.", 15, 26, 60, 1068, 27);
-            Button(modal.transform, "PreviousMap", "< MAPA", 26, 96, 128, 36, () => owner.CycleMap(-1));
-            map = Label(modal.transform, "Map", "", 20, 166, 96, 690, 36);
-            Button(modal.transform, "NextMap", "MAPA >", 966, 96, 128, 36, () => owner.CycleMap(1));
-            Button(modal.transform, "Classic", "DESAFIOS ORIGINAIS", 26, 148, 202, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Classic));
-            Button(modal.transform, "Utilities", "UTILITÁRIOS", 242, 148, 202, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Utilities));
-            Button(modal.transform, "Movement", "MOVIMENTO", 458, 148, 202, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Movement));
-            Button(modal.transform, "Retakes", "RETAKE / CLUTCH", 674, 148, 202, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Retakes));
-            Button(modal.transform, "Spray", "SPRAY", 890, 148, 204, 40, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Spray));
+            AddOutline(modal, new Color(0.24f, 0.42f, 0.58f, 0.9f));
 
-            classicPage = Panel(modal.transform, "ClassicPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
-            Label(classicPage.transform, "Help", "Desafios originais e torre com escada no mapa ARENA DE TREINO.\nF6 troca desafio; F7 troca dificuldade; F8 recupera o jogador e reinicia.\nA média exibida é tempo observado até acertar o alvo, não latência de hardware.", 19, 20, 16, 1028, 100);
-            Button(classicPage.transform, "Reflex", "REFLEXO · 30 s", 20, 146, 324, 44, () => owner.StartClassic(TrainingChallengeType.Reflex30s, Difficulty()));
-            Button(classicPage.transform, "Precision", "PRECISÃO · 30 s", 372, 146, 324, 44, () => owner.StartClassic(TrainingChallengeType.PrecisionSmall, Difficulty()));
-            Button(classicPage.transform, "Course", "CIRCUITO ORIGINAL", 724, 146, 324, 44, () => owner.StartClassic(TrainingChallengeType.MovementCourse, Difficulty()));
-            Button(classicPage.transform, "Difficulty", "ALTERAR DIFICULDADE", 20, 216, 324, 44, () =>
+            GameObject header = MakePanel(modal.transform, "Header", 0f, 0f, 1120f, 74f, HeaderBg);
+            ((RectTransform)header.transform).anchoredPosition = new Vector2(0f, 0f);
+            MakeLabel(modal.transform, "Title", "PRÁTICA OFFLINE", 28, FontStyle.Bold, 26f, 14f, 620f, 36f, TextMain);
+            MakeLabel(modal.transform, "Subtitle", "Treinos locais, sem rede, sem ranking e sem alterar a física/armas da partida.", 15, FontStyle.Normal, 26f, 46f, 760f, 24f, TextMuted);
+            closeSelection = MakeButton(modal.transform, "Close", "VOLTAR AO MUNDO  [F9]", 844f, 18f, 250f, 40f, () => owner.SetPanelOpen(false), ButtonBgAlt).gameObject;
+            StyleButtonLabel(closeSelection.GetComponent<Button>(), 15, FontStyle.Bold);
+
+            MakeLabel(modal.transform, "Safety", "Atalhos: F6 modo  •  F7 dificuldade/ajuste  •  F8 reiniciar/recuperar  •  F9 abrir/fechar painel", 14, FontStyle.Normal, 26f, 84f, 1068f, 22f, TextMuted);
+
+            // Map row
+            GameObject mapRow = MakePanel(modal.transform, "MapRow", 26f, 112f, 1068f, 54f, CardBg);
+            MakeButton(mapRow.transform, "PreviousMap", "< MAPA", 12f, 9f, 128f, 36f, () => owner.CycleMap(-1), ButtonBgAlt);
+            map = MakeLabel(mapRow.transform, "Map", string.Empty, 22, FontStyle.Bold, 156f, 10f, 756f, 34f, TextMain);
+            map.alignment = TextAnchor.MiddleCenter;
+            MakeButton(mapRow.transform, "NextMap", "MAPA >", 928f, 9f, 128f, 36f, () => owner.CycleMap(1), ButtonBgAlt);
+
+            // Workspace tabs
+            MakeButton(modal.transform, "ClassicTab", "DESAFIOS ORIGINAIS", 26f, 176f, 196f, 42f, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Classic), ButtonBg);
+            MakeButton(modal.transform, "UtilitiesTab", "UTILITÁRIOS", 232f, 176f, 160f, 42f, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Utilities), ButtonBg);
+            MakeButton(modal.transform, "MovementTab", "MOVIMENTO", 402f, 176f, 160f, 42f, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Movement), ButtonBg);
+            MakeButton(modal.transform, "RetakesTab", "RETAKE / CLUTCH", 572f, 176f, 190f, 42f, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Retakes), ButtonBg);
+            MakeButton(modal.transform, "SprayTab", "SPRAY", 772f, 176f, 120f, 42f, () => owner.ChooseWorkspace(PracticeTrainingWorkspace.Spray), ButtonBg);
+            modeHint = MakeLabel(modal.transform, "ModeHint", string.Empty, 14, FontStyle.Normal, 902f, 182f, 190f, 30f, TextMuted);
+            modeHint.alignment = TextAnchor.MiddleRight;
+
+            BuildClassicPage();
+            BuildUtilityPage();
+            BuildMovementPage();
+            BuildRetakesPage();
+            BuildSprayPage();
+
+            // Footer
+            GameObject footer = MakePanel(modal.transform, "Footer", 26f, 548f, 1068f, 96f, CardBgAlt);
+            notice = MakeLabel(footer.transform, "Notice", string.Empty, 16, FontStyle.Normal, 16f, 10f, 790f, 76f, TextMain);
+            notice.horizontalOverflow = HorizontalWrapMode.Wrap;
+            notice.verticalOverflow = VerticalWrapMode.Truncate;
+            MakeButton(footer.transform, "Restart", "REINICIAR / RECUPERAR", 822f, 24f, 230f, 48f, () => owner.RunInWorld(owner.Restart), new Color(0.24f, 0.40f, 0.30f, 1f));
+        }
+
+        private void BuildClassicPage()
+        {
+            classicPage = MakePanel(modal.transform, "ClassicPage", 26f, 228f, 1068f, 306f, CardBg);
+            MakeSection(classicPage.transform, "Desafios originais", "Arena clássica com alvos e circuito. A média exibida é o tempo observado até acertar o alvo, não latência de hardware.");
+            MakeLabel(classicPage.transform, "ClassicTip", "Dica: use F6 para alternar desafio, F7 para dificuldade e F8 para reiniciar rapidamente.", 15, FontStyle.Normal, 20f, 72f, 1028f, 26f, TextMuted);
+
+            MakeButton(classicPage.transform, "Reflex", "REFLEXO  •  30 s", 20f, 132f, 322f, 52f, () => owner.StartClassic(TrainingChallengeType.Reflex30s, Difficulty()), ButtonBg);
+            MakeButton(classicPage.transform, "Precision", "PRECISÃO  •  30 s", 372f, 132f, 322f, 52f, () => owner.StartClassic(TrainingChallengeType.PrecisionSmall, Difficulty()), ButtonBg);
+            MakeButton(classicPage.transform, "Course", "CIRCUITO ORIGINAL", 724f, 132f, 322f, 52f, () => owner.StartClassic(TrainingChallengeType.MovementCourse, Difficulty()), ButtonBg);
+            MakeButton(classicPage.transform, "Difficulty", "ALTERAR DIFICULDADE  [F7]", 20f, 210f, 322f, 46f, () =>
             {
-                var arena = owner.Game.ClassicPractice;
+                TrainingArenaController arena = owner.Game.ClassicPractice;
                 owner.StartClassic(arena != null ? arena.ActiveChallenge : TrainingChallengeType.Reflex30s, (Difficulty() + 1) % 3);
-            });
+            }, ButtonBgAlt);
+            MakeLabel(classicPage.transform, "ClassicFooter", "Os desafios originais ficam disponíveis no mapa ARENA DE TREINO.", 15, FontStyle.Normal, 372f, 224f, 674f, 28f, TextMuted);
+        }
 
-            utilityPage = Panel(modal.transform, "UtilityPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
-            Label(utilityPage.transform, "Help", "1. Mire no mundo e marque um alvo.  2. Lance de uma posição apoiada.\n3. Após a detonação, salve e repita. Azul = observado; dourado = gravação anterior.\nObjetivo: detonar a até 2,5 m do ponto. Não é uma medida de cobertura, dano ou cegueira.", 16, 18, 10, 1030, 72);
-            var typeButton = Button(utilityPage.transform, "Type", "", 18, 92, 240, 36, () => owner.Utilities.CycleType());
-            kind = typeButton.GetComponentInChildren<UnityEngine.UI.Text>();
-            var intensityButton = Button(utilityPage.transform, "Intensity", "", 274, 92, 240, 36, () => owner.Utilities.CycleIntensity());
-            strength = intensityButton.GetComponentInChildren<UnityEngine.UI.Text>();
-            Button(utilityPage.transform, "MarkTarget", "MARCAR ALVO / FECHAR", 530, 92, 250, 36, () => owner.RunInWorld(() => owner.Utilities.MarkTarget()));
-            Button(utilityPage.transform, "Throw", "LANÇAR / FECHAR", 796, 92, 254, 36, () => owner.RunInWorld(() => owner.Utilities.ThrowSelected()));
-            saveName = Input(utilityPage.transform, "SaveName", 18, 144, 284, 36);
-            saveButton = Button(utilityPage.transform, "Save", "SALVAR ÚLTIMO", 316, 144, 230, 36, () => owner.Utilities.SaveLast(saveName.text));
-            Button(utilityPage.transform, "SelectSaved", "PRÓXIMO SALVO", 560, 144, 230, 36, () => owner.Utilities.NextSaved());
-            Button(utilityPage.transform, "DeleteSaved", "REMOVER SALVO", 804, 144, 246, 36, () => owner.Utilities.DeleteSelected());
-            saved = Label(utilityPage.transform, "Selected", "", 16, 18, 188, 750, 28);
-            Button(utilityPage.transform, "Replay", "REPETIR REAL / FECHAR", 796, 190, 254, 36, () => owner.RunInWorld(() => owner.Utilities.ReplaySelected()));
-            utilityStatus = Label(utilityPage.transform, "Result", "", 16, 18, 224, 1030, 42);
-            utilityComparison = Label(utilityPage.transform, "Comparison", "", 14, 18, 267, 1030, 45);
+        private void BuildUtilityPage()
+        {
+            utilityPage = MakePanel(modal.transform, "UtilityPage", 26f, 228f, 1068f, 306f, CardBg);
+            MakeSection(utilityPage.transform, "Utilitários", "Marque um alvo no mundo, lance de uma posição apoiada e compare a detonação com o ponto desejado.");
 
-            movementPage = Panel(modal.transform, "MovementPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
-            Label(movementPage.transform, "Help", "Monte um percurso no próprio mapa: marque o INÍCIO aqui, caminhe e marque QUINA e CHEGADA.\nCounter-strafe usa só o início; canto exige os três pontos (visão para a saída ≤ 20° e freada na chegada).\nVelocidade usa início/chegada. Métricas reais de movimento; abrir menus cancela a tentativa, sem resultado.", 16, 18, 10, 1030, 78);
-            var drillButton = Button(movementPage.transform, "Drill", "", 18, 102, 356, 40, () => owner.Movement.CycleDrill());
-            drill = drillButton.GetComponentInChildren<UnityEngine.UI.Text>();
-            Button(movementPage.transform, "StartMarker", "INÍCIO AQUI", 390, 102, 210, 40, () => owner.Movement.Mark(0));
-            Button(movementPage.transform, "CornerMarker", "QUINA AQUI", 616, 102, 210, 40, () => owner.Movement.Mark(1));
-            Button(movementPage.transform, "EndMarker", "CHEGADA AQUI", 842, 102, 208, 40, () => owner.Movement.Mark(2));
-            points = Label(movementPage.transform, "Markers", "", 16, 18, 153, 400, 28);
-            mirageRoute = Button(movementPage.transform, "MirageBApps", "B APPS · MIRAGE", 430, 155, 278, 44, () => owner.Movement.LoadMirageApartmentsRoute());
-            Button(movementPage.transform, "BeginAttempt", "INICIAR / FECHAR", 738, 155, 312, 44, () => owner.StartMovementAttempt());
-            movementStatus = Label(movementPage.transform, "Metrics", "", 17, 18, 213, 1030, 50);
-            movementComparison = Label(movementPage.transform, "Comparison", "", 14, 18, 267, 1030, 45);
+            Button typeButton = MakeButton(utilityPage.transform, "Type", string.Empty, 20f, 84f, 240f, 38f, () => owner.Utilities.CycleType(), ButtonBg);
+            kind = typeButton.GetComponentInChildren<Text>();
+            StyleButtonLabel(typeButton, 15, FontStyle.Bold);
 
-            sprayPage = Panel(modal.transform, "SprayPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
-            Label(sprayPage.transform, "Help", "Compare duas séries de 10 disparos da mesma arma de projétil único. O desvio é medido em relação ao primeiro disparo, não ao alvo.", 18, 18, 15, 1030, 70);
-            Button(sprayPage.transform, "StartSpray", "INICIAR / FECHAR", 18, 100, 340, 44, owner.StartSprayAttempt);
-            sprayProgress = Label(sprayPage.transform, "Progress", "", 16, 380, 101, 666, 40);
-            sprayComparison = Label(sprayPage.transform, "Comparison", "", 18, 18, 170, 1030, 90);
+            Button intensityButton = MakeButton(utilityPage.transform, "Intensity", string.Empty, 274f, 84f, 240f, 38f, () => owner.Utilities.CycleIntensity(), ButtonBg);
+            strength = intensityButton.GetComponentInChildren<Text>();
+            StyleButtonLabel(intensityButton, 15, FontStyle.Bold);
 
-            retakesPage = Panel(modal.transform, "RetakesPage", 26, 206, 1068, 316, new Color(.075f, .1f, .14f));
-            Label(retakesPage.transform, "Help", "Retake pós-plant: você + aliado CT contra os T escondidos no bombsite, C4 plantada.\nDesarme com E (ou X). F7 troca a dificuldade; F8/F10 repetem na hora. Placar da sessão no aviso.", 16, 18, 10, 1030, 72);
-            Button(retakesPage.transform, "StartRetake", "INICIAR RETAKE / FECHAR", 18, 102, 340, 44, () => {
+            MakeButton(utilityPage.transform, "MarkTarget", "MARCAR ALVO / FECHAR", 530f, 84f, 250f, 38f, () => owner.RunInWorld(() => owner.Utilities.MarkTarget()), ButtonBgAlt);
+            MakeButton(utilityPage.transform, "Throw", "LANÇAR / FECHAR", 796f, 84f, 252f, 38f, () => owner.RunInWorld(() => owner.Utilities.ThrowSelected()), new Color(0.24f, 0.40f, 0.30f, 1f));
+
+            saveName = MakeInput(utilityPage.transform, "SaveName", 20f, 136f, 280f, 38f, "Nome do lançamento (opcional)");
+            saveButton = MakeButton(utilityPage.transform, "Save", "SALVAR ÚLTIMO", 314f, 136f, 150f, 38f, () => owner.Utilities.SaveLast(saveName.text), ButtonBgAlt);
+            MakeButton(utilityPage.transform, "SelectSaved", "PRÓXIMO SALVO", 478f, 136f, 150f, 38f, () => owner.Utilities.NextSaved(), ButtonBgAlt);
+            MakeButton(utilityPage.transform, "DeleteSaved", "REMOVER SALVO", 642f, 136f, 150f, 38f, () => owner.Utilities.DeleteSelected(), new Color(0.42f, 0.22f, 0.24f, 1f));
+            MakeButton(utilityPage.transform, "Replay", "REPETIR REAL / FECHAR", 806f, 136f, 242f, 38f, () => owner.RunInWorld(() => owner.Utilities.ReplaySelected()), ButtonBgAlt);
+
+            saved = MakeLabel(utilityPage.transform, "Selected", string.Empty, 15, FontStyle.Normal, 20f, 184f, 1028f, 24f, TextMuted);
+            utilityStatus = MakeLabel(utilityPage.transform, "Result", string.Empty, 17, FontStyle.Normal, 20f, 216f, 1028f, 42f, TextMain);
+            utilityComparison = MakeLabel(utilityPage.transform, "Comparison", string.Empty, 14, FontStyle.Normal, 20f, 262f, 1028f, 34f, TextMuted);
+            MakeLabel(utilityPage.transform, "UtilityHint", "Azul = tentativa observada. Dourado = gravação anterior. Objetivo: detonar até 2,5 m do ponto.", 14, FontStyle.Normal, 20f, 286f, 1028f, 18f, TextMuted);
+        }
+
+        private void BuildMovementPage()
+        {
+            movementPage = MakePanel(modal.transform, "MovementPage", 26f, 228f, 1068f, 306f, CardBg);
+            MakeSection(movementPage.transform, "Movimento", "Monte um percurso no mapa e registre métricas reais de deslocamento, parada e entrada de canto.");
+
+            Button drillButton = MakeButton(movementPage.transform, "Drill", string.Empty, 20f, 84f, 340f, 42f, () => owner.Movement.CycleDrill(), ButtonBg);
+            drill = drillButton.GetComponentInChildren<Text>();
+            StyleButtonLabel(drillButton, 15, FontStyle.Bold);
+
+            MakeButton(movementPage.transform, "StartMarker", "MARCAR INÍCIO", 376f, 84f, 210f, 42f, () => owner.Movement.Mark(0), ButtonBgAlt);
+            MakeButton(movementPage.transform, "CornerMarker", "MARCAR QUINA", 600f, 84f, 210f, 42f, () => owner.Movement.Mark(1), ButtonBgAlt);
+            MakeButton(movementPage.transform, "EndMarker", "MARCAR CHEGADA", 824f, 84f, 224f, 42f, () => owner.Movement.Mark(2), ButtonBgAlt);
+
+            points = MakeLabel(movementPage.transform, "Markers", string.Empty, 15, FontStyle.Normal, 20f, 140f, 500f, 24f, TextMuted);
+            mirageRoute = MakeButton(movementPage.transform, "MirageBApps", "CARREGAR ROTA B APPS (MIRAGE)", 530f, 132f, 296f, 44f, () => owner.Movement.LoadMirageApartmentsRoute(), ButtonBgAlt);
+            MakeButton(movementPage.transform, "BeginAttempt", "INICIAR / FECHAR", 842f, 132f, 206f, 44f, () => owner.StartMovementAttempt(), new Color(0.24f, 0.40f, 0.30f, 1f));
+
+            movementStatus = MakeLabel(movementPage.transform, "Metrics", string.Empty, 17, FontStyle.Normal, 20f, 196f, 1028f, 52f, TextMain);
+            movementComparison = MakeLabel(movementPage.transform, "Comparison", string.Empty, 14, FontStyle.Normal, 20f, 252f, 1028f, 42f, TextMuted);
+        }
+
+        private void BuildRetakesPage()
+        {
+            retakesPage = MakePanel(modal.transform, "RetakesPage", 26f, 228f, 1068f, 306f, CardBg);
+            MakeSection(retakesPage.transform, "Retake / Clutch", "Cenário pós-plant com C4 plantada. Você e um aliado CT enfrentam Ts escondidos no bombsite.");
+
+            MakeButton(retakesPage.transform, "StartRetake", "INICIAR RETAKE / FECHAR", 20f, 84f, 320f, 44f, () =>
+            {
                 owner.Game.SetRetakeSettings(RetakeSettings.ForDifficulty(owner.Game.CurrentRetakeSettings.difficulty));
                 owner.RetryRetake();
-            });
-            Button(retakesPage.transform, "CycleDifficulty", "ALTERAR DIFICULDADE", 372, 102, 340, 44, () => owner.CycleRetakeDifficulty());
-            Button(retakesPage.transform, "StopRetake", "ENCERRAR RETAKE", 726, 102, 324, 44, () => owner.StopRetakes());
+            }, new Color(0.24f, 0.40f, 0.30f, 1f));
+            MakeButton(retakesPage.transform, "CycleDifficulty", "ALTERAR DIFICULDADE", 356f, 84f, 320f, 44f, () => owner.CycleRetakeDifficulty(), ButtonBgAlt);
+            MakeButton(retakesPage.transform, "StopRetake", "ENCERRAR RETAKE", 692f, 84f, 356f, 44f, () => owner.StopRetakes(), new Color(0.42f, 0.22f, 0.24f, 1f));
 
-            clutch = Label(retakesPage.transform, "Clutch", "", 18, 18, 158, 1030, 38);
-            Button(retakesPage.transform, "Count", "INIMIGOS", 18, 206, 180, 40, () => count = count % 5 + 1);
-            Button(retakesPage.transform, "Site", "SITE", 210, 206, 120, 40, () => siteB = !siteB);
-            Button(retakesPage.transform, "Posts", "POSIÇÕES", 342, 206, 180, 40, () => formation = (formation + 1) % 4);
-            Button(retakesPage.transform, "Rifle", "EQUIPAMENTO", 534, 206, 210, 40, () => alternate = !alternate);
-            Button(retakesPage.transform, "Kit", "KIT", 756, 206, 130, 40, () => kit = !kit);
-            Button(retakesPage.transform, "Solo", "JOGAR CLUTCH SOLO", 18, 258, 340, 44, () => {
-                var s = owner.Game.CurrentRetakeSettings;
+            clutch = MakeLabel(retakesPage.transform, "Clutch", string.Empty, 18, FontStyle.Bold, 20f, 146f, 1028f, 30f, TextMain);
+            MakeLabel(retakesPage.transform, "ClutchHint", "Configure um clutch rápido e inicie sem sair do fluxo de treino.", 14, FontStyle.Normal, 20f, 176f, 1028f, 22f, TextMuted);
+
+            MakeButton(retakesPage.transform, "Count", "INIMIGOS", 20f, 214f, 170f, 40f, () => count = count % 5 + 1, ButtonBgAlt);
+            MakeButton(retakesPage.transform, "Site", "SITE", 204f, 214f, 120f, 40f, () => siteB = !siteB, ButtonBgAlt);
+            MakeButton(retakesPage.transform, "Posts", "POSIÇÕES", 338f, 214f, 170f, 40f, () => formation = (formation + 1) % 4, ButtonBgAlt);
+            MakeButton(retakesPage.transform, "Rifle", "EQUIPAMENTO", 522f, 214f, 180f, 40f, () => alternate = !alternate, ButtonBgAlt);
+            MakeButton(retakesPage.transform, "Kit", "KIT", 716f, 214f, 120f, 40f, () => kit = !kit, ButtonBgAlt);
+            MakeButton(retakesPage.transform, "Solo", "JOGAR CLUTCH SOLO", 850f, 214f, 198f, 40f, () =>
+            {
+                RetakeSettings s = owner.Game.CurrentRetakeSettings;
                 s.alliedBot = false;
                 s.site = siteB ? "B" : "A";
                 s.enemyCount = count;
@@ -142,131 +251,229 @@ namespace CS2Prototype.UI
                 s.hasKit = kit;
                 owner.Game.SetRetakeSettings(s);
                 owner.RetryRetake();
-            });
+            }, ButtonBg);
 
-            notice = Label(modal.transform, "Notice", "", 16, 26, 538, 790, 84);
-            Button(modal.transform, "Restart", "REINICIAR / RECUPERAR", 836, 551, 258, 48, () => owner.RunInWorld(owner.Restart));
-            Show(false, false);
+            MakeLabel(retakesPage.transform, "RetakeFooter", "F7 troca dificuldade. F8/F10 repetem rapidamente. O placar da sessão aparece no aviso.", 14, FontStyle.Normal, 20f, 268f, 1028f, 24f, TextMuted);
         }
 
-        private int Difficulty() => owner.Game.ClassicPractice != null ? owner.Game.ClassicPractice.Difficulty : 1;
+        private void BuildSprayPage()
+        {
+            sprayPage = MakePanel(modal.transform, "SprayPage", 26f, 228f, 1068f, 306f, CardBg);
+            MakeSection(sprayPage.transform, "Controle de spray", "Compare duas séries de 10 disparos da mesma arma de projétil único. O desvio é medido em relação ao primeiro disparo.");
+            MakeButton(sprayPage.transform, "StartSpray", "INICIAR / FECHAR", 20f, 110f, 320f, 46f, owner.StartSprayAttempt, new Color(0.24f, 0.40f, 0.30f, 1f));
+            sprayProgress = MakeLabel(sprayPage.transform, "Progress", string.Empty, 17, FontStyle.Bold, 360f, 118f, 688f, 34f, Good);
+            sprayComparison = MakeLabel(sprayPage.transform, "Comparison", string.Empty, 17, FontStyle.Normal, 20f, 178f, 1028f, 96f, TextMain);
+            MakeLabel(sprayPage.transform, "SprayHint", "A sobreposição de spray no HUD mostra o padrão da arma durante o treino.", 14, FontStyle.Normal, 20f, 280f, 1028f, 20f, TextMuted);
+        }
+
+        private int Difficulty()
+        {
+            return owner.Game.ClassicPractice != null ? owner.Game.ClassicPractice.Difficulty : 1;
+        }
 
         public void Show(bool visible, bool open)
         {
             bool allowed = visible && owner != null && owner.Game != null && owner.Game.IsOfflinePractice;
-            if (canvas != null) canvas.enabled = allowed;
-            if (ownedEventSystem != null) ownedEventSystem.SetActive(allowed &&
-                (EventSystem.current == null || EventSystem.current.gameObject == ownedEventSystem));
-            if (launcher != null) launcher.SetActive(allowed && !open);
-            if (live != null) live.gameObject.SetActive(allowed && !open);
-            if (modal != null) modal.SetActive(allowed && open);
+            if (canvas != null)
+                canvas.enabled = allowed;
+            if (ownedEventSystem != null)
+            {
+                ownedEventSystem.SetActive(allowed && (EventSystem.current == null || EventSystem.current.gameObject == ownedEventSystem));
+            }
+            if (launcher != null)
+                launcher.SetActive(allowed && !open);
+            if (live != null)
+                live.gameObject.SetActive(allowed && !open);
+            if (modal != null)
+                modal.SetActive(allowed && open);
+
             if (allowed && open && !wasOpen && EventSystem.current != null)
                 EventSystem.current.SetSelectedGameObject(closeSelection);
             else if ((!allowed || !open) && wasOpen && EventSystem.current != null &&
                 EventSystem.current.currentSelectedGameObject != null &&
                 EventSystem.current.currentSelectedGameObject.transform.IsChildOf(transform))
                 EventSystem.current.SetSelectedGameObject(null);
+
             wasOpen = allowed && open;
         }
 
         public void Refresh(string message, bool dead)
         {
-            if (owner == null || owner.Game == null || !owner.Game.IsOfflinePractice || Time.unscaledTime < nextRefresh) return;
-            nextRefresh = Time.unscaledTime + .12f;
+            if (owner == null || owner.Game == null || !owner.Game.IsOfflinePractice || Time.unscaledTime < nextRefresh)
+                return;
+
+            nextRefresh = Time.unscaledTime + 0.12f;
             Rect safe = Screen.safeArea;
-            var layout = PracticeViewport.Fit(Screen.width, Screen.height, safe.x, safe.y,
-                safe.width, safe.height, canvas.scaleFactor);
-            var modalRect = (RectTransform)modal.transform;
+            PracticeViewport layout = PracticeViewport.Fit(Screen.width, Screen.height, safe.x, safe.y, safe.width, safe.height, canvas.scaleFactor);
+
+            RectTransform modalRect = (RectTransform)modal.transform;
             modalRect.anchoredPosition = new Vector2(layout.CenterX, layout.CenterY);
             modalRect.localScale = Vector3.one * layout.ModalScale;
-            ((RectTransform)launcher.transform).anchoredPosition = new Vector2(-22 - layout.Right, -146 - layout.Top);
-            live.rectTransform.anchoredPosition = new Vector2(-22 - layout.Right, -196 - layout.Top);
-            map.text = "MAPA · " + (owner.Game.ActiveMap != null ? owner.Game.ActiveMap.displayName : "indisponível");
-            notice.text = message;
-            clutch.text = $"CLUTCH  1 × {count}    ·    Site {(siteB ? "B" : "A")}    ·    Formação {formation + 1}    ·    {(alternate ? "AK-47" : "M4A4")}    ·    {(kit ? "Com kit" : "Sem kit")}";
+            ((RectTransform)launcher.transform).anchoredPosition = new Vector2(-22f - layout.Right, -146f - layout.Top);
+            live.rectTransform.anchoredPosition = new Vector2(-22f - layout.Right, -198f - layout.Top);
+
+            map.text = "MAPA  •  " + (owner.Game.ActiveMap != null ? owner.Game.ActiveMap.displayName : "indisponível");
+            notice.text = string.IsNullOrEmpty(message) ? "Escolha um modo de treino e use os botões para começar." : message;
+            modeHint.text = owner.Workspace.ToString().ToUpperInvariant();
+
+            clutch.text = $"Clutch  1 x {count}    •    Site {(siteB ? "B" : "A")}    •    Formação {formation + 1}    •    {(alternate ? "AK-47" : "M4A4")}    •    {(kit ? "Com kit" : "Sem kit")}";
+
             classicPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Classic);
             utilityPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Utilities);
             movementPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Movement);
-            mirageRoute.interactable = owner.ActionsAllowed && owner.Game.ActiveMap?.mapId == "mirage";
-            if (retakesPage != null) retakesPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Retakes);
+            retakesPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Retakes);
             sprayPage.SetActive(owner.Workspace == PracticeTrainingWorkspace.Spray);
+
+            if (mirageRoute != null)
+                mirageRoute.interactable = owner.ActionsAllowed && owner.Game.ActiveMap != null && owner.Game.ActiveMap.mapId == "mirage";
+
             if (owner.Workspace == PracticeTrainingWorkspace.Spray)
             {
                 sprayProgress.text = PracticeSprayObserver.Live;
-                sprayComparison.text = PracticeSprayObserver.Summary;
+                sprayComparison.text = string.IsNullOrEmpty(PracticeSprayObserver.Summary)
+                    ? "Nenhuma série registrada ainda. Inicie, atire 10 disparos e repita para comparar."
+                    : PracticeSprayObserver.Summary;
             }
-            if (owner.Workspace == PracticeTrainingWorkspace.Movement) movementComparison.text = owner.Movement.Comparison;
-            if (owner.Workspace == PracticeTrainingWorkspace.Utilities) utilityComparison.text = owner.Utilities.Comparison;
-            var u = owner.Utilities;
-            kind.text = "TIPO: " + u.SelectedType;
-            strength.text = "FORÇA: " + new[] { "CURTA", "MÉDIA", "LONGA" }[u.Intensity];
-            utilityStatus.text = u.Status;
-            saved.text = $"SALVOS {u.SavedCount}/24 · {u.SavedLabel}";
-            saveButton.interactable = owner.ActionsAllowed && u.HasCompletedThrow;
-            var m = owner.Movement;
-            string drillName = m.Drill == MovementTrainingDrill.CounterStrafe ? "COUNTER-STRAFE" :
-                m.Drill == MovementTrainingDrill.CornerEntry ? "ENTRADA DE CANTO" : "VELOCIDADE / PERCURSO";
+
+            if (owner.Workspace == PracticeTrainingWorkspace.Movement)
+                movementComparison.text = string.IsNullOrEmpty(owner.Movement.Comparison) ? "Sem comparação anterior ainda." : owner.Movement.Comparison;
+
+            if (owner.Workspace == PracticeTrainingWorkspace.Utilities)
+                utilityComparison.text = string.IsNullOrEmpty(owner.Utilities.Comparison) ? "Sem comparação anterior ainda." : owner.Utilities.Comparison;
+
+            kind.text = "TIPO: " + owner.Utilities.SelectedType;
+            strength.text = "FORÇA: " + new[] { "CURTA", "MÉDIA", "LONGA" }[Mathf.Clamp(owner.Utilities.Intensity, 0, 2)];
+            utilityStatus.text = owner.Utilities.Status;
+            saved.text = $"Salvos: {owner.Utilities.SavedCount}/24  •  Selecionado: {owner.Utilities.SavedLabel}";
+            saveButton.interactable = owner.ActionsAllowed && owner.Utilities.HasCompletedThrow;
+
+            string drillName = owner.Movement.Drill == MovementTrainingDrill.CounterStrafe ? "COUNTER-STRAFE" :
+                owner.Movement.Drill == MovementTrainingDrill.CornerEntry ? "ENTRADA DE CANTO" : "VELOCIDADE / PERCURSO";
             drill.text = "EXERCÍCIO: " + drillName;
-            points.text = $"INÍCIO: {(m.HasStart ? "SIM" : "NÃO")} · QUINA: {(m.HasCorner ? "SIM" : "NÃO")} · CHEGADA: {(m.HasFinish ? "SIM" : "NÃO")}";
-            var metrics = m.Metrics;
-            movementStatus.text = m.Status + $"\n{metrics.Elapsed:F2}s · {metrics.Distance:F2} m · pico {metrics.PeakSpeed:F2} m/s";
-            live.text = dead ? "TREINO · VOCÊ MORREU\nF8 / REINICIAR para recuperar" :
-                owner.Workspace == PracticeTrainingWorkspace.Spray ? "SPRAY · " + PracticeSprayObserver.Live :
-                owner.Workspace == PracticeTrainingWorkspace.Utilities ? "UTILITÁRIOS · " + u.Status :
-                owner.Workspace == PracticeTrainingWorkspace.Movement ? drillName + "\n" + m.Status :
-                "PRÁTICA OFFLINE\nF6 modo · F7 dificuldade · F8 reiniciar\nF9 controles / mapas / dois treinos";
+            points.text = $"Início: {(owner.Movement.HasStart ? "pronto" : "faltando")}  •  Quina: {(owner.Movement.HasCorner ? "pronto" : "faltando")}  •  Chegada: {(owner.Movement.HasFinish ? "pronto" : "faltando")}";
+
+            movementStatus.text = owner.Movement.Status + $"\nTempo: {owner.Movement.Metrics.Elapsed:F2}s  •  Distância: {owner.Movement.Metrics.Distance:F2} m  •  Pico: {owner.Movement.Metrics.PeakSpeed:F2} m/s";
+
+            if (dead)
+            {
+                live.text = "TREINO\nVocê morreu.\nUse F8 ou REINICIAR para voltar.";
+            }
+            else if (owner.Workspace == PracticeTrainingWorkspace.Spray)
+            {
+                live.text = "SPRAY\n" + PracticeSprayObserver.Live;
+            }
+            else if (owner.Workspace == PracticeTrainingWorkspace.Utilities)
+            {
+                live.text = "UTILITÁRIOS\n" + owner.Utilities.Status;
+            }
+            else if (owner.Workspace == PracticeTrainingWorkspace.Movement)
+            {
+                live.text = drillName + "\n" + owner.Movement.Status;
+            }
+            else
+            {
+                live.text = "PRÁTICA OFFLINE\nF6 modo  •  F7 dificuldade\nF8 reiniciar  •  F9 painel";
+            }
         }
 
-        private GameObject Panel(Transform parent, string name, float x, float y, float width, float height, Color color)
+        private void MakeSection(Transform parent, string title, string description)
         {
-            var node = new GameObject(name, typeof(RectTransform), typeof(UnityEngine.UI.Image));
-            Place(node, parent, x, y, width, height);
-            node.GetComponent<UnityEngine.UI.Image>().color = color;
+            MakeLabel(parent, "SectionTitle", title.ToUpperInvariant(), 18, FontStyle.Bold, 20f, 14f, 700f, 28f, Accent);
+            MakeLabel(parent, "SectionDesc", description, 15, FontStyle.Normal, 20f, 42f, 1028f, 28f, TextMuted);
+        }
+
+        private GameObject MakePanel(Transform parent, string name, float x, float y, float width, float height, Color color)
+        {
+            var node = new GameObject(name, typeof(RectTransform), typeof(Image));
+            node.transform.SetParent(parent, false);
+            RectTransform rect = (RectTransform)node.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(width, height);
+            node.GetComponent<Image>().color = color;
             return node;
         }
 
-        private UnityEngine.UI.Text Label(Transform parent, string name, string text, int size, float x, float y, float width, float height)
+        private static void AddOutline(GameObject node, Color color)
         {
-            var node = new GameObject(name, typeof(RectTransform), typeof(UnityEngine.UI.Text));
-            Place(node, parent, x, y, width, height);
-            var label = node.GetComponent<UnityEngine.UI.Text>();
-            label.font = font; label.fontSize = size; label.text = text;
-            label.color = new Color(.9f, .94f, 1f); label.raycastTarget = false; label.supportRichText = false;
+            Outline outline = node.AddComponent<Outline>();
+            outline.effectColor = color;
+            outline.effectDistance = new Vector2(1f, -1f);
+        }
+
+        private Text MakeLabel(Transform parent, string name, string text, int size, FontStyle style, float x, float y, float width, float height, Color color)
+        {
+            var node = new GameObject(name, typeof(RectTransform), typeof(Text));
+            node.transform.SetParent(parent, false);
+            RectTransform rect = (RectTransform)node.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(width, height);
+
+            Text label = node.GetComponent<Text>();
+            label.font = font;
+            label.fontSize = size;
+            label.fontStyle = style;
+            label.text = text;
+            label.color = color;
             label.alignment = TextAnchor.UpperLeft;
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            label.verticalOverflow = VerticalWrapMode.Overflow;
+            label.supportRichText = false;
+            label.raycastTarget = false;
             return label;
         }
 
-        private UnityEngine.UI.Button Button(Transform parent, string name, string text, float x, float y, float width, float height, Action action)
+        private Button MakeButton(Transform parent, string name, string text, float x, float y, float width, float height, Action action, Color color)
         {
-            var node = Panel(parent, name, x, y, width, height, new Color(.16f, .24f, .32f));
-            var button = node.AddComponent<UnityEngine.UI.Button>();
-            button.targetGraphic = node.GetComponent<UnityEngine.UI.Image>();
-            button.onClick.AddListener(() => { if (owner != null && owner.ActionsAllowed) action(); });
-            var label = Label(node.transform, "Label", text, 15, 5, 2, width - 10, height - 4);
+            GameObject node = MakePanel(parent, name, x, y, width, height, color);
+            Button button = node.AddComponent<Button>();
+            button.targetGraphic = node.GetComponent<Image>();
+            button.onClick.AddListener(() =>
+            {
+                if (owner != null && owner.ActionsAllowed)
+                    action();
+            });
+
+            Text label = MakeLabel(node.transform, "Label", text, 14, FontStyle.Bold, 8f, 4f, width - 16f, height - 8f, TextMain);
             label.alignment = TextAnchor.MiddleCenter;
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            label.verticalOverflow = VerticalWrapMode.Truncate;
             return button;
         }
 
-        private UnityEngine.UI.InputField Input(Transform parent, string name, float x, float y, float width, float height)
+        private static void StyleButtonLabel(Button button, int size, FontStyle style)
         {
-            var node = Panel(parent, name, x, y, width, height, new Color(.035f, .055f, .08f));
-            var field = node.AddComponent<UnityEngine.UI.InputField>();
-            field.textComponent = Label(node.transform, "Text", "", 16, 8, 2, width - 16, height - 4);
-            field.textComponent.alignment = TextAnchor.MiddleLeft;
-            field.placeholder = Label(node.transform, "Placeholder", "Nome do lançamento (opcional)", 14, 8, 2, width - 16, height - 4);
-            field.characterLimit = 48;
-            field.lineType = UnityEngine.UI.InputField.LineType.SingleLine;
-            field.targetGraphic = node.GetComponent<UnityEngine.UI.Image>();
-            return field;
+            if (button == null)
+                return;
+            Text label = button.GetComponentInChildren<Text>();
+            if (label == null)
+                return;
+            label.fontSize = size;
+            label.fontStyle = style;
         }
 
-        private static void Place(GameObject node, Transform parent, float x, float y, float width, float height)
+        private InputField MakeInput(Transform parent, string name, float x, float y, float width, float height, string placeholder)
         {
-            node.transform.SetParent(parent, false);
-            var rect = (RectTransform)node.transform;
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0, 1);
-            rect.anchoredPosition = new Vector2(x, -y);
-            rect.sizeDelta = new Vector2(width, height);
+            GameObject node = MakePanel(parent, name, x, y, width, height, new Color(0.04f, 0.07f, 0.10f, 1f));
+            AddOutline(node, new Color(0.30f, 0.45f, 0.58f, 0.7f));
+
+            InputField field = node.AddComponent<InputField>();
+            Text text = MakeLabel(node.transform, "Text", string.Empty, 15, FontStyle.Normal, 10f, 6f, width - 20f, height - 12f, TextMain);
+            text.alignment = TextAnchor.MiddleLeft;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+
+            Text placeholderLabel = MakeLabel(node.transform, "Placeholder", placeholder, 14, FontStyle.Italic, 10f, 6f, width - 20f, height - 12f, new Color(0.62f, 0.70f, 0.78f, 0.75f));
+            placeholderLabel.alignment = TextAnchor.MiddleLeft;
+
+            field.textComponent = text;
+            field.placeholder = placeholderLabel;
+            field.characterLimit = 48;
+            field.lineType = InputField.LineType.SingleLine;
+            field.targetGraphic = node.GetComponent<Image>();
+            return field;
         }
     }
 }
+
+

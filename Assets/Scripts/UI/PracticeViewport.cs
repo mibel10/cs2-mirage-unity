@@ -1,44 +1,72 @@
-using System;
+﻿using System;
 
 namespace CS2Prototype.UI
 {
     /// <summary>Converts a pixel safe area into units of an already scaled overlay canvas.</summary>
     public readonly struct PracticeViewport
     {
-        public readonly float CenterX, CenterY, Right, Top, ModalScale;
+        public readonly float CenterX;
+        public readonly float CenterY;
+        public readonly float Right;
+        public readonly float Top;
+        public readonly float ModalScale;
 
         private PracticeViewport(float centerX, float centerY, float right, float top, float modalScale)
         {
-            CenterX = centerX; CenterY = centerY; Right = right; Top = top; ModalScale = modalScale;
+            CenterX = centerX;
+            CenterY = centerY;
+            Right = right;
+            Top = top;
+            ModalScale = modalScale;
         }
 
         public static PracticeViewport Fit(int screenWidth, int screenHeight, float safeX, float safeY,
             float safeWidth, float safeHeight, float canvasScale)
         {
-            float width = Math.Max(1, screenWidth), height = Math.Max(1, screenHeight);
-            if (!Finite(canvasScale) || canvasScale <= 0) canvasScale = 1;
-            float left = 0, bottom = 0, right = width, top = height;
-            if (Finite(safeX) && Finite(safeY) && Finite(safeWidth) && Finite(safeHeight))
+            float width = Math.Max(1, screenWidth);
+            float height = Math.Max(1, screenHeight);
+            if (!IsFinite(canvasScale) || canvasScale <= 0f)
+                canvasScale = 1f;
+
+            float left = 0f;
+            float bottom = 0f;
+            float right = width;
+            float top = height;
+
+            if (IsFinite(safeX) && IsFinite(safeY) && IsFinite(safeWidth) && IsFinite(safeHeight))
             {
-                float loX = Math.Max(0, safeX), loY = Math.Max(0, safeY);
-                float hiX = Math.Min(width, safeX + safeWidth), hiY = Math.Min(height, safeY + safeHeight);
-                if (hiX > loX && hiY > loY)
+                float safeLeft = Math.Max(0f, safeX);
+                float safeBottom = Math.Max(0f, safeY);
+                float safeRight = Math.Min(width, safeX + safeWidth);
+                float safeTop = Math.Min(height, safeY + safeHeight);
+                if (safeRight > safeLeft && safeTop > safeBottom)
                 {
-                    left = loX; bottom = loY; right = hiX; top = hiY;
+                    left = safeLeft;
+                    bottom = safeBottom;
+                    right = safeRight;
+                    top = safeTop;
                 }
             }
 
-            // CanvasScaler has already applied the reference resolution. Only shrink
-            // here when the resulting panel will not fit inside the safe area.
-            float availableW = (right - left) / canvasScale;
-            float availableH = (top - bottom) / canvasScale;
-            float margin = Math.Min(12, .06f * Math.Min(availableW, availableH));
-            float scale = Math.Min(1, Math.Min((availableW - 2 * margin) / 1120, (availableH - 2 * margin) / 654));
-            return new PracticeViewport(((left + right - width) / 2) / canvasScale,
-                ((bottom + top - height) / 2) / canvasScale, (width - right) / canvasScale,
-                (height - top) / canvasScale, scale);
+            // CanvasScaler already applied the reference resolution. Only shrink when the panel
+            // would not fit inside the safe area.
+            float availableWidth = (right - left) / canvasScale;
+            float availableHeight = (top - bottom) / canvasScale;
+            float margin = Math.Min(12f, 0.06f * Math.Min(availableWidth, availableHeight));
+            float scale = Math.Min(1f, Math.Min((availableWidth - 2f * margin) / 1120f, (availableHeight - 2f * margin) / 654f));
+            if (!IsFinite(scale) || scale <= 0f)
+                scale = 1f;
+
+            float centerX = ((left + right - width) * 0.5f) / canvasScale;
+            float centerY = ((bottom + top - height) * 0.5f) / canvasScale;
+            float rightInset = (width - right) / canvasScale;
+            float topInset = (height - top) / canvasScale;
+            return new PracticeViewport(centerX, centerY, rightInset, topInset, scale);
         }
 
-        private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
     }
 }

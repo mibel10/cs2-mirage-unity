@@ -1,6 +1,7 @@
 using System;
 using CS2Prototype.Core;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace CS2Prototype.UI
 {
@@ -15,8 +16,8 @@ namespace CS2Prototype.UI
             Font font = menu.chGapValueText != null ? menu.chGapValueText.font : null;
             int preset = -1;
             string[] names = { "CLÁSSICA", "DINÂMICA", "COMPACTA" };
-            UnityEngine.UI.Text presetLabel = null, outlineLabel = null, alphaLabel = null, rangeLabel = null;
-            UnityEngine.UI.Text radarNames = null, radarZoom = null;
+            Text presetLabel = null, outlineLabel = null, alphaLabel = null, rangeLabel = null;
+            Text radarNames = null, radarZoom = null;
 
             void RefreshExtras()
             {
@@ -33,8 +34,8 @@ namespace CS2Prototype.UI
                     alphaLabel.text = $"EQUIPE: {GameSettingsManager.TeamMarkerOpacity:P0}";
                 if (rangeLabel != null)
                     rangeLabel.text = $"ALCANCE: {GameSettingsManager.TeamMarkerRange:F0} m";
-                if (radarNames != null) radarNames.text = "NOMES: " + (GameSettingsManager.RadarCalloutsEnabled ? "SIM" : "NÃO");
-                if (radarZoom != null) radarZoom.text = $"RADAR: {GameSettingsManager.RadarZoom:0.0}×";
+                if (radarNames != null) radarNames.text = "NOMES RADAR: " + (GameSettingsManager.RadarCalloutsEnabled ? "SIM" : "NÃO");
+                if (radarZoom != null) radarZoom.text = $"ZOOM RADAR: {GameSettingsManager.RadarZoom:0.0}x";
                 MirageHudExtras.ApplyOutline(menu.previewChTop);
                 MirageHudExtras.ApplyOutline(menu.previewChBottom);
                 MirageHudExtras.ApplyOutline(menu.previewChLeft);
@@ -63,7 +64,7 @@ namespace CS2Prototype.UI
                 GameSettingsManager.CycleTeamMarkerRange();
                 RefreshExtras();
             });
-            UnityEngine.UI.Text netLabel = null;
+            Text netLabel = null;
             void RefreshNet() => netLabel.text = PlayerPrefs.GetInt(HUDController.NetPanelPreference, 0) == 0
                 ? "DIAGNÓSTICO DE REDE: NÃO" : "DIAGNÓSTICO DE REDE: SIM";
             netLabel = Button(panel, "MirageNetworkDiagnostics", font, new Vector2(955, -592), new Vector2(250, 42), () =>
@@ -90,44 +91,69 @@ namespace CS2Prototype.UI
 
         private static void ApplyPreviewGeometry(MainMenuController menu)
         {
+            float bar = Mathf.Max(1, Mathf.Round(GameSettingsManager.CrosshairSize * 3));
+            float thickness = Mathf.Max(2, Mathf.Round(GameSettingsManager.CrosshairThickness * 4));
             CrosshairProfile profile = GameSettingsManager.CurrentCrosshairProfile;
-            float gap = profile.BarOffset();
-            float size = profile.Size;
-            float thickness = profile.Thickness;
-            SetPreview(menu.previewChTop, new Vector2(thickness, size), new Vector2(0, gap));
-            SetPreview(menu.previewChBottom, new Vector2(thickness, size), new Vector2(0, -gap));
-            SetPreview(menu.previewChLeft, new Vector2(size, thickness), new Vector2(-gap, 0));
-            SetPreview(menu.previewChRight, new Vector2(size, thickness), new Vector2(gap, 0));
-            if (menu.previewChDot != null)
-            {
-                menu.previewChDot.gameObject.SetActive(profile.Dot);
-                menu.previewChDot.sizeDelta = new Vector2(thickness + 1f, thickness + 1f);
-            }
+            float gap = profile.BarOffset(GameSettingsManager.CrosshairGap * 2);
+            float dot = Mathf.Clamp(thickness + 1, 4, 8);
+            var center = new Vector2(0.5f, 0.5f);
+            if (menu.previewChTop != null) menu.previewChTop.sizeDelta = new Vector2(thickness, bar);
+            if (menu.previewChBottom != null) menu.previewChBottom.sizeDelta = new Vector2(thickness, bar);
+            if (menu.previewChLeft != null) menu.previewChLeft.sizeDelta = new Vector2(bar, thickness);
+            if (menu.previewChRight != null) menu.previewChRight.sizeDelta = new Vector2(bar, thickness);
+            if (menu.previewChDot != null) menu.previewChDot.sizeDelta = new Vector2(dot, dot);
+            SetAnchored(menu.previewChTop, center, new Vector2(0, gap));
+            SetAnchored(menu.previewChBottom, center, new Vector2(0, -gap));
+            SetAnchored(menu.previewChLeft, center, new Vector2(-gap, 0));
+            SetAnchored(menu.previewChRight, center, new Vector2(gap, 0));
+            SetAnchored(menu.previewChDot, center, Vector2.zero);
         }
 
-        private static void SetPreview(RectTransform rect, Vector2 size, Vector2 position)
+        private static void SetAnchored(RectTransform rect, Vector2 anchor, Vector2 position)
         {
             if (rect == null) return;
-            rect.sizeDelta = size;
+            rect.anchorMin = rect.anchorMax = anchor;
             rect.anchoredPosition = position;
         }
 
-        internal static UnityEngine.UI.Text Button(Transform parent, string name, Font font, Vector2 pos, Vector2 dimensions,
-            UnityEngine.Events.UnityAction action, Vector2? anchor = null)
+        public static Text Button(Transform parent, string name, Font font, Vector2 anchoredPosition, Vector2 size, Action onClick,
+            Vector2? anchor = null)
         {
-            var root = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
+            var root = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
             root.transform.SetParent(parent, false);
-            var rt = (RectTransform)root.transform;
-            rt.anchorMin = rt.anchorMax = anchor ?? new Vector2(0, 1);
-            rt.anchoredPosition = pos;
-            rt.sizeDelta = dimensions;
-            var image = root.GetComponent<UnityEngine.UI.Image>();
-            image.color = new Color(.18f, .21f, .28f, .98f);
-            var b = root.GetComponent<UnityEngine.UI.Button>();
-            b.targetGraphic = image;
-            b.onClick.AddListener(action);
-            return MirageHudExtras.AddLabel(root.transform, "Label", font, 15,
-                new Vector2(.5f, .5f), Vector2.zero, dimensions - new Vector2(10, 2), TextAnchor.MiddleCenter);
+            var rect = (RectTransform)root.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = anchor ?? new Vector2(0, 1);
+            rect.anchoredPosition = anchoredPosition;
+            rect.sizeDelta = size;
+            var button = root.GetComponent<Button>();
+            var graphic = root.GetComponent<Image>();
+            graphic.color = MirageMenuPalette.Card;
+            button.targetGraphic = graphic;
+            button.onClick.AddListener(() => onClick?.Invoke());
+            MirageMenuPalette.Style(button, name, MirageMenuPalette.Card, MirageMenuPalette.Paper);
+
+            var labelNode = new GameObject("Label", typeof(RectTransform), typeof(Text));
+            labelNode.transform.SetParent(root.transform, false);
+            var label = labelNode.GetComponent<Text>();
+            label.font = font;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.fontSize = 13;
+            label.fontStyle = FontStyle.Bold;
+            label.color = MirageMenuPalette.Paper;
+            label.raycastTarget = false;
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = 10;
+            label.resizeTextMaxSize = 16;
+            var labelRect = (RectTransform)labelNode.transform;
+            labelRect.anchorMin = Vector2.zero;
+            labelRect.anchorMax = Vector2.one;
+            labelRect.offsetMin = new Vector2(10, 4);
+            labelRect.offsetMax = new Vector2(-10, -4);
+            return label;
         }
+
+        public static void Install() { }
+        public static void Init() { }
+        public static void Apply() { }
     }
 }

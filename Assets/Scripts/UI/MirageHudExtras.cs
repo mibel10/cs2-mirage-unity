@@ -34,9 +34,10 @@ namespace CS2Prototype.UI
         private RectTransform _layer;
         private Text _recap, _utilities, _utilityHint;
         private CanvasGroup _recapPanel;
+        private Image _recapBg;
         private float _utilityAccentUntil;
         private int _lastUtilityCount = -1;
-        private static readonly Color UtilityBase = new Color(.76f, .81f, .9f, 1f);
+        private static readonly Color UtilityBase = new Color(.78f, .84f, .92f, 1f);
         private float _taken, _given, _recapUntil, _nextProbe;
         private RectTransform _damageDirWedge;
         private Image _damageDirImage;
@@ -67,8 +68,8 @@ namespace CS2Prototype.UI
             var menu = FindFirstObjectByType<MainMenuController>(FindObjectsInactive.Include);
             MatchReviewPanel.Install(menu, font)?.BindCollector(collector);
 
-            _utilityHint = AddLabel(_layer, "UtilityHint", font, 13, new Vector2(1, 0), new Vector2(-300, 148), new Vector2(560, 22), TextAnchor.MiddleRight);
-            _utilityHint.color = new Color(.68f, .74f, .82f, .95f);
+            _utilityHint = AddLabel(_layer, "UtilityHint", font, 12, new Vector2(1, 0), new Vector2(-300, 148), new Vector2(560, 22), TextAnchor.MiddleRight);
+            _utilityHint.color = new Color(.68f, .76f, .86f, .95f);
             _utilityHint.text = "4 SMOKE/FLASH  6 HE  7 MOLO  5 C4";
             _utilities = AddLabel(_layer, "UtilitySlots", font, 16, new Vector2(1, 0), new Vector2(-300, 112), new Vector2(620, 68), TextAnchor.MiddleRight);
             _utilities.color = UtilityBase;
@@ -80,13 +81,16 @@ namespace CS2Prototype.UI
             rect.anchorMin = rect.anchorMax = new Vector2(0f, 0f);
             rect.pivot = new Vector2(0f, 0f);
             rect.anchoredPosition = new Vector2(30f, 148f);
-            rect.sizeDelta = new Vector2(540f, 132f);
-            var recapBg = rect.GetComponent<Image>();
-            recapBg.color = new Color(.033f, .048f, .064f, .93f);
-            recapBg.raycastTarget = false;
+            rect.sizeDelta = new Vector2(560f, 136f);
+            _recapBg = rect.GetComponent<Image>();
+            _recapBg.color = new Color(.035f, .048f, .066f, .94f);
+            _recapBg.raycastTarget = false;
+            var recapOutline = _recapPanel.gameObject.AddComponent<Outline>();
+            recapOutline.effectColor = new Color(0.92f, 0.42f, 0.34f, 0.35f);
+            recapOutline.effectDistance = new Vector2(1, -1);
             _recapPanel.interactable = false;
             _recapPanel.blocksRaycasts = false;
-            _recap = AddLabel(rect, "DeathRecap", font, 18, new Vector2(.5f, .5f), Vector2.zero, new Vector2(500f, 110f), TextAnchor.MiddleLeft);
+            _recap = AddLabel(rect, "DeathRecap", font, 17, new Vector2(.5f, .5f), Vector2.zero, new Vector2(520f, 114f), TextAnchor.MiddleLeft);
             _recap.supportRichText = true;
             _recapPanel.gameObject.SetActive(false);
 
@@ -454,7 +458,7 @@ namespace CS2Prototype.UI
             text.font = font != null ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             text.fontSize = size;
             text.alignment = align;
-            text.color = new Color(.94f, .95f, .98f);
+            text.color = new Color(.94f, .96f, .99f);
             text.raycastTarget = false;
             text.supportRichText = false;
             text.verticalOverflow = VerticalWrapMode.Overflow;

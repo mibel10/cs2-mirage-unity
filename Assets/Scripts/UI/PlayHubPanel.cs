@@ -29,60 +29,112 @@ namespace CS2Prototype.UI
             Transform root = _menu.playTabPanel.transform;
             Font font = _menu.playMapNameText != null ? _menu.playMapNameText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
-            // UI 2: Unified Play Hub button
             var hubBtn = MirageHudSettings.Button(root, "OpenPlayHub", font, new Vector2(420, 610), new Vector2(220, 44), Toggle,
                 new Vector2(0f, 0f));
             hubBtn.text = "PLAY HUB";
             MirageMenuPalette.Style(hubBtn.GetComponentInParent<Button>(), "PLAY HUB", MirageMenuPalette.Gold, MirageMenuPalette.Ink);
 
-            _panel = new GameObject("PlayHubPanel", typeof(RectTransform), typeof(Image));
+            _panel = new GameObject("PlayHubPanel", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(Shadow));
             _panel.transform.SetParent(_menu.mainMenuRoot != null ? _menu.mainMenuRoot.transform : root, false);
             var pr = _panel.GetComponent<RectTransform>();
-            pr.anchorMin = new Vector2(0.5f, 0.5f); pr.anchorMax = new Vector2(0.5f, 0.5f);
+            pr.anchorMin = new Vector2(0.5f, 0.5f);
+            pr.anchorMax = new Vector2(0.5f, 0.5f);
             pr.pivot = new Vector2(0.5f, 0.5f);
-            pr.sizeDelta = new Vector2(980, 560);
+            pr.sizeDelta = new Vector2(1040, 600);
             pr.anchoredPosition = Vector2.zero;
-            _panel.GetComponent<Image>().color = new Color(0.04f, 0.06f, 0.09f, 0.97f);
+            var bg = _panel.GetComponent<Image>();
+            bg.color = new Color32(10, 16, 24, 246);
+            var outline = _panel.GetComponent<Outline>();
+            outline.effectColor = new Color32(96, 126, 156, 120);
+            outline.effectDistance = new Vector2(1, -1);
+            outline.useGraphicAlpha = false;
+            var shadow = _panel.GetComponent<Shadow>();
+            shadow.effectColor = new Color(0, 0, 0, 0.38f);
+            shadow.effectDistance = new Vector2(0, -10);
+            shadow.useGraphicAlpha = false;
 
-            MirageHudExtras.AddLabel(pr, "Title", font, 34, new Vector2(0.5f, 1f), new Vector2(0, -28), new Vector2(800, 50), TextAnchor.MiddleCenter).text = "PLAY HUB";
-            MirageHudExtras.AddLabel(pr, "Sub", font, 16, new Vector2(0.5f, 1f), new Vector2(0, -64), new Vector2(800, 28), TextAnchor.MiddleCenter).text = "Escolha um modo e entre rapido. Mapa atual: selecao do menu Play.";
+            var accent = new GameObject("Accent", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            accent.transform.SetParent(pr, false);
+            accent.rectTransform.anchorMin = new Vector2(0, 1);
+            accent.rectTransform.anchorMax = new Vector2(1, 1);
+            accent.rectTransform.pivot = new Vector2(0.5f, 1);
+            accent.rectTransform.sizeDelta = new Vector2(0, 4);
+            accent.rectTransform.anchoredPosition = Vector2.zero;
+            accent.color = MirageMenuPalette.Gold;
+            accent.raycastTarget = false;
 
-            // UI 1/2: cinematic/simple mode cards
-            CreateModeCard(pr, font, new Vector2(-320, 40), "COMPETITIVO", "Defuse MR12\nEconomia + ranking\nBots / offline", () => Click(_menu.startMatchBtn));
-            CreateModeCard(pr, font, new Vector2(0, 40), "TREINO", "Arena de treino\nSpray, movimento, bots\nSem pressao", () => Click(_menu.trainingArenaBtn));
-            CreateModeCard(pr, font, new Vector2(320, 40), "CUSTOM / ONLINE", "Crie sala por codigo\nou entre com amigos", () => Click(_menu.tabOnlineBtn));
-            CreateModeCard(pr, font, new Vector2(-160, -170), "OFFLINE BOTS", "Partida rapida local\ncomeca no mapa selecionado", () => Click(_menu.startMatchBtn));
-            CreateModeCard(pr, font, new Vector2(160, -170), "ARMS RACE", "Progressao por kills\nusando armas do arsenal", StartArmsRace);
+            var title = MirageHudExtras.AddLabel(pr, "Title", font, 38, new Vector2(0.5f, 1f), new Vector2(0, -34), new Vector2(860, 54), TextAnchor.MiddleCenter);
+            title.text = "PLAY HUB";
+            title.color = MirageMenuPalette.Paper;
+            title.fontStyle = FontStyle.Bold;
 
-            var close = MirageHudSettings.Button(pr, "CloseHub", font, new Vector2(0, -245), new Vector2(220, 42), Toggle, new Vector2(0.5f, 0.5f));
+            var sub = MirageHudExtras.AddLabel(pr, "Sub", font, 16, new Vector2(0.5f, 1f), new Vector2(0, -76), new Vector2(860, 30), TextAnchor.MiddleCenter);
+            sub.text = "Escolha um modo e entre rápido. O mapa atual vem da seleção da aba Jogar.";
+            sub.color = MirageMenuPalette.Quiet;
+
+            CreateModeCard(pr, font, new Vector2(-330, 58), "COMPETITIVO", "Defuse MR12\nEconomia e ranking\nBots / offline", "MODO PRINCIPAL", () => Click(_menu.startMatchBtn));
+            CreateModeCard(pr, font, new Vector2(0, 58), "TREINO", "Arena de treino\nSpray, movimento e utilitários\nSem pressão", "AQUECIMENTO", () => Click(_menu.trainingArenaBtn));
+            CreateModeCard(pr, font, new Vector2(330, 58), "CUSTOM / ONLINE", "Crie sala por código\nou entre com amigos", "MULTIJOGADOR", () => Click(_menu.tabOnlineBtn));
+            CreateModeCard(pr, font, new Vector2(-170, -170), "OFFLINE BOTS", "Partida rápida local\ncomeça no mapa selecionado", "RÁPIDO", () => Click(_menu.startMatchBtn));
+            CreateModeCard(pr, font, new Vector2(170, -170), "ARMS RACE", "Progressão por eliminações\nusando armas do arsenal", "ARCADE", StartArmsRace);
+
+            var close = MirageHudSettings.Button(pr, "CloseHub", font, new Vector2(0, -258), new Vector2(240, 46), Toggle, new Vector2(0.5f, 0.5f));
             close.text = "FECHAR";
             MirageMenuPalette.Style(close.GetComponentInParent<Button>(), "FECHAR", MirageMenuPalette.Card, MirageMenuPalette.Paper);
 
             _panel.SetActive(false);
         }
 
-        private void CreateModeCard(RectTransform parent, Font font, Vector2 pos, string title, string desc, UnityEngine.Events.UnityAction action)
+        private void CreateModeCard(RectTransform parent, Font font, Vector2 pos, string title, string desc, string badge, UnityEngine.Events.UnityAction action)
         {
-            var card = new GameObject("Card_" + title, typeof(RectTransform), typeof(Image), typeof(Button));
+            var card = new GameObject("Card_" + title, typeof(RectTransform), typeof(Image), typeof(Button), typeof(Outline));
             card.transform.SetParent(parent, false);
             var rt = card.GetComponent<RectTransform>();
             rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
             rt.anchoredPosition = pos;
-            rt.sizeDelta = new Vector2(260, 170);
+            rt.sizeDelta = new Vector2(290, 186);
             var img = card.GetComponent<Image>();
-            img.color = new Color(0.10f, 0.14f, 0.18f, 1f);
+            img.color = new Color32(24, 34, 46, 255);
+            var outline = card.GetComponent<Outline>();
+            outline.effectColor = new Color32(86, 110, 136, 110);
+            outline.effectDistance = new Vector2(1, -1);
+            outline.useGraphicAlpha = false;
+
             var btn = card.GetComponent<Button>();
             btn.targetGraphic = img;
+            var colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color32(255, 225, 170, 255);
+            colors.selectedColor = new Color32(255, 206, 126, 255);
+            colors.pressedColor = new Color32(210, 184, 145, 255);
+            colors.fadeDuration = 0.08f;
+            colors.colorMultiplier = 1f;
+            btn.colors = colors;
             btn.onClick.AddListener(action);
 
-            var t = MirageHudExtras.AddLabel(rt, "Title", font, 24, new Vector2(0.5f, 1f), new Vector2(0, -24), new Vector2(230, 36), TextAnchor.MiddleCenter);
+            var badgeLabel = MirageHudExtras.AddLabel(rt, "Badge", font, 12, new Vector2(0f, 1f), new Vector2(16, -16), new Vector2(160, 20), TextAnchor.MiddleLeft);
+            badgeLabel.text = badge;
+            badgeLabel.color = MirageMenuPalette.Gold;
+            badgeLabel.fontStyle = FontStyle.Bold;
+
+            var t = MirageHudExtras.AddLabel(rt, "Title", font, 28, new Vector2(0.5f, 1f), new Vector2(0, -48), new Vector2(250, 40), TextAnchor.MiddleCenter);
             t.text = title;
-            t.color = new Color(0.98f, 0.78f, 0.34f, 1f);
-            var d = MirageHudExtras.AddLabel(rt, "Desc", font, 16, new Vector2(0.5f, 0.5f), new Vector2(0, -10), new Vector2(220, 90), TextAnchor.MiddleCenter);
+            t.color = MirageMenuPalette.Paper;
+            t.fontStyle = FontStyle.Bold;
+            t.resizeTextForBestFit = true;
+            t.resizeTextMinSize = 18;
+            t.resizeTextMaxSize = 28;
+
+            var d = MirageHudExtras.AddLabel(rt, "Desc", font, 16, new Vector2(0.5f, 0.5f), new Vector2(0, -18), new Vector2(240, 92), TextAnchor.MiddleCenter);
             d.text = desc;
             d.horizontalOverflow = HorizontalWrapMode.Wrap;
             d.verticalOverflow = VerticalWrapMode.Overflow;
-            d.color = new Color(0.88f, 0.92f, 0.96f, 0.95f);
+            d.color = new Color32(186, 202, 216, 240);
+
+            var cta = MirageHudExtras.AddLabel(rt, "CTA", font, 13, new Vector2(0.5f, 0f), new Vector2(0, 18), new Vector2(160, 24), TextAnchor.MiddleCenter);
+            cta.text = "ENTRAR";
+            cta.color = MirageMenuPalette.GoldSoft;
+            cta.fontStyle = FontStyle.Bold;
         }
 
         private void StartArmsRace()

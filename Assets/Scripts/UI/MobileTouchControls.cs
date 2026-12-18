@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.UI;
 using CS2Prototype.Core;
 using CS2Prototype.Weapons;
@@ -6,7 +6,7 @@ using CS2Prototype.Weapons;
 namespace CS2Prototype.UI
 {
     /// <summary>
-    /// Drives the Mobile Touch UI visibility, saved custom layout loading, and per-frame one-shot reset.
+    /// Drives mobile touch UI visibility and runtime quick-access scope/gyro controls.
     /// </summary>
     public class MobileTouchControls : MonoBehaviour
     {
@@ -37,30 +37,73 @@ namespace CS2Prototype.UI
         public void RefreshVisibility()
         {
             if (touchRoot != null)
-            {
                 touchRoot.SetActive(CrossPlatformInput.IsTouchUIActive);
-            }
             RefreshScopeButtons();
         }
 
-        // In-game toggles for the scoped-weapon accessibility settings, created
-        // in code with the same button helper as the settings screen and placed
-        // under the COMPRAR touch button. The settings themselves apply on any
-        // platform (mouse/gamepad/touch all feed CrossPlatformInput.GetFireHeld);
-        // the buttons are visible wherever the touch UI is shown, including
-        // desktop with Touch UI forced ON.
         private void EnsureScopeButtons()
         {
             if (touchRoot == null || touchRoot.transform.Find("Touch_AutoFireScope") != null) return;
-            Font font = touchRoot.GetComponentInChildren<Text>(true)?.font;
-            _autoFireLabel = MirageHudSettings.Button(touchRoot.transform, "Touch_AutoFireScope", font,
-                new Vector2(-95f, -150f), new Vector2(176f, 44f), ToggleAutoFire, new Vector2(1f, 1f));
-            _scopeScaleLabel = MirageHudSettings.Button(touchRoot.transform, "Touch_ScopeScale", font,
-                new Vector2(-95f, -202f), new Vector2(176f, 44f), CycleScopeScale, new Vector2(1f, 1f));
-            _gyroLabel = MirageHudSettings.Button(touchRoot.transform, "Touch_GyroLook", font,
-                new Vector2(-95f, -254f), new Vector2(176f, 44f), ToggleGyro, new Vector2(1f, 1f));
-            MirageHudSettings.Button(touchRoot.transform, "Touch_GyroCalibrate", font,
-                new Vector2(-95f, -306f), new Vector2(176f, 44f), RecalibrateGyro, new Vector2(1f, 1f)).text = "CALIBRAR GIRO";
+
+            Font font = touchRoot.GetComponentInChildren<Text>(true) != null
+                ? touchRoot.GetComponentInChildren<Text>(true).font
+                : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+            const float x = -108f;
+            const float width = 190f;
+            const float height = 42f;
+            const float topY = -156f;
+            const float step = 50f;
+            Vector2 anchor = new Vector2(1f, 1f);
+
+            _autoFireLabel = CreateCompactButton(font, "Touch_AutoFireScope", new Vector2(x, topY), new Vector2(width, height), anchor, ToggleAutoFire);
+            _scopeScaleLabel = CreateCompactButton(font, "Touch_ScopeScale", new Vector2(x, topY - step), new Vector2(width, height), anchor, CycleScopeScale);
+            _gyroLabel = CreateCompactButton(font, "Touch_GyroLook", new Vector2(x, topY - (step * 2f)), new Vector2(width, height), anchor, ToggleGyro);
+            Text calibrate = CreateCompactButton(font, "Touch_GyroCalibrate", new Vector2(x, topY - (step * 3f)), new Vector2(width, height), anchor, RecalibrateGyro);
+            calibrate.text = "CALIBRAR GIRO";
+
+            StyleScopeLabel(_autoFireLabel, new Color(0.20f, 0.62f, 0.36f, 0.92f));
+            StyleScopeLabel(_scopeScaleLabel, new Color(0.20f, 0.46f, 0.78f, 0.92f));
+            StyleScopeLabel(_gyroLabel, new Color(0.56f, 0.42f, 0.78f, 0.92f));
+            StyleScopeLabel(calibrate, new Color(0.45f, 0.45f, 0.48f, 0.92f));
+        }
+
+        private Text CreateCompactButton(Font font, string name, Vector2 anchoredPos, Vector2 size, Vector2 anchor, UnityEngine.Events.UnityAction onClick)
+        {
+            Text label = MirageHudSettings.Button(touchRoot.transform, name, font, anchoredPos, size, onClick, anchor);
+            if (label == null) return null;
+
+            label.alignment = TextAnchor.MiddleCenter;
+            label.fontSize = 18;
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = 12;
+            label.resizeTextMaxSize = 18;
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            label.verticalOverflow = VerticalWrapMode.Truncate;
+
+            RectTransform rt = label.rectTransform;
+            rt.offsetMin = new Vector2(10f, 6f);
+            rt.offsetMax = new Vector2(-10f, -6f);
+
+            return label;
+        }
+
+        private static void StyleScopeLabel(Text label, Color tint)
+        {
+            if (label == null) return;
+            Image bg = label.transform.parent != null ? label.transform.parent.GetComponent<Image>() : null;
+            if (bg != null)
+                bg.color = tint;
+
+            Outline outline = label.GetComponent<Outline>();
+            if (outline == null) outline = label.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(0f, 0f, 0f, 0.65f);
+            outline.effectDistance = new Vector2(1f, -1f);
+
+            Shadow shadow = label.gameObject.GetComponent<Shadow>();
+            if (shadow == null) shadow = label.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.35f);
+            shadow.effectDistance = new Vector2(0f, -1f);
         }
 
         private void ToggleGyro()
@@ -95,13 +138,20 @@ namespace CS2Prototype.UI
 
         private void RefreshScopeButtons()
         {
-            if (_autoFireLabel == null && _scopeScaleLabel == null) return;
+            if (_autoFireLabel == null && _scopeScaleLabel == null && _gyroLabel == null) return;
+
             WeaponController weapon = ResolveWeapon();
             bool autoFire = weapon != null ? weapon.AutoFireEnabled : WeaponController.LoadAutoFireEnabled();
             float scale = weapon != null ? weapon.ScopeScale : WeaponController.LoadScopeScale();
-            if (_autoFireLabel != null) _autoFireLabel.text = autoFire ? "AUTO-MIRA AWP: SIM" : "AUTO-MIRA AWP: NÃO";
-            if (_scopeScaleLabel != null) _scopeScaleLabel.text = "MIRA ×" + scale.ToString("0.##");
-            if (_gyroLabel != null) _gyroLabel.text = CrossPlatformInput.GyroEnabled ? "GIRO: SIM" : "GIRO: NÃO";
+
+            if (_autoFireLabel != null)
+                _autoFireLabel.text = autoFire ? "AUTO-MIRA AWP: LIGADO" : "AUTO-MIRA AWP: DESLIGADO";
+
+            if (_scopeScaleLabel != null)
+                _scopeScaleLabel.text = "ESCALA DA MIRA: " + scale.ToString("0.##") + "x";
+
+            if (_gyroLabel != null)
+                _gyroLabel.text = CrossPlatformInput.GyroEnabled ? "GIROSCOPIO: LIGADO" : "GIROSCOPIO: DESLIGADO";
         }
 
         private WeaponController ResolveWeapon()

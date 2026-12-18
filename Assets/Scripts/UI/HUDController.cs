@@ -156,6 +156,15 @@ namespace CS2Prototype.UI
         private bool _bombPlantedState;
         private float _bombStatePulse;
 
+        // Modern HUD visual state
+        private Image _warningToastBg;
+        private Image _roundBannerBg;
+        private Image _killfeedBg;
+        private Image _bombStateBg;
+        private CanvasGroup _roundBannerGroup;
+        private float _roundBannerTimer;
+        private float _roundBannerFade;
+
         private void Start()
         {
             GameSettingsManager.OnSettingsChanged += ApplyVisualSettings;
@@ -354,34 +363,34 @@ namespace CS2Prototype.UI
             if (_spectatorShade == null)
             {
                 if (alpha <= 0f) return;
-                _spectatorShade = new GameObject("SpectatorTransition", typeof(RectTransform),typeof(Image)).GetComponent<Image>();
+                _spectatorShade = new GameObject("SpectatorTransition", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
                 var rect = _spectatorShade.rectTransform;
-                rect.SetParent(transform,false);
+                rect.SetParent(transform, false);
                 rect.SetAsFirstSibling();
-                rect.anchorMin=Vector2.zero;
-                rect.anchorMax=Vector2.one;
-                rect.offsetMin=rect.offsetMax=Vector2.zero;
-                _spectatorShade.raycastTarget=false;
+                rect.anchorMin = Vector2.zero;
+                rect.anchorMax = Vector2.one;
+                rect.offsetMin = rect.offsetMax = Vector2.zero;
+                _spectatorShade.raycastTarget = false;
             }
-            _spectatorShade.color = new Color(.024f,.031f,.042f,Mathf.Clamp01(alpha));
+            _spectatorShade.color = new Color(.024f, .031f, .042f, Mathf.Clamp01(alpha));
             if (_spectatorShade.gameObject.activeSelf != (alpha > .005f))
                 _spectatorShade.gameObject.SetActive(alpha > .005f);
         }
 
         private void UpdateVisualAccents()
         {
-            float now=Time.unscaledTime;
+            float now = Time.unscaledTime;
             if (moneyText != null && _moneyAccentUntil > 0f)
             {
-                float weight=Mathf.Clamp01((_moneyAccentUntil-now)/.42f);
-                moneyText.color=Color.Lerp(_moneyAccentBase,new Color(.98f,.77f,.43f,_moneyAccentBase.a),weight);
-                if (weight <= 0f) _moneyAccentUntil=0f;
+                float weight = Mathf.Clamp01((_moneyAccentUntil - now) / .42f);
+                moneyText.color = Color.Lerp(_moneyAccentBase, new Color(.98f, .77f, .43f, _moneyAccentBase.a), weight);
+                if (weight <= 0f) _moneyAccentUntil = 0f;
             }
             if (timerText != null)
             {
-                Color basis = _previousBombPlanted ? new Color(1f,.36f,.31f) : Color.white;
-                float w = Mathf.Clamp01((_objectiveAccentUntil-now)/.65f);
-                timerText.color = Color.Lerp(basis,new Color(1f,.84f,.6f),w);
+                Color basis = _previousBombPlanted ? new Color(1f, .36f, .31f) : Color.white;
+                float w = Mathf.Clamp01((_objectiveAccentUntil - now) / .65f);
+                timerText.color = Color.Lerp(basis, new Color(1f, .84f, .6f), w);
             }
 
             if (_bombStateText != null && _bombStateText.gameObject.activeSelf && _bombPlantedState)
@@ -390,15 +399,40 @@ namespace CS2Prototype.UI
                 Color c = _bombStateText.color;
                 c.a = pulse;
                 _bombStateText.color = c;
+                if (_bombStateBg != null)
+                {
+                    var bg = _bombStateBg.color;
+                    bg.a = 0.72f + 0.10f * pulse;
+                    _bombStateBg.color = bg;
+                }
+            }
+
+            if (_roundBannerGroup != null && roundBannerText != null && roundBannerText.gameObject.activeSelf)
+            {
+                if (_roundBannerTimer > 0f)
+                {
+                    _roundBannerTimer -= Time.unscaledDeltaTime;
+                    _roundBannerFade = 1f;
+                }
+                else
+                {
+                    _roundBannerFade = Mathf.MoveTowards(_roundBannerFade, 0f, Time.unscaledDeltaTime * 1.4f);
+                    if (_roundBannerFade <= 0.01f)
+                    {
+                        roundBannerText.gameObject.SetActive(false);
+                        if (_roundBannerBg != null) _roundBannerBg.gameObject.SetActive(false);
+                    }
+                }
+                _roundBannerGroup.alpha = Mathf.Clamp01(_roundBannerFade);
             }
         }
 
         private void OnDisable()
         {
-            if (moneyText != null && _moneyAccentUntil > 0f) moneyText.color=_moneyAccentBase;
-            _moneyAccentUntil=_objectiveAccentUntil=0f;
-            _lastPulseMoney=int.MinValue;
-            _previousBombPlanted=false;
+            if (moneyText != null && _moneyAccentUntil > 0f) moneyText.color = _moneyAccentBase;
+            _moneyAccentUntil = _objectiveAccentUntil = 0f;
+            _lastPulseMoney = int.MinValue;
+            _previousBombPlanted = false;
             SetSpectatorShade(0f);
         }
 
@@ -453,7 +487,11 @@ namespace CS2Prototype.UI
             if (warningToastText != null && _warningToastTimer > 0f)
             {
                 _warningToastTimer -= Time.deltaTime;
-                if (_warningToastTimer <= 0f) warningToastText.gameObject.SetActive(false);
+                if (_warningToastTimer <= 0f)
+                {
+                    warningToastText.gameObject.SetActive(false);
+                    if (_warningToastBg != null) _warningToastBg.gameObject.SetActive(false);
+                }
             }
 
             if (tabScoreboardRoot != null)
@@ -490,9 +528,9 @@ namespace CS2Prototype.UI
             {
                 float avgMs = _fpsTimer * 1000f / _fpsFrames;
                 int fps = Mathf.RoundToInt(_fpsFrames / _fpsTimer);
-                fpsCounterText.text = $"{fps} FPS  |  {avgMs:F1} ms méd.  |  {_peakFrameMs:F1} ms pico";
+                fpsCounterText.text = $"{fps} FPS  |  {avgMs:F1} ms avg  |  {_peakFrameMs:F1} ms pico";
                 fpsCounterText.color = avgMs <= 1000f / 60f
-                    ? new Color(0.45f, 0.95f, 0.45f) : new Color(1f, 0.72f, 0.22f);
+                    ? new Color(0.52f, 0.96f, 0.62f) : new Color(1f, 0.72f, 0.22f);
                 _fpsFrames = 0;
                 _fpsTimer = 0f;
                 _peakFrameMs = 0f;
@@ -502,9 +540,15 @@ namespace CS2Prototype.UI
         public void ShowWarningToast(string message, Color color, float duration = 2.6f)
         {
             if (warningToastText == null) return;
+            EnsureModernHudDecor();
             warningToastText.text = message;
             warningToastText.color = color;
             warningToastText.gameObject.SetActive(true);
+            if (_warningToastBg != null)
+            {
+                _warningToastBg.gameObject.SetActive(true);
+                _warningToastBg.color = new Color(0.06f, 0.09f, 0.13f, 0.86f);
+            }
             _warningToastTimer = duration;
         }
 
@@ -513,7 +557,17 @@ namespace CS2Prototype.UI
             if (interactionPromptText == null) return;
             bool show = !string.IsNullOrEmpty(prompt);
             interactionPromptText.gameObject.SetActive(show);
-            if (show) interactionPromptText.text = prompt;
+            if (show)
+            {
+                interactionPromptText.text = prompt;
+                interactionPromptText.color = new Color(0.95f, 0.97f, 1f, 0.98f);
+                if (interactionPromptText.GetComponent<Outline>() == null)
+                {
+                    var ol = interactionPromptText.gameObject.AddComponent<Outline>();
+                    ol.effectColor = new Color(0f, 0f, 0f, 0.9f);
+                    ol.effectDistance = new Vector2(1, -1);
+                }
+            }
         }
 
         public void SetDefuseProgress(bool active, float progress01)
@@ -567,6 +621,7 @@ namespace CS2Prototype.UI
             if (_bombStateText == null) return;
             bool show = !string.IsNullOrEmpty(label);
             _bombStateText.gameObject.SetActive(show);
+            if (_bombStateBg != null) _bombStateBg.gameObject.SetActive(show);
             if (show)
             {
                 _bombStateText.text = label;
@@ -614,18 +669,18 @@ namespace CS2Prototype.UI
                 var net = OnlineMultiplayerManager.Instance;
                 if (net != null && net.IsOnlineActive)
                 {
-                    string ping = net.Telemetry.HasPingSample ? $"{net.Telemetry.PingMs:F0} ms" : "—";
-                    status = (net.IsHost ? "ANFITRIÃO" : "CONECTADO") + " · RTT LOCAL " + ping;
+                    string ping = net.Telemetry.HasPingSample ? $"{net.Telemetry.PingMs:F0} ms" : "--";
+                    status = (net.IsHost ? "ANFITRIAO" : "CONECTADO") + "  |  RTT LOCAL " + ping;
                 }
-                string round = string.IsNullOrEmpty(phase) ? "" : " · " + phase;
-                string header = $"{mapDisplayName} · CT {ctScore} : {tScore} T{round} · {status}";
+                string round = string.IsNullOrEmpty(phase) ? "" : "  |  " + phase;
+                string header = $"{mapDisplayName}  |  CT {ctScore} : {tScore} T{round}  |  {status}";
                 if (tabScoreboardHeaderText.text != header) tabScoreboardHeaderText.text = header;
             }
             if (tabCtRowsText != null && tabCtRowsText.text != ctRows) tabCtRowsText.text = ctRows;
             if (tabTRowsText != null && tabTRowsText.text != tRows) tabTRowsText.text = tRows;
         }
 
-        private int _lastSpeedU = int.MinValue;
+﻿        private int _lastSpeedU = int.MinValue;
         private bool _lastSpeedVisible = true;
 
         private void UpdateSpeedometer()
@@ -645,7 +700,7 @@ namespace CS2Prototype.UI
             if (uSpeed == _lastSpeedU) return;
             _lastSpeedU = uSpeed;
             speedText.text = $"{uSpeed} u/s";
-            speedText.color = uSpeed > 265 ? new Color(0.25f, 0.95f, 1f) : (uSpeed > 240 ? new Color(0.95f, 0.72f, 0.22f) : new Color(0.85f, 0.85f, 0.85f));
+            speedText.color = uSpeed > 265 ? new Color(0.40f, 0.96f, 1f) : (uSpeed > 240 ? new Color(0.98f, 0.76f, 0.30f) : new Color(0.82f, 0.86f, 0.92f));
         }
 
         public void SetCrosshairGap(float dynamicGapPx, bool visible)
@@ -670,8 +725,8 @@ namespace CS2Prototype.UI
             if (hitmarkerImage != null)
             {
                 hitmarkerImage.color = isKill
-                    ? new Color(1f, 0.16f, 0.16f, 1f)
-                    : isHeadshot ? new Color(1f, 0.22f, 0.22f, 0.95f) : new Color(1f, 1f, 1f, 0.85f);
+                    ? new Color(1f, 0.22f, 0.22f, 1f)
+                    : isHeadshot ? new Color(1f, 0.34f, 0.28f, 0.95f) : new Color(1f, 1f, 1f, 0.9f);
                 hitmarkerImage.rectTransform.localScale = isKill ? Vector3.one * 1.45f : (isHeadshot ? Vector3.one * 1.15f : Vector3.one);
                 hitmarkerImage.gameObject.SetActive(true);
                 _hitmarkerTimer = isKill ? 0.26f : isHeadshot ? 0.18f : 0.10f;
@@ -679,6 +734,10 @@ namespace CS2Prototype.UI
 
             ShowHitFeedback(isHeadshot, isKill);
         }
+
+        // Compatibility aliases (prompted API names).
+        public void ShowHitmarker(bool isHeadshot) => TriggerHitMarker(isHeadshot, false);
+        public void ShowHitmarker(bool isHeadshot, bool isKill) => TriggerHitMarker(isHeadshot, isKill);
 
         private void ShowHitFeedback(bool isHeadshot, bool isKill)
         {
@@ -705,6 +764,8 @@ namespace CS2Prototype.UI
             _damageFlashAlpha = 0.42f;
         }
 
+        public void ShowDamageFlash() => TriggerDamageFlash();
+
         public void SetScopeOverlay(bool active)
         {
             EnsureScopeLens();
@@ -720,7 +781,6 @@ namespace CS2Prototype.UI
             if (scopeOverlay == null || _scopeLensVignette != null) return;
             var canvas = scopeOverlay.GetComponentInParent<Canvas>();
             if (canvas == null) return;
-            // Lens vignette/frame (graphics 7)
             var vigGo = new GameObject("ScopeLensVignette", typeof(RectTransform), typeof(Image));
             vigGo.transform.SetParent(scopeOverlay.transform, false);
             var rt = vigGo.GetComponent<RectTransform>();
@@ -728,7 +788,6 @@ namespace CS2Prototype.UI
             _scopeLensVignette = vigGo.GetComponent<Image>();
             _scopeLensVignette.color = new Color(0f, 0f, 0f, 0.22f);
             _scopeLensVignette.raycastTarget = false;
-
             var ringGo = new GameObject("ScopeLensRing", typeof(RectTransform), typeof(Image));
             ringGo.transform.SetParent(scopeOverlay.transform, false);
             var rrt = ringGo.GetComponent<RectTransform>();
@@ -737,14 +796,12 @@ namespace CS2Prototype.UI
             _scopeLensRing = ringGo.GetComponent<Image>();
             _scopeLensRing.color = new Color(0.05f, 0.06f, 0.07f, 0.35f);
             _scopeLensRing.raycastTarget = false;
-
             var lineH = new GameObject("ScopeLineH", typeof(RectTransform), typeof(Image));
             lineH.transform.SetParent(scopeOverlay.transform, false);
             var lh = lineH.GetComponent<RectTransform>();
             lh.anchorMin = new Vector2(0.5f, 0.5f); lh.anchorMax = new Vector2(0.5f, 0.5f);
             lh.sizeDelta = new Vector2(1400f, 2f); lh.anchoredPosition = Vector2.zero;
             var ih = lineH.GetComponent<Image>(); ih.color = new Color(0f, 0f, 0f, 0.75f); ih.raycastTarget = false;
-
             var lineV = new GameObject("ScopeLineV", typeof(RectTransform), typeof(Image));
             lineV.transform.SetParent(scopeOverlay.transform, false);
             var lv = lineV.GetComponent<RectTransform>();
@@ -759,23 +816,23 @@ namespace CS2Prototype.UI
             if (healthText != null)
             {
                 healthText.text = $"{Mathf.CeilToInt(Mathf.Max(0f, hp))}";
-                healthText.color = hp <= 25f ? new Color(1f, 0.32f, 0.32f) : (hp <= 50f ? new Color(1f, 0.82f, 0.38f) : Color.white);
+                healthText.color = hp <= 25f ? new Color(1f, 0.36f, 0.36f) : (hp <= 50f ? new Color(1f, 0.82f, 0.42f) : new Color(0.96f, 0.98f, 1f));
             }
             if (healthBarFill != null)
             {
                 healthBarFill.fillAmount = hp01;
-                healthBarFill.color = hp <= 25f ? new Color(0.95f, 0.28f, 0.24f, 0.95f)
-                    : (hp <= 50f ? new Color(0.96f, 0.72f, 0.22f, 0.95f) : new Color(0.42f, 0.92f, 0.52f, 0.95f));
+                healthBarFill.color = hp <= 25f ? new Color(0.95f, 0.30f, 0.28f, 0.96f)
+                    : (hp <= 50f ? new Color(0.98f, 0.72f, 0.24f, 0.96f) : new Color(0.42f, 0.92f, 0.58f, 0.96f));
             }
             if (armorText != null)
             {
                 armorText.text = $"{Mathf.CeilToInt(Mathf.Max(0f, armor))}";
-                armorText.color = armor > 0f ? new Color(0.72f, 0.88f, 1f, 1f) : new Color(0.62f, 0.65f, 0.70f, 0.85f);
+                armorText.color = armor > 0f ? new Color(0.72f, 0.90f, 1f, 1f) : new Color(0.62f, 0.67f, 0.72f, 0.85f);
             }
             if (armorBarFill != null)
             {
                 armorBarFill.fillAmount = Mathf.Clamp01(armor / Mathf.Max(1f, armorCapacity));
-                armorBarFill.color = armor > 0f ? new Color(0.45f, 0.74f, 1f, 0.95f) : new Color(0.35f, 0.38f, 0.42f, 0.5f);
+                armorBarFill.color = armor > 0f ? new Color(0.42f, 0.76f, 1f, 0.96f) : new Color(0.35f, 0.40f, 0.46f, 0.55f);
             }
         }
 
@@ -784,10 +841,10 @@ namespace CS2Prototype.UI
             if (moneyText == null || money == _lastPulseMoney) return;
             if (_lastPulseMoney != int.MinValue && isActiveAndEnabled)
             {
-                if (_moneyAccentUntil <= 0f) _moneyAccentBase=moneyText.color;
-                _moneyAccentUntil=Time.unscaledTime+.42f;
+                if (_moneyAccentUntil <= 0f) _moneyAccentBase = moneyText.color;
+                _moneyAccentUntil = Time.unscaledTime + .42f;
             }
-            _lastPulseMoney=money;
+            _lastPulseMoney = money;
             moneyText.text = $"${money}";
         }
 
@@ -815,18 +872,18 @@ namespace CS2Prototype.UI
                 if (isMelee)
                 {
                     ammoText.text = "--";
-                    ammoText.color = new Color(0.90f, 0.92f, 0.96f, 1f);
+                    ammoText.color = new Color(0.90f, 0.94f, 0.98f, 1f);
                 }
                 else
                 {
                     ammoText.text = $"{mag} / {reserve}";
-                    if (mag <= 0 && reserve <= 0) ammoText.color = new Color(1f, 0.35f, 0.35f, 1f);
-                    else if (mag <= 0) ammoText.color = new Color(1f, 0.62f, 0.25f, 1f);
+                    if (mag <= 0 && reserve <= 0) ammoText.color = new Color(1f, 0.38f, 0.38f, 1f);
+                    else if (mag <= 0) ammoText.color = new Color(1f, 0.64f, 0.28f, 1f);
                     else
                     {
                         int cap = magazineCapacity > 0 ? magazineCapacity : (_ammoCapacityWeapon == weaponName ? _ammoCapacityCached : 0);
                         bool low = cap > 0 ? mag <= Mathf.Max(3, Mathf.CeilToInt(cap * 0.2f)) : mag <= 5;
-                        ammoText.color = low ? new Color(1f, 0.78f, 0.32f, 1f) : new Color(0.95f, 0.96f, 0.98f, 1f);
+                        ammoText.color = low ? new Color(1f, 0.80f, 0.36f, 1f) : new Color(0.95f, 0.97f, 1f, 1f);
                     }
                 }
             }
@@ -848,9 +905,37 @@ namespace CS2Prototype.UI
                 {
                     if (mag <= 0) ammoBarFill.color = new Color(1f, 0.35f, 0.30f, 0.95f);
                     else if (fill <= 0.2f) ammoBarFill.color = new Color(1f, 0.72f, 0.24f, 0.95f);
-                    else ammoBarFill.color = new Color(0.90f, 0.93f, 0.98f, 0.95f);
+                    else ammoBarFill.color = new Color(0.90f, 0.94f, 1f, 0.96f);
+                }
+                else
+                {
+                    ammoBarFill.color = new Color(0.78f, 0.84f, 0.92f, 0.75f);
                 }
             }
+        }
+
+        // Compatibility aliases (prompted API names).
+        public void UpdateAmmo(int mag, int reserve, bool isMelee = false, int magazineCapacity = 0)
+        {
+            UpdateWeaponInfo(weaponNameText != null ? weaponNameText.text : string.Empty, mag, reserve, isMelee, magazineCapacity);
+        }
+        public void UpdateWeapon(string weaponName, int mag, int reserve, bool isMelee = false, int magazineCapacity = 0)
+        {
+            UpdateWeaponInfo(weaponName, mag, reserve, isMelee, magazineCapacity);
+        }
+        public void UpdateScore(int ctScore, int tScore)
+        {
+            if (ctScoreText != null) ctScoreText.text = ctScore.ToString();
+            if (tScoreText != null) tScoreText.text = tScore.ToString();
+            if (scoreText != null) scoreText.text = $"CT {ctScore}  -  {tScore} T";
+        }
+        public void UpdateTimer(float timeRemaining)
+        {
+            if (timerText == null) return;
+            int total = Mathf.Max(0, Mathf.CeilToInt(timeRemaining));
+            int mins = total / 60;
+            int secs = total % 60;
+            timerText.text = $"{mins:00}:{secs:00}";
         }
 
         public void UpdateWeaponSlots(string primaryName, string secondaryName, int activeSlot)
@@ -870,13 +955,13 @@ namespace CS2Prototype.UI
                     if (slotCardBgs[i] != null)
                     {
                         slotCardBgs[i].color = active
-                            ? new Color(0.90f, 0.58f, 0.12f, 0.85f)
-                            : new Color(0.06f, 0.08f, 0.11f, 0.68f);
+                            ? new Color(1.00f, 0.64f, 0.16f, 0.92f)
+                            : new Color(0.07f, 0.10f, 0.14f, 0.72f);
                     }
                     if (slotCardTexts[i] != null)
                     {
                         slotCardTexts[i].text = $"[{i + 1}]  {names[i]}";
-                        slotCardTexts[i].color = active ? Color.white : new Color(0.75f, 0.78f, 0.82f);
+                        slotCardTexts[i].color = active ? new Color(0.08f, 0.09f, 0.10f, 1f) : new Color(0.78f, 0.83f, 0.90f, 0.95f);
                     }
                 }
             }
@@ -896,8 +981,8 @@ namespace CS2Prototype.UI
                 return;
             }
             string icons = "";
-            for (int i = 0; i < killsThisRound; i++) icons += "★ ";
-            roundKillsText.text = $"<color=#E59819>{icons.Trim()}</color>";
+            for (int i = 0; i < killsThisRound; i++) icons += "● ";
+            roundKillsText.text = $"<color=#FFB24A>{icons.Trim()}</color>";
         }
 
         public void SetReloading(bool reloading)
@@ -922,9 +1007,21 @@ namespace CS2Prototype.UI
         public void ShowRoundBanner(string message, Color color)
         {
             if (roundBannerText == null) return;
-            roundBannerText.gameObject.SetActive(!string.IsNullOrEmpty(message));
+            EnsureModernHudDecor();
+            bool show = !string.IsNullOrEmpty(message);
+            roundBannerText.gameObject.SetActive(show);
+            if (_roundBannerBg != null) _roundBannerBg.gameObject.SetActive(show);
+            if (!show)
+            {
+                _roundBannerTimer = 0f;
+                if (_roundBannerGroup != null) _roundBannerGroup.alpha = 0f;
+                return;
+            }
             roundBannerText.text = message;
             roundBannerText.color = color;
+            _roundBannerTimer = 2.8f;
+            _roundBannerFade = 1f;
+            if (_roundBannerGroup != null) _roundBannerGroup.alpha = 1f;
         }
 
         public void AddKillfeedEntry(string killer, string weapon, bool isHeadshot, string victim) =>
@@ -934,15 +1031,15 @@ namespace CS2Prototype.UI
         {
             KillFlags all = flags | ConsumePendingKillFlags(killer, victim);
             if (isHeadshot) all |= KillFlags.Headshot;
-            string hsTag = (all & KillFlags.Headshot) != 0 ? " <color=#FF5555>HS</color>" : "";
+            string hsTag = (all & KillFlags.Headshot) != 0 ? " <color=#FF5A4A>HS</color>" : "";
             string extraTags = "";
-            if ((all & KillFlags.Wallbang) != 0) extraTags += " <color=#FFB347>WB</color>";
+            if ((all & KillFlags.Wallbang) != 0) extraTags += " <color=#FFBF66>WB</color>";
             if ((all & KillFlags.NoScope) != 0) extraTags += " <color=#7FD4FF>NO-SCOPE</color>";
-            if ((all & KillFlags.ThroughSmoke) != 0) extraTags += " <color=#C9D2DE>SMOKE</color>";
+            if ((all & KillFlags.ThroughSmoke) != 0) extraTags += " <color=#D0DAE6>SMOKE</color>";
             string killerName = MirageHudExtras.Plain(killer, 18);
             string victimName = MirageHudExtras.Plain(victim, 18);
             string weaponName = MirageHudExtras.Plain(weapon, 16);
-            string line = $"<color=#F2F4F8>{killerName}</color>  <color=#AEB8C6>[{weaponName}]</color>{hsTag}{extraTags}  <color=#F2F4F8>{victimName}</color>";
+            string line = $"<color=#F5F7FA>{killerName}</color>  <color=#8E9AAA>[{weaponName}]</color>{hsTag}{extraTags}  <color=#F5F7FA>{victimName}</color>";
             _killfeed.Add(new KillEntry { text = line, flags = all, expiresAt = Time.time + 5.5f });
             if (_killfeed.Count > 5) _killfeed.RemoveAt(0);
             RefreshKillfeedText();
@@ -1009,6 +1106,7 @@ namespace CS2Prototype.UI
                 sb.AppendLine(_killfeed[i].text);
             }
             killfeedText.text = sb.ToString();
+            if (_killfeedBg != null) _killfeedBg.gameObject.SetActive(_killfeed.Count > 0);
         }
 
         private static void SetAliveCounter(Text label, int count, bool visible, Color color)
@@ -1032,6 +1130,22 @@ namespace CS2Prototype.UI
             }
             if (ammoText != null) ammoText.fontStyle = FontStyle.Bold;
             if (armorText != null) armorText.fontStyle = FontStyle.Bold;
+            if (moneyText != null)
+            {
+                moneyText.fontStyle = FontStyle.Bold;
+                moneyText.color = new Color(0.98f, 0.90f, 0.58f, 1f);
+                _moneyAccentBase = moneyText.color;
+            }
+            if (weaponNameText != null) weaponNameText.fontStyle = FontStyle.Bold;
+            if (roundText != null) roundText.fontStyle = FontStyle.Bold;
+            if (timerText != null) timerText.fontStyle = FontStyle.Bold;
+            if (scoreText != null) scoreText.fontStyle = FontStyle.Bold;
+            if (ctScoreText != null) ctScoreText.fontStyle = FontStyle.Bold;
+            if (tScoreText != null) tScoreText.fontStyle = FontStyle.Bold;
+            if (roundBannerText != null) roundBannerText.fontStyle = FontStyle.Bold;
+            if (warningToastText != null) warningToastText.fontStyle = FontStyle.Bold;
+
+            EnsureModernHudDecor();
             if (radarContainer == null) return;
 
             // The scene's original baked wall rectangles all depict Mirage, including on other maps.
@@ -1039,11 +1153,31 @@ namespace CS2Prototype.UI
                 if (child.name.StartsWith("Map_", System.StringComparison.Ordinal)) child.gameObject.SetActive(false);
             _radarLabel = radarContainer.Find("RadarLabel")?.GetComponent<Text>();
 
+            // Modern radar chrome (non-destructive overlay).
+            var radarFrame = radarContainer.Find("ModernRadarFrame") as RectTransform;
+            if (radarFrame == null)
+            {
+                var frameGo = new GameObject("ModernRadarFrame", typeof(RectTransform), typeof(Image), typeof(Outline));
+                radarFrame = frameGo.GetComponent<RectTransform>();
+                radarFrame.SetParent(radarContainer, false);
+                radarFrame.SetAsFirstSibling();
+                radarFrame.anchorMin = Vector2.zero;
+                radarFrame.anchorMax = Vector2.one;
+                radarFrame.offsetMin = Vector2.zero;
+                radarFrame.offsetMax = Vector2.zero;
+                var img = frameGo.GetComponent<Image>();
+                img.color = new Color(0.05f, 0.08f, 0.12f, 0.10f);
+                img.raycastTarget = false;
+                var ol = frameGo.GetComponent<Outline>();
+                ol.effectColor = new Color(0.42f, 0.62f, 0.86f, 0.28f);
+                ol.effectDistance = new Vector2(1, -1);
+            }
+
             var pane = new GameObject("Estrutura real do mapa", typeof(RectTransform),
                 typeof(CanvasRenderer), typeof(MirageRadarPlan));
             var area = (RectTransform)pane.transform;
             area.SetParent(radarContainer, false);
-            area.SetSiblingIndex(0);
+            area.SetSiblingIndex(1);
             area.anchorMin = Vector2.zero;
             area.anchorMax = Vector2.one;
             area.offsetMin = new Vector2(8f, 20f);
@@ -1062,9 +1196,9 @@ namespace CS2Prototype.UI
                 Vector2.zero, new Vector2(22f, 19f), TextAnchor.MiddleCenter);
             _radarA.text = "A";
             _radarB.text = "B";
-            _radarA.color = _radarB.color = new Color32(255, 218, 140, 225);
-            _radarA.transform.SetSiblingIndex(1);
-            _radarB.transform.SetSiblingIndex(2);
+            _radarA.color = _radarB.color = new Color32(255, 218, 140, 235);
+            _radarA.transform.SetSiblingIndex(2);
+            _radarB.transform.SetSiblingIndex(3);
             if (radarBombIcon != null)
             {
                 _objectiveIcon = MirageHudExtras.AddLabel(radarBombIcon, "C4 state glyph", font, 13, center,
@@ -1073,15 +1207,106 @@ namespace CS2Prototype.UI
                 _objectiveIcon.fontStyle = FontStyle.Bold;
             }
 
-            _netPanel = MirageHudExtras.AddLabel(radarContainer, "Diagnóstico de conexão", font, 13,
+            _netPanel = MirageHudExtras.AddLabel(radarContainer, "Diagnostico de conexao", font, 12,
                 new Vector2(0f, 0f), new Vector2(114f, -49f), new Vector2(228f, 57f), TextAnchor.MiddleLeft);
             _netPanel.color = new Color32(196, 232, 251, 255);
             _netPanel.gameObject.SetActive(false);
             var outline = _netPanel.gameObject.AddComponent<Outline>();
             outline.effectColor = new Color32(7, 16, 24, 236);
             outline.effectDistance = new Vector2(1, -1);
+            var netBg = _netPanel.GetComponent<Image>();
+            if (netBg == null)
+            {
+                // Add a subtle backing plate behind the net panel.
+                var bgGo = new GameObject("NetPanelBg", typeof(RectTransform), typeof(Image));
+                var bgRt = bgGo.GetComponent<RectTransform>();
+                bgRt.SetParent(radarContainer, false);
+                bgRt.anchorMin = bgRt.anchorMax = new Vector2(0f, 0f);
+                bgRt.pivot = new Vector2(0.5f, 0.5f);
+                bgRt.anchoredPosition = _netPanel.rectTransform.anchoredPosition;
+                bgRt.sizeDelta = _netPanel.rectTransform.sizeDelta + new Vector2(10f, 8f);
+                var bgImg = bgGo.GetComponent<Image>();
+                bgImg.color = new Color(0.04f, 0.07f, 0.11f, 0.72f);
+                bgImg.raycastTarget = false;
+                _netPanel.transform.SetAsLastSibling();
+            }
+
+            if (_radarLabel != null)
+            {
+                _radarLabel.color = new Color(0.86f, 0.92f, 1f, 0.95f);
+                _radarLabel.fontStyle = FontStyle.Bold;
+            }
+            if (_currentCallout != null)
+            {
+                _currentCallout.color = new Color(0.82f, 0.90f, 0.98f, 0.92f);
+            }
 
             EnsureCombatFeedbackUi();
+        }
+
+        private void EnsureModernHudDecor()
+        {
+            // Round banner backdrop
+            if (roundBannerText != null && _roundBannerBg == null)
+            {
+                var bgGo = new GameObject("RoundBannerBg", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+                var bgRt = bgGo.GetComponent<RectTransform>();
+                bgRt.SetParent(roundBannerText.transform.parent, false);
+                bgRt.anchorMin = roundBannerText.rectTransform.anchorMin;
+                bgRt.anchorMax = roundBannerText.rectTransform.anchorMax;
+                bgRt.pivot = roundBannerText.rectTransform.pivot;
+                bgRt.anchoredPosition = roundBannerText.rectTransform.anchoredPosition;
+                bgRt.sizeDelta = roundBannerText.rectTransform.sizeDelta + new Vector2(40f, 18f);
+                _roundBannerBg = bgGo.GetComponent<Image>();
+                _roundBannerBg.color = new Color(0.05f, 0.08f, 0.12f, 0.72f);
+                _roundBannerBg.raycastTarget = false;
+                _roundBannerGroup = bgGo.GetComponent<CanvasGroup>();
+                _roundBannerGroup.alpha = 0f;
+                roundBannerText.transform.SetParent(bgRt, true);
+                roundBannerText.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+                roundBannerText.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+                roundBannerText.rectTransform.anchoredPosition = Vector2.zero;
+                bgGo.SetActive(false);
+            }
+
+            // Warning toast backdrop
+            if (warningToastText != null && _warningToastBg == null)
+            {
+                var bgGo = new GameObject("WarningToastBg", typeof(RectTransform), typeof(Image));
+                var bgRt = bgGo.GetComponent<RectTransform>();
+                bgRt.SetParent(warningToastText.transform.parent, false);
+                bgRt.anchorMin = warningToastText.rectTransform.anchorMin;
+                bgRt.anchorMax = warningToastText.rectTransform.anchorMax;
+                bgRt.pivot = warningToastText.rectTransform.pivot;
+                bgRt.anchoredPosition = warningToastText.rectTransform.anchoredPosition;
+                bgRt.sizeDelta = warningToastText.rectTransform.sizeDelta + new Vector2(28f, 14f);
+                _warningToastBg = bgGo.GetComponent<Image>();
+                _warningToastBg.color = new Color(0.06f, 0.09f, 0.13f, 0.86f);
+                _warningToastBg.raycastTarget = false;
+                warningToastText.transform.SetParent(bgRt, true);
+                warningToastText.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+                warningToastText.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+                warningToastText.rectTransform.anchoredPosition = Vector2.zero;
+                bgGo.SetActive(false);
+            }
+
+            // Killfeed backdrop
+            if (killfeedText != null && _killfeedBg == null)
+            {
+                var bgGo = new GameObject("KillfeedBg", typeof(RectTransform), typeof(Image));
+                var bgRt = bgGo.GetComponent<RectTransform>();
+                bgRt.SetParent(killfeedText.transform.parent, false);
+                bgRt.anchorMin = killfeedText.rectTransform.anchorMin;
+                bgRt.anchorMax = killfeedText.rectTransform.anchorMax;
+                bgRt.pivot = killfeedText.rectTransform.pivot;
+                bgRt.anchoredPosition = killfeedText.rectTransform.anchoredPosition + new Vector2(-4f, 0f);
+                bgRt.sizeDelta = killfeedText.rectTransform.sizeDelta + new Vector2(16f, 10f);
+                _killfeedBg = bgGo.GetComponent<Image>();
+                _killfeedBg.color = new Color(0.04f, 0.06f, 0.10f, 0.40f);
+                _killfeedBg.raycastTarget = false;
+                killfeedText.transform.SetAsLastSibling();
+                bgGo.SetActive(false);
+            }
         }
 
         private void EnsureCombatFeedbackUi()
@@ -1092,7 +1317,7 @@ namespace CS2Prototype.UI
                 killfeedText.alignment = TextAnchor.UpperRight;
                 killfeedText.horizontalOverflow = HorizontalWrapMode.Overflow;
                 killfeedText.verticalOverflow = VerticalWrapMode.Overflow;
-                killfeedText.color = new Color(0.95f, 0.96f, 0.98f, 0.98f);
+                killfeedText.color = new Color(0.95f, 0.97f, 1f, 0.98f);
                 if (killfeedText.GetComponent<Outline>() == null)
                 {
                     var ol = killfeedText.gameObject.AddComponent<Outline>();
@@ -1137,7 +1362,7 @@ namespace CS2Prototype.UI
                 rt.anchorMin = rt.anchorMax = new Vector2(.5f, 0f);
                 rt.pivot = new Vector2(.5f, 1f);
                 rt.anchoredPosition = new Vector2(0f, -2f);
-                rt.sizeDelta = new Vector2(320f, 28f);
+                rt.sizeDelta = new Vector2(360f, 30f);
                 _bombStateText = go.GetComponent<Text>();
                 _bombStateText.font = font;
                 _bombStateText.fontSize = 16;
@@ -1150,6 +1375,24 @@ namespace CS2Prototype.UI
                 ol.effectColor = new Color(0f, 0f, 0f, .9f);
                 ol.effectDistance = new Vector2(1, -1);
                 go.SetActive(false);
+
+                // Backplate for bomb state
+                var bgGo = new GameObject("BombStateBg", typeof(RectTransform), typeof(Image));
+                var bgRt = bgGo.GetComponent<RectTransform>();
+                bgRt.SetParent(parent, false);
+                bgRt.anchorMin = bgRt.anchorMax = new Vector2(.5f, 0f);
+                bgRt.pivot = new Vector2(.5f, 1f);
+                bgRt.anchoredPosition = new Vector2(0f, 0f);
+                bgRt.sizeDelta = new Vector2(360f, 28f);
+                _bombStateBg = bgGo.GetComponent<Image>();
+                _bombStateBg.color = new Color(0.06f, 0.08f, 0.12f, 0.78f);
+                _bombStateBg.raycastTarget = false;
+                _bombStateText.transform.SetParent(bgRt, true);
+                _bombStateText.rectTransform.anchorMin = Vector2.zero;
+                _bombStateText.rectTransform.anchorMax = Vector2.one;
+                _bombStateText.rectTransform.offsetMin = Vector2.zero;
+                _bombStateText.rectTransform.offsetMax = Vector2.zero;
+                bgGo.SetActive(false);
             }
 
             if (_defuseLabelText == null && defuseBarRoot != null)
@@ -1189,10 +1432,10 @@ namespace CS2Prototype.UI
             _nextNetworkText = Time.unscaledTime + .25f;
 
             var t = net.Telemetry;
-            string first = t.HasPingSample ? $"RTT {t.PingMs:F0} ms   ·   Jitter {t.JitterMs:F0} ms" : "RTT: aguardando amostras";
+            string first = t.HasPingSample ? $"RTT {t.PingMs:F0} ms   |   Jitter {t.JitterMs:F0} ms" : "RTT: aguardando amostras";
             string second = t.HasPacketLossSample ? $"Sondas expiradas {t.PacketLossPercent:F0}%" : "Perda de sondas: sem amostra";
             var dispatch = t.Dispatch;
-            string third = $"Fila {dispatch.FramesWithBacklog}q · pico {dispatch.PeakDispatchMs:F1}ms";
+            string third = $"Fila {dispatch.FramesWithBacklog}q  |  pico {dispatch.PeakDispatchMs:F1}ms";
             _netPanel.text = first + "\n" + second + "\n" + third;
         }
 
@@ -1226,7 +1469,7 @@ namespace CS2Prototype.UI
             {
                 _shownDeck = deck;
                 _radarLabel.text = (map != null ? map.displayName : "RADAR") +
-                    (deck > 0 ? "   ▲ ALTO" : deck < 0 ? "   ▼ BAIXO" : "");
+                    (deck > 0 ? "   -  ALTO" : deck < 0 ? "   -  BAIXO" : "");
             }
 
             float halfW = Mathf.Max(0f, (radarContainer.rect.width * .5f) - 8f);

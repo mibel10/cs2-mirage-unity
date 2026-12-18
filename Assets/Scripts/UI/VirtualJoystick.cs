@@ -1,17 +1,15 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 using CS2Prototype.Core;
 
 namespace CS2Prototype.UI
 {
     /// <summary>
-    /// Pro Mobile Dynamic Floating Joystick (Standoff 2 / COD Mobile style):
-    /// - Snaps to wherever your left thumb touches inside the left touch zone
-    /// - Follows thumb smoothly if dragged beyond maxRadius (dynamic follow)
-    /// - Analog Walk vs Run threshold (light push = silent walk, full push = run)
-    /// - Multi-touch pointer isolation & HUD customizer support (Dynamic / Fixed mode)
+    /// Dynamic/fixed floating joystick for mobile movement. Supports drag-to-reposition in edit mode,
+    /// smooth visual feedback, and walk/run threshold based on push magnitude.
     /// </summary>
-    public class VirtualJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
+    public class VirtualJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IPointerCancelHandler
     {
         public RectTransform background;
         public RectTransform handle;
@@ -22,6 +20,7 @@ namespace CS2Prototype.UI
         public bool dynamicMode = true;
         public float idleAlpha = 0.42f;
         public float activeAlpha = 0.92f;
+        public float opacityMultiplier = 1f;
 
         private RectTransform _zoneRect;
         private Vector2 _homeAnchoredPos;
@@ -29,20 +28,22 @@ namespace CS2Prototype.UI
         private int _activePointerId = -1;
         private Vector2 _dragOriginLocal;
         private bool _isDragging;
+        private Vector3 _handleBaseScale = Vector3.one;
+        private Vector3 _backgroundBaseScale = Vector3.one;
 
         private void Awake()
         {
             _zoneRect = GetComponent<RectTransform>();
+            if (handle != null) _handleBaseScale = handle.localScale;
+            if (background != null) _backgroundBaseScale = background.localScale;
             CaptureHomePosition();
         }
 
         private void CaptureHomePosition()
         {
-            if (!_homeInitialized && background != null)
-            {
-                _homeAnchoredPos = background.anchoredPosition;
-                _homeInitialized = true;
-            }
+            if (_homeInitialized || background == null) return;
+            _homeAnchoredPos = background.anchoredPosition;
+            _homeInitialized = true;
         }
 
         public void SetHomePosition(Vector2 anchoredPos)
@@ -50,9 +51,7 @@ namespace CS2Prototype.UI
             _homeAnchoredPos = anchoredPos;
             _homeInitialized = true;
             if (!_isDragging && background != null)
-            {
                 background.anchoredPosition = _homeAnchoredPos;
-            }
         }
 
         public Vector2 GetHomePosition()
@@ -76,18 +75,30 @@ namespace CS2Prototype.UI
             if (paused) ResetJoystick();
         }
 
-        public float opacityMultiplier = 1f;
-
         private void Update()
         {
-            if (visualGroup != null && !MobileHudCustomizer.IsEditMode)
+            bool editMode = MobileHudCustomizer.IsEditMode;
+            float dt = 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime);
+
+            if (visualGroup != null && !editMode)
             {
-                float targetAlpha = (_isDragging ? activeAlpha : idleAlpha) * opacityMultiplier;
-                visualGroup.alpha = Mathf.Lerp(visualGroup.alpha, targetAlpha, 14f * Time.unscaledDeltaTime);
+                float targetAlpha = (_isDragging ? activeAlpha : idleAlpha) * Mathf.Clamp(opacityMultiplier, 0.25f, 1f);
+                visualGroup.alpha = Mathf.Lerp(visualGroup.alpha, targetAlpha, dt);
             }
-            if (!_isDragging && background != null && _homeInitialized && !MobileHudCustomizer.IsEditMode)
+
+            if (background != null && !editMode)
             {
-                background.anchoredPosition = Vector2.Lerp(background.anchoredPosition, _homeAnchoredPos, 16f * Time.unscaledDeltaTime);
+                Vector3 targetScale = _backgroundBaseScale * (_isDragging ? 1.03f : 1f);
+                background.localScale = Vector3.Lerp(background.localScale, targetScale, dt);
+
+                if (!_isDragging && _homeInitialized)
+                    background.anchoredPosition = Vector2.Lerp(background.anchoredPosition, _homeAnchoredPos, 1f - Mathf.Exp(-16f * Time.unscaledDeltaTime));
+            }
+
+            if (handle != null && !editMode)
+            {
+                Vector3 targetHandle = _handleBaseScale * (_isDragging ? 1.06f : 1f);
+                handle.localScale = Vector3.Lerp(handle.localScale, targetHandle, dt);
             }
         }
 
@@ -98,9 +109,10 @@ namespace CS2Prototype.UI
                 MobileHudCustomizer.Instance?.SelectControl(background);
                 return;
             }
-            if (_activePointerId != -1) return;
 
+            if (_activePointerId != -1) return;
             CaptureHomePosition();
+
             _activePointerId = eventData.pointerId;
             _isDragging = true;
 
@@ -128,34 +140,33 @@ namespace CS2Prototype.UI
                 if (background != null) _homeAnchoredPos = background.anchoredPosition;
                 return;
             }
-            if (eventData.pointerId != _activePointerId || _zoneRect == null) return;
 
+            if (eventData.pointerId != _activePointerId || _zoneRect == null) return;
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_zoneRect, eventData.position, eventData.pressEventCamera, out Vector2 localPt))
                 return;
 
             Vector2 delta = localPt - _dragOriginLocal;
-            float scaledMax = maxRadius * (background != null ? background.localScale.x : 1f);
+            float scaledMax = maxRadius * (background != null ? Mathf.Max(0.01f, background.localScale.x) : 1f);
             float dist = delta.magnitude;
 
-            // Dynamic follow: if thumb slides past maxRadius, gently pull base along!
             if (dynamicMode && dist > scaledMax && background != null)
             {
                 Vector2 excess = delta.normalized * (dist - scaledMax);
                 _dragOriginLocal += excess;
                 background.anchoredPosition = _dragOriginLocal;
                 delta = localPt - _dragOriginLocal;
+                dist = delta.magnitude;
             }
 
-            Vector2 clamped = Vector2.ClampMagnitude(delta, scaledMax);
+            Vector2 clamped = dist > scaledMax ? delta / dist * scaledMax : delta;
             if (handle != null)
             {
-                float invScale = background != null && background.localScale.x > 0.01f ? (1f / background.localScale.x) : 1f;
+                float invScale = background != null && Mathf.Abs(background.localScale.x) > 0.01f ? (1f / background.localScale.x) : 1f;
                 handle.anchoredPosition = clamped * invScale;
             }
 
             Vector2 normalized = scaledMax > 0.01f ? (clamped / scaledMax) : Vector2.zero;
             float mag = normalized.magnitude;
-
             if (mag < deadzone)
             {
                 CrossPlatformInput.TouchMoveAxis = Vector2.zero;
@@ -164,15 +175,13 @@ namespace CS2Prototype.UI
             else
             {
                 float remapped = Mathf.InverseLerp(deadzone, 1f, mag);
-                CrossPlatformInput.TouchMoveAxis = normalized.normalized * remapped;
+                CrossPlatformInput.TouchMoveAxis = normalized.sqrMagnitude > 0.0001f ? normalized.normalized * remapped : Vector2.zero;
                 CrossPlatformInput.TouchWalkHeld = remapped < walkThreshold;
             }
         }
 
         public void OnPointerUp(PointerEventData eventData)
         {
-            // uGUI also calls this for canceled touches. An owned pointer
-            // must release even if the HUD entered edit mode during its hold.
             if (eventData.pointerId != _activePointerId) return;
             ResetJoystick();
         }
@@ -187,9 +196,17 @@ namespace CS2Prototype.UI
         {
             _activePointerId = -1;
             _isDragging = false;
-            if (handle != null) handle.anchoredPosition = Vector2.zero;
+            if (handle != null)
+            {
+                handle.anchoredPosition = Vector2.zero;
+                handle.localScale = _handleBaseScale;
+            }
+            if (background != null)
+                background.localScale = _backgroundBaseScale;
             CrossPlatformInput.TouchMoveAxis = Vector2.zero;
             CrossPlatformInput.TouchWalkHeld = false;
         }
+
     }
 }
+
