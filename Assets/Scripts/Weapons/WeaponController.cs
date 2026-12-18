@@ -81,6 +81,7 @@ namespace CS2Prototype.Weapons
         private Material _matCuff, _matStitch, _matGrip;
         private float _objectivePose;
         private bool _objectiveActive;
+        private bool _utilityEquipped;
 
         private PlayerMovement _movement;
         private HUDController _hud;
@@ -388,6 +389,33 @@ namespace CS2Prototype.Weapons
             }
         }
 
+        // Usado pelo sistema de granadas/C4 para "equipar" utilitário como item real.
+        public void SetUtilityEquipped(bool equipped)
+        {
+            _utilityEquipped = equipped;
+            if (ActiveWeapon != null && ActiveWeapon.viewModel != null)
+                ActiveWeapon.viewModel.SetActive(!equipped && _scopeLevel == 0);
+            if (equipped)
+            {
+                _inspectUntil = 0f;
+                _burstRemaining = 0;
+                CancelReload();
+                if (_scopeLevel > 0) SetScopeLevel(0);
+                SetCanShoot(false);
+            }
+            else
+            {
+                var gm = FindFirstObjectByType<CS2Prototype.Core.GameManager>();
+                SetCanShoot(gm == null || gm.CanPlayerFire);
+            }
+        }
+
+        public void ShowActiveViewModel(bool show)
+        {
+            if (ActiveWeapon != null && ActiveWeapon.viewModel != null)
+                ActiveWeapon.viewModel.SetActive(show && _scopeLevel == 0);
+        }
+
         public void SetObjectivePose(bool active,float progress)
         {
             _objectiveActive=active;
@@ -489,7 +517,7 @@ namespace CS2Prototype.Weapons
             {
                 if (_slots[i] != null && _slots[i].viewModel != null)
                 {
-                    _slots[i].viewModel.SetActive(i == _activeSlot);
+                    _slots[i].viewModel.SetActive(!_utilityEquipped && i == _activeSlot);
                 }
             }
 
@@ -1680,20 +1708,44 @@ namespace CS2Prototype.Weapons
             }
             else if (def.id == WeaponId.Glock)
             {
-                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.01f, 0.09f), new Vector3(0.044f, 0.032f, 0.23f), Quaternion.identity, _matPolymer);
-                CreateVMPart(PrimitiveType.Cube, "Slide", root.transform, new Vector3(0f, 0.022f, 0.09f), new Vector3(0.042f, 0.036f, 0.24f), Quaternion.identity, glockSlideMat);
-                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.07f, 0.00f), new Vector3(0.042f, 0.11f, 0.058f), Quaternion.Euler(16f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cube, "MagBase", root.transform, new Vector3(0f, -0.125f, -0.015f), new Vector3(0.044f, 0.016f, 0.062f), Quaternion.Euler(16f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.044f, 0.195f), new Vector3(0.008f, 0.010f, 0.012f), Quaternion.identity, _matChrome);
-                CreateVMPart(PrimitiveType.Cube, "RearSight", root.transform, new Vector3(0f, 0.044f, -0.015f), new Vector3(0.024f, 0.010f, 0.012f), Quaternion.identity, _matChrome);
+                // Glock-style polymer pistol: boxy slide, lower rail, trigger guard, sights
+                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.012f, 0.09f), new Vector3(0.046f, 0.034f, 0.24f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "DustCoverRail", root.transform, new Vector3(0f, -0.018f, 0.16f), new Vector3(0.040f, 0.018f, 0.11f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Slide", root.transform, new Vector3(0f, 0.022f, 0.09f), new Vector3(0.042f, 0.036f, 0.25f), Quaternion.identity, glockSlideMat);
+                CreateVMPart(PrimitiveType.Cube, "SlideTop", root.transform, new Vector3(0f, 0.040f, 0.09f), new Vector3(0.036f, 0.006f, 0.22f), Quaternion.identity, glockSlideMat);
+                CreateVMPart(PrimitiveType.Cube, "EjectionPort", root.transform, new Vector3(0.018f, 0.028f, 0.06f), new Vector3(0.008f, 0.012f, 0.055f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.072f, -0.002f), new Vector3(0.042f, 0.112f, 0.060f), Quaternion.Euler(16f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "GripBackstrap", root.transform, new Vector3(0f, -0.078f, -0.030f), new Vector3(0.038f, 0.10f, 0.018f), Quaternion.Euler(18f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "MagBase", root.transform, new Vector3(0f, -0.128f, -0.018f), new Vector3(0.044f, 0.018f, 0.064f), Quaternion.Euler(16f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.042f, 0.072f), new Vector3(0.012f, 0.010f, 0.075f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuardFront", root.transform, new Vector3(0f, -0.030f, 0.108f), new Vector3(0.012f, 0.028f, 0.010f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.028f, 0.055f), new Vector3(0.006f, 0.022f, 0.010f), Quaternion.Euler(-12f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Barrel", root.transform, new Vector3(0f, 0.018f, 0.23f), new Vector3(0.018f, 0.018f, 0.055f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.048f, 0.196f), new Vector3(0.008f, 0.012f, 0.014f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "RearSightL", root.transform, new Vector3(-0.010f, 0.048f, -0.018f), new Vector3(0.008f, 0.012f, 0.014f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "RearSightR", root.transform, new Vector3(0.010f, 0.048f, -0.018f), new Vector3(0.008f, 0.012f, 0.014f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "RearSightBase", root.transform, new Vector3(0f, 0.044f, -0.018f), new Vector3(0.028f, 0.006f, 0.014f), Quaternion.identity, _matSteel);
             }
             else if (def.id == WeaponId.Deagle)
             {
-                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.008f, 0.12f), new Vector3(0.048f, 0.032f, 0.28f), Quaternion.identity, deagleBodyMat);
-                CreateVMPart(PrimitiveType.Cube, "HeavySlide", root.transform, new Vector3(0f, 0.026f, 0.13f), new Vector3(0.046f, 0.044f, 0.31f), Quaternion.identity, deagleBodyMat);
-                CreateVMPart(PrimitiveType.Cube, "BarrelTip", root.transform, new Vector3(0f, 0.028f, 0.295f), new Vector3(0.038f, 0.038f, 0.05f), Quaternion.identity, _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.075f, 0.005f), new Vector3(0.046f, 0.12f, 0.066f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.054f, 0.27f), new Vector3(0.009f, 0.012f, 0.016f), Quaternion.identity, _matSteel);
+                // Desert Eagle: heavy slide, chunky barrel, muzzle flutes, distinctive sights
+                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.010f, 0.12f), new Vector3(0.050f, 0.034f, 0.29f), Quaternion.identity, deagleBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "LowerRail", root.transform, new Vector3(0f, -0.020f, 0.20f), new Vector3(0.040f, 0.014f, 0.14f), Quaternion.identity, deagleBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "HeavySlide", root.transform, new Vector3(0f, 0.028f, 0.14f), new Vector3(0.048f, 0.046f, 0.33f), Quaternion.identity, deagleBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "SlideRibL", root.transform, new Vector3(-0.020f, 0.034f, 0.14f), new Vector3(0.004f, 0.018f, 0.26f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "SlideRibR", root.transform, new Vector3(0.020f, 0.034f, 0.14f), new Vector3(0.004f, 0.018f, 0.26f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Barrel", root.transform, new Vector3(0f, 0.028f, 0.31f), new Vector3(0.030f, 0.030f, 0.08f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "MuzzleBrake", root.transform, new Vector3(0f, 0.028f, 0.355f), new Vector3(0.036f, 0.036f, 0.028f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "MuzzlePort", root.transform, new Vector3(0f, 0.036f, 0.352f), new Vector3(0.018f, 0.008f, 0.018f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.078f, 0.004f), new Vector3(0.048f, 0.122f, 0.068f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "GripPanel", root.transform, new Vector3(0f, -0.080f, 0.002f), new Vector3(0.050f, 0.085f, 0.050f), Quaternion.Euler(15f, 0f, 0f), _matGrip);
+                CreateVMPart(PrimitiveType.Cube, "MagBase", root.transform, new Vector3(0f, -0.138f, -0.012f), new Vector3(0.048f, 0.020f, 0.070f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.046f, 0.095f), new Vector3(0.014f, 0.010f, 0.090f), Quaternion.identity, deagleBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.032f, 0.072f), new Vector3(0.006f, 0.024f, 0.010f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Hammer", root.transform, new Vector3(0f, 0.048f, -0.012f), new Vector3(0.012f, 0.020f, 0.016f), Quaternion.Euler(-18f, 0f, 0f), _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.058f, 0.285f), new Vector3(0.010f, 0.014f, 0.018f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "RearSightL", root.transform, new Vector3(-0.012f, 0.058f, 0.015f), new Vector3(0.008f, 0.014f, 0.018f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "RearSightR", root.transform, new Vector3(0.012f, 0.058f, 0.015f), new Vector3(0.008f, 0.014f, 0.018f), Quaternion.identity, _matSteel);
             }
             else if (def.id == WeaponId.M4A4)
             {
@@ -1701,12 +1753,28 @@ namespace CS2Prototype.Weapons
                 CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
 
                 CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.008f, 0.08f), new Vector3(0.058f, 0.085f, 0.28f), Quaternion.identity, m4BodyMat);
+                CreateVMPart(PrimitiveType.Cube, "UpperReceiver", root.transform, new Vector3(0f, 0.044f, 0.06f), new Vector3(0.052f, 0.030f, 0.24f), Quaternion.identity, m4BodyMat);
                 CreateVMPart(PrimitiveType.Cube, "QuadRail", root.transform, new Vector3(0f, 0.015f, 0.33f), new Vector3(0.054f, 0.060f, 0.24f), Quaternion.identity, m4BodyMat);
-                CreateVMPart(PrimitiveType.Cube, "CarryHandle", root.transform, new Vector3(0f, 0.068f, 0.07f), new Vector3(0.034f, 0.036f, 0.20f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "RailSlots", root.transform, new Vector3(0f, 0.046f, 0.33f), new Vector3(0.048f, 0.006f, 0.22f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "HandguardBottom", root.transform, new Vector3(0f, -0.018f, 0.33f), new Vector3(0.050f, 0.012f, 0.22f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "CarryHandle", root.transform, new Vector3(0f, 0.070f, 0.07f), new Vector3(0.034f, 0.036f, 0.20f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "CarryHole", root.transform, new Vector3(0f, 0.066f, 0.07f), new Vector3(0.022f, 0.018f, 0.12f), Quaternion.identity, m4BodyMat);
+                CreateVMPart(PrimitiveType.Cube, "ChargingHandle", root.transform, new Vector3(0f, 0.052f, -0.05f), new Vector3(0.030f, 0.010f, 0.030f), Quaternion.identity, _matSteel);
                 CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, 0.002f, -0.17f), new Vector3(0.046f, 0.088f, 0.22f), Quaternion.identity, m4BodyMat);
+                CreateVMPart(PrimitiveType.Cube, "StockTube", root.transform, new Vector3(0f, -0.006f, -0.08f), new Vector3(0.030f, 0.030f, 0.10f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "StockPad", root.transform, new Vector3(0f, 0.0f, -0.285f), new Vector3(0.048f, 0.092f, 0.025f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "PistolGrip", root.transform, new Vector3(0f, -0.066f, -0.01f), new Vector3(0.042f, 0.098f, 0.054f), Quaternion.Euler(18f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.034f, 0.055f), new Vector3(0.012f, 0.008f, 0.070f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.022f, 0.040f), new Vector3(0.006f, 0.020f, 0.010f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "MagWell", root.transform, new Vector3(0f, -0.040f, 0.12f), new Vector3(0.040f, 0.040f, 0.055f), Quaternion.identity, m4BodyMat);
                 CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.016f, 0.54f), new Vector3(0.022f, 0.14f, 0.022f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "FrontSightTriangle", root.transform, new Vector3(0f, 0.052f, 0.49f), new Vector3(0.018f, 0.055f, 0.028f), Quaternion.identity, _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.10f, 0.13f), new Vector3(0.036f, 0.16f, 0.066f), Quaternion.Euler(8f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "GasBlock", root.transform, new Vector3(0f, 0.016f, 0.44f), new Vector3(0.030f, 0.030f, 0.030f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Muzzle", root.transform, new Vector3(0f, 0.016f, 0.69f), new Vector3(0.030f, 0.030f, 0.055f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSightBase", root.transform, new Vector3(0f, 0.042f, 0.49f), new Vector3(0.026f, 0.018f, 0.020f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSightTriangle", root.transform, new Vector3(0f, 0.062f, 0.49f), new Vector3(0.010f, 0.040f, 0.018f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "RearSight", root.transform, new Vector3(0f, 0.058f, -0.01f), new Vector3(0.030f, 0.022f, 0.022f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "RearSightAperture", root.transform, new Vector3(0f, 0.062f, -0.01f), new Vector3(0.012f, 0.012f, 0.024f), Quaternion.identity, m4BodyMat);
+                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.105f, 0.13f), new Vector3(0.036f, 0.16f, 0.066f), Quaternion.Euler(8f, 0f, 0f), _matSteel);
             }
             else if (def.id == WeaponId.AK47)
             {
@@ -1715,108 +1783,212 @@ namespace CS2Prototype.Weapons
 
                 CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.005f, 0.08f), new Vector3(0.058f, 0.082f, 0.30f), Quaternion.identity, akBodyMat);
                 CreateVMPart(PrimitiveType.Cube, "DustCover", root.transform, new Vector3(0f, 0.052f, 0.07f), new Vector3(0.050f, 0.022f, 0.26f), Quaternion.identity, akBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "RearSightBlock", root.transform, new Vector3(0f, 0.046f, -0.02f), new Vector3(0.034f, 0.018f, 0.050f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "RearSightLeaf", root.transform, new Vector3(0f, 0.058f, -0.03f), new Vector3(0.010f, 0.020f, 0.030f), Quaternion.Euler(-8f, 0f, 0f), _matSteel);
                 CreateVMPart(PrimitiveType.Cube, "WoodStock", root.transform, new Vector3(0f, -0.025f, -0.17f), new Vector3(0.048f, 0.085f, 0.24f), Quaternion.Euler(6f, 0f, 0f), skinMat != null ? skinMat : _matWood);
+                CreateVMPart(PrimitiveType.Cube, "StockButt", root.transform, new Vector3(0f, -0.030f, -0.295f), new Vector3(0.050f, 0.095f, 0.025f), Quaternion.Euler(6f, 0f, 0f), _matSteel);
                 CreateVMPart(PrimitiveType.Cube, "WoodHandguard", root.transform, new Vector3(0f, 0.002f, 0.33f), new Vector3(0.054f, 0.065f, 0.22f), Quaternion.identity, skinMat != null ? skinMat : _matWood);
+                CreateVMPart(PrimitiveType.Cube, "LowerHandguard", root.transform, new Vector3(0f, -0.026f, 0.33f), new Vector3(0.048f, 0.018f, 0.20f), Quaternion.identity, skinMat != null ? skinMat : _matWood);
                 CreateVMPart(PrimitiveType.Cylinder, "GasTube", root.transform, new Vector3(0f, 0.042f, 0.34f), new Vector3(0.024f, 0.11f, 0.024f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
-                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.015f, 0.54f), new Vector3(0.022f, 0.15f, 0.022f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "FrontSightPost", root.transform, new Vector3(0f, 0.045f, 0.62f), new Vector3(0.016f, 0.045f, 0.018f), Quaternion.identity, _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "PistolGrip", root.transform, new Vector3(0f, -0.065f, -0.01f), new Vector3(0.042f, 0.095f, 0.052f), Quaternion.Euler(18f, 0f, 0f), _matWood);
-                CreateVMPart(PrimitiveType.Cube, "Mag_Upper", root.transform, new Vector3(0f, -0.09f, 0.13f), new Vector3(0.038f, 0.12f, 0.068f), Quaternion.Euler(14f, 0f, 0f), _matBakelite);
-                CreateVMPart(PrimitiveType.Cube, "Mag_Lower", root.transform, new Vector3(0f, -0.18f, 0.16f), new Vector3(0.036f, 0.10f, 0.064f), Quaternion.Euler(28f, 0f, 0f), _matBakelite);
+                CreateVMPart(PrimitiveType.Cube, "GasBlock", root.transform, new Vector3(0f, 0.028f, 0.47f), new Vector3(0.030f, 0.032f, 0.040f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.015f, 0.56f), new Vector3(0.022f, 0.17f, 0.022f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "MuzzleBrake", root.transform, new Vector3(0f, 0.015f, 0.74f), new Vector3(0.028f, 0.026f, 0.055f), Quaternion.Euler(0f, 0f, 18f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSightBase", root.transform, new Vector3(0f, 0.030f, 0.62f), new Vector3(0.024f, 0.018f, 0.020f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSightPost", root.transform, new Vector3(0f, 0.052f, 0.62f), new Vector3(0.010f, 0.040f, 0.012f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "PistolGrip", root.transform, new Vector3(0f, -0.066f, -0.01f), new Vector3(0.042f, 0.096f, 0.052f), Quaternion.Euler(18f, 0f, 0f), _matWood);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.038f, 0.05f), new Vector3(0.012f, 0.008f, 0.075f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.024f, 0.035f), new Vector3(0.006f, 0.022f, 0.010f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "MagWell", root.transform, new Vector3(0f, -0.035f, 0.12f), new Vector3(0.040f, 0.028f, 0.060f), Quaternion.identity, akBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "Mag_Upper", root.transform, new Vector3(0f, -0.092f, 0.13f), new Vector3(0.038f, 0.12f, 0.068f), Quaternion.Euler(14f, 0f, 0f), _matBakelite);
+                CreateVMPart(PrimitiveType.Cube, "Mag_Lower", root.transform, new Vector3(0f, -0.182f, 0.162f), new Vector3(0.036f, 0.10f, 0.064f), Quaternion.Euler(28f, 0f, 0f), _matBakelite);
             }
             else if (def.id == WeaponId.Scout)
             {
-                // Sleek lightweight SSG 08 (Scout) sniper rifle — matte graphite chassis + slim free-float barrel
+                // SSG 08 (Scout): lightweight bolt sniper, slim barrel, compact scope, skeletonized stock feel
                 Material scoutBodyMat = skinMat != null ? skinMat : _matSteel;
-                CreateVMPart(PrimitiveType.Cube, "Chassis", root.transform, new Vector3(0f, 0.004f, 0.14f), new Vector3(0.044f, 0.048f, 0.44f), Quaternion.identity, scoutBodyMat);
-                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.012f, -0.15f), new Vector3(0.038f, 0.056f, 0.22f), Quaternion.identity, _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "SlimBarrel", root.transform, new Vector3(0f, 0.020f, 0.50f), new Vector3(0.020f, 0.24f, 0.020f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.042f, 0.10f), new Vector3(0.036f, 0.042f, 0.085f), Quaternion.identity, _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "BoltHandle", root.transform, new Vector3(0.035f, 0.022f, 0.02f), new Vector3(0.012f, 0.030f, 0.012f), Quaternion.Euler(0f, 0f, 90f), _matChrome);
-                CreateVMPart(PrimitiveType.Cube, "ScopeMount_F", root.transform, new Vector3(0f, 0.042f, 0.19f), new Vector3(0.022f, 0.028f, 0.020f), Quaternion.identity, _matPolymer);
-                CreateVMPart(PrimitiveType.Cube, "ScopeMount_R", root.transform, new Vector3(0f, 0.042f, 0.06f), new Vector3(0.022f, 0.028f, 0.020f), Quaternion.identity, _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "ScopeTube", root.transform, new Vector3(0f, 0.072f, 0.13f), new Vector3(0.036f, 0.13f, 0.036f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "ScopeBell", root.transform, new Vector3(0f, 0.072f, 0.255f), new Vector3(0.048f, 0.038f, 0.048f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "ScopeLens", root.transform, new Vector3(0f, 0.072f, 0.00f), new Vector3(0.032f, 0.005f, 0.032f), Quaternion.Euler(90f, 0f, 0f), _matLens);
-            }
-            else if (def.id == WeaponId.AWP)
-            {
                 CreateLayeredSleeve(root.transform, "L", new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f));
                 CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.25f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
 
-                CreateVMPart(PrimitiveType.Cube, "Chassis", root.transform, new Vector3(0f, -0.005f, 0.16f), new Vector3(0.062f, 0.078f, 0.46f), Quaternion.identity, awpChassisMat);
-                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.02f, -0.18f), new Vector3(0.054f, 0.088f, 0.26f), Quaternion.identity, awpChassisMat);
-                CreateVMPart(PrimitiveType.Cube, "CheekRest", root.transform, new Vector3(0f, 0.035f, -0.18f), new Vector3(0.050f, 0.028f, 0.14f), Quaternion.identity, _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "HeavyBarrel", root.transform, new Vector3(0f, 0.022f, 0.56f), new Vector3(0.028f, 0.26f, 0.028f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "MuzzleBrake", root.transform, new Vector3(0f, 0.022f, 0.83f), new Vector3(0.036f, 0.036f, 0.06f), Quaternion.identity, _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.055f, 0.12f), new Vector3(0.044f, 0.055f, 0.095f), Quaternion.identity, _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "BoltHandle", root.transform, new Vector3(0.042f, 0.025f, 0.03f), new Vector3(0.015f, 0.035f, 0.015f), Quaternion.Euler(0f, 0f, 90f), _matChrome);
-                CreateVMPart(PrimitiveType.Cube, "ScopeMount_F", root.transform, new Vector3(0f, 0.048f, 0.20f), new Vector3(0.026f, 0.035f, 0.025f), Quaternion.identity, _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "ScopeMount_R", root.transform, new Vector3(0f, 0.048f, 0.06f), new Vector3(0.026f, 0.035f, 0.025f), Quaternion.identity, _matSteel);
-                CreateVMPart(PrimitiveType.Cylinder, "ScopeTube", root.transform, new Vector3(0f, 0.082f, 0.13f), new Vector3(0.044f, 0.14f, 0.044f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "ScopeBell", root.transform, new Vector3(0f, 0.082f, 0.27f), new Vector3(0.058f, 0.045f, 0.058f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "ScopeLens", root.transform, new Vector3(0f, 0.082f, -0.012f), new Vector3(0.038f, 0.005f, 0.038f), Quaternion.Euler(90f, 0f, 0f), _matLens);
+                CreateVMPart(PrimitiveType.Cube, "Chassis", root.transform, new Vector3(0f, 0.004f, 0.14f), new Vector3(0.046f, 0.050f, 0.46f), Quaternion.identity, scoutBodyMat);
+                CreateVMPart(PrimitiveType.Cube, "ReceiverTop", root.transform, new Vector3(0f, 0.034f, 0.06f), new Vector3(0.040f, 0.018f, 0.22f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.014f, -0.16f), new Vector3(0.040f, 0.062f, 0.24f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "StockPad", root.transform, new Vector3(0f, -0.016f, -0.285f), new Vector3(0.042f, 0.070f, 0.022f), Quaternion.identity, _matGrip);
+                CreateVMPart(PrimitiveType.Cube, "CheekRest", root.transform, new Vector3(0f, 0.030f, -0.14f), new Vector3(0.038f, 0.020f, 0.14f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "PistolGrip", root.transform, new Vector3(0f, -0.060f, -0.02f), new Vector3(0.036f, 0.085f, 0.050f), Quaternion.Euler(18f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.032f, 0.045f), new Vector3(0.010f, 0.008f, 0.065f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.020f, 0.032f), new Vector3(0.005f, 0.018f, 0.009f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "SlimBarrel", root.transform, new Vector3(0f, 0.020f, 0.52f), new Vector3(0.020f, 0.26f, 0.020f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Muzzle", root.transform, new Vector3(0f, 0.020f, 0.79f), new Vector3(0.026f, 0.026f, 0.040f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Forend", root.transform, new Vector3(0f, -0.006f, 0.34f), new Vector3(0.042f, 0.040f, 0.20f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.046f, 0.10f), new Vector3(0.036f, 0.050f, 0.085f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "BoltHandle", root.transform, new Vector3(0.036f, 0.024f, 0.02f), new Vector3(0.012f, 0.032f, 0.012f), Quaternion.Euler(0f, 0f, 90f), _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "BoltBody", root.transform, new Vector3(0.014f, 0.026f, 0.02f), new Vector3(0.028f, 0.016f, 0.070f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "ScopeMount_F", root.transform, new Vector3(0f, 0.046f, 0.19f), new Vector3(0.024f, 0.030f, 0.022f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "ScopeMount_R", root.transform, new Vector3(0f, 0.046f, 0.06f), new Vector3(0.024f, 0.030f, 0.022f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeTube", root.transform, new Vector3(0f, 0.076f, 0.13f), new Vector3(0.036f, 0.13f, 0.036f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeBellFront", root.transform, new Vector3(0f, 0.076f, 0.255f), new Vector3(0.048f, 0.038f, 0.048f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeBellRear", root.transform, new Vector3(0f, 0.076f, 0.01f), new Vector3(0.042f, 0.028f, 0.042f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeLensRear", root.transform, new Vector3(0f, 0.076f, -0.005f), new Vector3(0.030f, 0.004f, 0.030f), Quaternion.Euler(90f, 0f, 0f), _matLens);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeLensFront", root.transform, new Vector3(0f, 0.076f, 0.292f), new Vector3(0.034f, 0.004f, 0.034f), Quaternion.Euler(90f, 0f, 0f), _matLens);
+            }
+            else if (def.id == WeaponId.AWP)
+            {
+                // AWP: heavy sniper, thick barrel, big scope, bipod, muzzle brake, box mag
+                CreateLayeredSleeve(root.transform, "L", new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f));
+                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.26f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
+
+                CreateVMPart(PrimitiveType.Cube, "Chassis", root.transform, new Vector3(0f, -0.005f, 0.16f), new Vector3(0.064f, 0.080f, 0.48f), Quaternion.identity, awpChassisMat);
+                CreateVMPart(PrimitiveType.Cube, "ReceiverTop", root.transform, new Vector3(0f, 0.042f, 0.08f), new Vector3(0.052f, 0.020f, 0.24f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.020f, -0.19f), new Vector3(0.056f, 0.090f, 0.28f), Quaternion.identity, awpChassisMat);
+                CreateVMPart(PrimitiveType.Cube, "StockPad", root.transform, new Vector3(0f, -0.025f, -0.335f), new Vector3(0.058f, 0.098f, 0.030f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "CheekRest", root.transform, new Vector3(0f, 0.036f, -0.18f), new Vector3(0.052f, 0.030f, 0.16f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "PistolGrip", root.transform, new Vector3(0f, -0.076f, -0.02f), new Vector3(0.042f, 0.098f, 0.056f), Quaternion.Euler(18f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.042f, 0.05f), new Vector3(0.012f, 0.008f, 0.080f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.028f, 0.035f), new Vector3(0.006f, 0.022f, 0.010f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "HeavyBarrel", root.transform, new Vector3(0f, 0.022f, 0.58f), new Vector3(0.030f, 0.28f, 0.030f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "BarrelShroud", root.transform, new Vector3(0f, 0.010f, 0.40f), new Vector3(0.048f, 0.050f, 0.22f), Quaternion.identity, awpChassisMat);
+                CreateVMPart(PrimitiveType.Cube, "MuzzleBrake", root.transform, new Vector3(0f, 0.022f, 0.87f), new Vector3(0.038f, 0.038f, 0.065f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "MuzzleVentL", root.transform, new Vector3(-0.020f, 0.022f, 0.86f), new Vector3(0.006f, 0.016f, 0.030f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "MuzzleVentR", root.transform, new Vector3(0.020f, 0.022f, 0.86f), new Vector3(0.006f, 0.016f, 0.030f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.058f, 0.12f), new Vector3(0.046f, 0.060f, 0.10f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "MagBase", root.transform, new Vector3(0f, -0.090f, 0.12f), new Vector3(0.048f, 0.012f, 0.104f), Quaternion.identity, _matGrip);
+                CreateVMPart(PrimitiveType.Cylinder, "BoltHandle", root.transform, new Vector3(0.044f, 0.028f, 0.03f), new Vector3(0.015f, 0.036f, 0.015f), Quaternion.Euler(0f, 0f, 90f), _matChrome);
+                CreateVMPart(PrimitiveType.Sphere, "BoltKnob", root.transform, new Vector3(0.082f, 0.028f, 0.03f), new Vector3(0.028f, 0.028f, 0.028f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "BoltBody", root.transform, new Vector3(0.018f, 0.030f, 0.03f), new Vector3(0.032f, 0.020f, 0.085f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "ScopeMount_F", root.transform, new Vector3(0f, 0.054f, 0.20f), new Vector3(0.028f, 0.036f, 0.026f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "ScopeMount_R", root.transform, new Vector3(0f, 0.054f, 0.06f), new Vector3(0.028f, 0.036f, 0.026f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeTube", root.transform, new Vector3(0f, 0.088f, 0.13f), new Vector3(0.046f, 0.15f, 0.046f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeBellFront", root.transform, new Vector3(0f, 0.088f, 0.275f), new Vector3(0.060f, 0.048f, 0.060f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeBellRear", root.transform, new Vector3(0f, 0.088f, -0.01f), new Vector3(0.052f, 0.034f, 0.052f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeLensRear", root.transform, new Vector3(0f, 0.088f, -0.028f), new Vector3(0.038f, 0.004f, 0.038f), Quaternion.Euler(90f, 0f, 0f), _matLens);
+                CreateVMPart(PrimitiveType.Cylinder, "ScopeLensFront", root.transform, new Vector3(0f, 0.088f, 0.322f), new Vector3(0.042f, 0.004f, 0.042f), Quaternion.Euler(90f, 0f, 0f), _matLens);
+                CreateVMPart(PrimitiveType.Cube, "BipodMount", root.transform, new Vector3(0f, -0.018f, 0.52f), new Vector3(0.030f, 0.018f, 0.040f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "BipodL", root.transform, new Vector3(-0.024f, -0.055f, 0.56f), new Vector3(0.010f, 0.010f, 0.18f), Quaternion.Euler(18f, -10f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "BipodR", root.transform, new Vector3(0.024f, -0.055f, 0.56f), new Vector3(0.010f, 0.010f, 0.18f), Quaternion.Euler(18f, 10f, 0f), _matSteel);
             }
             else if (def.id == WeaponId.AutoPistol)
             {
+                // Tec-9 style: angular polymer auto pistol, tall mag, barrel shroud, aggressive sights
                 Material autoMat = skinMat != null ? skinMat : _matPolymer;
-                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.008f, 0.10f), new Vector3(0.046f, 0.034f, 0.25f), Quaternion.identity, autoMat);
-                CreateVMPart(PrimitiveType.Cube, "Slide", root.transform, new Vector3(0f, 0.024f, 0.11f), new Vector3(0.044f, 0.038f, 0.27f), Quaternion.identity, _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.072f, 0.00f), new Vector3(0.044f, 0.115f, 0.060f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cube, "MagBase", root.transform, new Vector3(0f, -0.128f, -0.016f), new Vector3(0.046f, 0.018f, 0.064f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cube, "BarrelTip", root.transform, new Vector3(0f, 0.024f, 0.255f), new Vector3(0.030f, 0.030f, 0.040f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.010f, 0.10f), new Vector3(0.048f, 0.036f, 0.26f), Quaternion.identity, autoMat);
+                CreateVMPart(PrimitiveType.Cube, "Upper", root.transform, new Vector3(0f, 0.022f, 0.12f), new Vector3(0.044f, 0.034f, 0.28f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "BarrelShroud", root.transform, new Vector3(0f, 0.018f, 0.28f), new Vector3(0.034f, 0.034f, 0.10f), Quaternion.identity, autoMat);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.020f, 0.34f), new Vector3(0.018f, 0.05f, 0.018f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "MuzzleTip", root.transform, new Vector3(0f, 0.020f, 0.395f), new Vector3(0.024f, 0.024f, 0.020f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.074f, 0.00f), new Vector3(0.044f, 0.118f, 0.062f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "GripTexture", root.transform, new Vector3(0f, -0.078f, -0.002f), new Vector3(0.046f, 0.080f, 0.046f), Quaternion.Euler(15f, 0f, 0f), _matGrip);
+                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.145f, -0.015f), new Vector3(0.040f, 0.11f, 0.056f), Quaternion.Euler(14f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "MagBase", root.transform, new Vector3(0f, -0.200f, -0.032f), new Vector3(0.044f, 0.018f, 0.060f), Quaternion.Euler(14f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.040f, 0.085f), new Vector3(0.012f, 0.010f, 0.085f), Quaternion.identity, autoMat);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.028f, 0.062f), new Vector3(0.006f, 0.022f, 0.010f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.046f, 0.235f), new Vector3(0.008f, 0.016f, 0.012f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "RearSightL", root.transform, new Vector3(-0.010f, 0.046f, -0.005f), new Vector3(0.008f, 0.014f, 0.014f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "RearSightR", root.transform, new Vector3(0.010f, 0.046f, -0.005f), new Vector3(0.008f, 0.014f, 0.014f), Quaternion.identity, _matChrome);
             }
             else if (def.id == WeaponId.Revolver)
             {
+                // R8 Revolver: heavy frame, fluted cylinder, long barrel, wood grip, hammer
                 Material revMat = skinMat != null ? skinMat : _matChrome;
-                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.006f, 0.10f), new Vector3(0.050f, 0.036f, 0.24f), Quaternion.identity, revMat);
-                CreateVMPart(PrimitiveType.Cylinder, "Cylinder", root.transform, new Vector3(0f, 0.018f, 0.07f), new Vector3(0.052f, 0.030f, 0.052f), Quaternion.Euler(0f, 0f, 90f), _matSteel);
-                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.024f, 0.24f), new Vector3(0.026f, 0.10f, 0.026f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.072f, -0.01f), new Vector3(0.046f, 0.115f, 0.062f), Quaternion.Euler(16f, 0f, 0f), _matWood);
-                CreateVMPart(PrimitiveType.Cube, "Hammer", root.transform, new Vector3(0f, 0.040f, -0.01f), new Vector3(0.012f, 0.020f, 0.018f), Quaternion.Euler(-20f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.006f, 0.10f), new Vector3(0.052f, 0.038f, 0.25f), Quaternion.identity, revMat);
+                CreateVMPart(PrimitiveType.Cube, "TopStrap", root.transform, new Vector3(0f, 0.034f, 0.12f), new Vector3(0.028f, 0.012f, 0.22f), Quaternion.identity, revMat);
+                CreateVMPart(PrimitiveType.Cylinder, "Cylinder", root.transform, new Vector3(0f, 0.016f, 0.07f), new Vector3(0.054f, 0.034f, 0.054f), Quaternion.Euler(0f, 0f, 90f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "CylinderFlute", root.transform, new Vector3(0f, 0.016f, 0.07f), new Vector3(0.056f, 0.010f, 0.056f), Quaternion.Euler(0f, 0f, 90f), _matChrome);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.024f, 0.26f), new Vector3(0.028f, 0.12f, 0.028f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Underlug", root.transform, new Vector3(0f, 0.006f, 0.24f), new Vector3(0.024f, 0.018f, 0.12f), Quaternion.identity, revMat);
+                CreateVMPart(PrimitiveType.Cube, "Muzzle", root.transform, new Vector3(0f, 0.024f, 0.385f), new Vector3(0.032f, 0.032f, 0.025f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.074f, -0.012f), new Vector3(0.046f, 0.118f, 0.064f), Quaternion.Euler(16f, 0f, 0f), _matWood);
+                CreateVMPart(PrimitiveType.Cube, "GripPanel", root.transform, new Vector3(0f, -0.076f, -0.014f), new Vector3(0.048f, 0.082f, 0.046f), Quaternion.Euler(16f, 0f, 0f), _matGrip);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.038f, 0.075f), new Vector3(0.012f, 0.010f, 0.070f), Quaternion.identity, revMat);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.024f, 0.058f), new Vector3(0.006f, 0.022f, 0.010f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Hammer", root.transform, new Vector3(0f, 0.044f, -0.015f), new Vector3(0.012f, 0.022f, 0.018f), Quaternion.Euler(-22f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "RearSight", root.transform, new Vector3(0f, 0.042f, -0.005f), new Vector3(0.020f, 0.010f, 0.018f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.044f, 0.30f), new Vector3(0.008f, 0.012f, 0.014f), Quaternion.identity, _matChrome);
             }
             else if (def.id == WeaponId.SilencedPistol)
             {
+                // USP-S: tactical pistol with threaded barrel and suppressor, under-rail, clean sights
                 Material uspMat = skinMat != null ? skinMat : _matSteel;
-                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.010f, 0.095f), new Vector3(0.045f, 0.032f, 0.235f), Quaternion.identity, uspMat);
-                CreateVMPart(PrimitiveType.Cube, "Slide", root.transform, new Vector3(0f, 0.022f, 0.095f), new Vector3(0.043f, 0.036f, 0.245f), Quaternion.identity, uspMat);
-                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.070f, 0.00f), new Vector3(0.043f, 0.110f, 0.058f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.022f, 0.27f), new Vector3(0.020f, 0.055f, 0.020f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
-                CreateVMPart(PrimitiveType.Cylinder, "Suppressor", root.transform, new Vector3(0f, 0.022f, 0.38f), new Vector3(0.034f, 0.085f, 0.034f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Frame", root.transform, new Vector3(0f, -0.012f, 0.095f), new Vector3(0.046f, 0.034f, 0.24f), Quaternion.identity, uspMat);
+                CreateVMPart(PrimitiveType.Cube, "Rail", root.transform, new Vector3(0f, -0.022f, 0.16f), new Vector3(0.036f, 0.012f, 0.10f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Slide", root.transform, new Vector3(0f, 0.022f, 0.095f), new Vector3(0.044f, 0.038f, 0.25f), Quaternion.identity, uspMat);
+                CreateVMPart(PrimitiveType.Cube, "SlideSerraL", root.transform, new Vector3(-0.022f, 0.022f, -0.01f), new Vector3(0.002f, 0.020f, 0.06f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "SlideSerraR", root.transform, new Vector3(0.022f, 0.022f, -0.01f), new Vector3(0.002f, 0.020f, 0.06f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Grip", root.transform, new Vector3(0f, -0.072f, -0.002f), new Vector3(0.044f, 0.112f, 0.060f), Quaternion.Euler(15f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "GripTexture", root.transform, new Vector3(0f, -0.076f, -0.004f), new Vector3(0.046f, 0.078f, 0.044f), Quaternion.Euler(15f, 0f, 0f), _matGrip);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.042f, 0.078f), new Vector3(0.012f, 0.010f, 0.078f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.028f, 0.060f), new Vector3(0.006f, 0.022f, 0.010f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.022f, 0.27f), new Vector3(0.020f, 0.060f, 0.020f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "Suppressor", root.transform, new Vector3(0f, 0.022f, 0.40f), new Vector3(0.036f, 0.10f, 0.036f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "SuppressorTip", root.transform, new Vector3(0f, 0.022f, 0.505f), new Vector3(0.032f, 0.012f, 0.032f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.048f, 0.20f), new Vector3(0.008f, 0.012f, 0.012f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "RearSightL", root.transform, new Vector3(-0.010f, 0.048f, -0.01f), new Vector3(0.008f, 0.012f, 0.014f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "RearSightR", root.transform, new Vector3(0.010f, 0.048f, -0.01f), new Vector3(0.008f, 0.012f, 0.014f), Quaternion.identity, _matChrome);
             }
             else if (def.id == WeaponId.SilencedSMG)
             {
+                // MP5-SD style: integral suppressor, slim receiver, top rail, curved mag
                 Material smgMat = skinMat != null ? skinMat : _matPolymer;
                 CreateLayeredSleeve(root.transform, "L", new Vector3(-0.13f, -0.12f, 0.04f), new Vector3(0.070f, 0.070f, 0.30f), Quaternion.Euler(18f, 30f, 0f));
                 CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.22f), new Vector3(0.066f, 0.060f, 0.085f), Quaternion.identity);
-                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.006f, 0.10f), new Vector3(0.054f, 0.078f, 0.30f), Quaternion.identity, smgMat);
-                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.005f, -0.13f), new Vector3(0.044f, 0.070f, 0.16f), Quaternion.identity, smgMat);
-                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.018f, 0.34f), new Vector3(0.022f, 0.10f, 0.022f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
-                CreateVMPart(PrimitiveType.Cylinder, "Suppressor", root.transform, new Vector3(0f, 0.018f, 0.49f), new Vector3(0.038f, 0.11f, 0.038f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
-                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.085f, 0.12f), new Vector3(0.034f, 0.14f, 0.058f), Quaternion.Euler(6f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.006f, 0.10f), new Vector3(0.054f, 0.078f, 0.32f), Quaternion.identity, smgMat);
+                CreateVMPart(PrimitiveType.Cube, "UpperRail", root.transform, new Vector3(0f, 0.050f, 0.10f), new Vector3(0.040f, 0.010f, 0.24f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.006f, -0.14f), new Vector3(0.046f, 0.074f, 0.18f), Quaternion.identity, smgMat);
+                CreateVMPart(PrimitiveType.Cube, "StockPad", root.transform, new Vector3(0f, -0.008f, -0.235f), new Vector3(0.048f, 0.080f, 0.020f), Quaternion.identity, _matGrip);
+                CreateVMPart(PrimitiveType.Cube, "PistolGrip", root.transform, new Vector3(0f, -0.058f, -0.01f), new Vector3(0.038f, 0.085f, 0.050f), Quaternion.Euler(18f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.030f, 0.05f), new Vector3(0.010f, 0.008f, 0.060f), Quaternion.identity, smgMat);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.018f, 0.038f), new Vector3(0.005f, 0.018f, 0.009f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Handguard", root.transform, new Vector3(0f, -0.010f, 0.30f), new Vector3(0.046f, 0.050f, 0.18f), Quaternion.identity, smgMat);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.018f, 0.36f), new Vector3(0.022f, 0.11f, 0.022f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "Suppressor", root.transform, new Vector3(0f, 0.018f, 0.52f), new Vector3(0.040f, 0.13f, 0.040f), Quaternion.Euler(90f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cylinder, "SuppressorTip", root.transform, new Vector3(0f, 0.018f, 0.655f), new Vector3(0.036f, 0.012f, 0.036f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.060f, 0.34f), new Vector3(0.010f, 0.020f, 0.012f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "RearSight", root.transform, new Vector3(0f, 0.060f, -0.02f), new Vector3(0.024f, 0.018f, 0.014f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Mag", root.transform, new Vector3(0f, -0.090f, 0.12f), new Vector3(0.034f, 0.15f, 0.058f), Quaternion.Euler(8f, 0f, 0f), _matSteel);
             }
             else if (def.id == WeaponId.Shotgun)
             {
+                // Nova-style pump shotgun: long barrel, tube mag, pump, wood stock
                 Material shotMat = skinMat != null ? skinMat : _matSteel;
                 CreateLayeredSleeve(root.transform, "L", new Vector3(-0.14f, -0.13f, 0.03f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 32f, 0f));
-                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
-                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.004f, 0.10f), new Vector3(0.060f, 0.076f, 0.30f), Quaternion.identity, shotMat);
-                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.015f, -0.16f), new Vector3(0.050f, 0.082f, 0.24f), Quaternion.identity, _matWood);
-                CreateVMPart(PrimitiveType.Cylinder, "WideBarrel", root.transform, new Vector3(0f, 0.022f, 0.44f), new Vector3(0.038f, 0.22f, 0.038f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "Pump", root.transform, new Vector3(0f, -0.018f, 0.34f), new Vector3(0.052f, 0.050f, 0.16f), Quaternion.identity, _matWood);
-                CreateVMPart(PrimitiveType.Cube, "ShellGate", root.transform, new Vector3(0f, -0.040f, 0.08f), new Vector3(0.044f, 0.030f, 0.080f), Quaternion.identity, _matPolymer);
+                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.05f, 0.30f), new Vector3(0.068f, 0.062f, 0.10f), Quaternion.identity);
+                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.006f, 0.10f), new Vector3(0.060f, 0.078f, 0.32f), Quaternion.identity, shotMat);
+                CreateVMPart(PrimitiveType.Cube, "ReceiverTop", root.transform, new Vector3(0f, 0.050f, 0.10f), new Vector3(0.052f, 0.014f, 0.28f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, -0.016f, -0.17f), new Vector3(0.050f, 0.086f, 0.26f), Quaternion.identity, _matWood);
+                CreateVMPart(PrimitiveType.Cube, "StockPad", root.transform, new Vector3(0f, -0.018f, -0.305f), new Vector3(0.052f, 0.092f, 0.022f), Quaternion.identity, _matGrip);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.030f, 0.50f), new Vector3(0.030f, 0.26f, 0.030f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "MagTube", root.transform, new Vector3(0f, -0.002f, 0.48f), new Vector3(0.024f, 0.22f, 0.024f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "Pump", root.transform, new Vector3(0f, -0.018f, 0.36f), new Vector3(0.052f, 0.052f, 0.18f), Quaternion.identity, _matWood);
+                CreateVMPart(PrimitiveType.Cube, "PumpRails", root.transform, new Vector3(0f, -0.004f, 0.36f), new Vector3(0.040f, 0.012f, 0.16f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.038f, 0.06f), new Vector3(0.012f, 0.008f, 0.070f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.024f, 0.045f), new Vector3(0.006f, 0.020f, 0.010f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "ShellGate", root.transform, new Vector3(0.028f, -0.030f, 0.08f), new Vector3(0.010f, 0.024f, 0.070f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.050f, 0.72f), new Vector3(0.010f, 0.014f, 0.010f), Quaternion.identity, _matChrome);
+                CreateVMPart(PrimitiveType.Cube, "RearSight", root.transform, new Vector3(0f, 0.058f, 0.02f), new Vector3(0.020f, 0.010f, 0.016f), Quaternion.identity, _matSteel);
             }
             else if (def.id == WeaponId.LMG)
             {
+                // Negev-style LMG: bulky receiver, long barrel, box mag, bipod, top cover
                 Material lmgMat = skinMat != null ? skinMat : _matSteel;
                 CreateLayeredSleeve(root.transform, "L", new Vector3(-0.14f, -0.13f, 0.02f), new Vector3(0.072f, 0.072f, 0.32f), Quaternion.Euler(18f, 34f, 0f));
-                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.24f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
-                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.010f, 0.10f), new Vector3(0.064f, 0.090f, 0.34f), Quaternion.identity, lmgMat);
-                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, 0.000f, -0.18f), new Vector3(0.050f, 0.090f, 0.22f), Quaternion.identity, _matPolymer);
-                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.020f, 0.50f), new Vector3(0.026f, 0.20f, 0.026f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
-                CreateVMPart(PrimitiveType.Cube, "BoxMag", root.transform, new Vector3(0f, -0.115f, 0.14f), new Vector3(0.085f, 0.14f, 0.11f), Quaternion.identity, _matPolymer);
-                CreateVMPart(PrimitiveType.Cube, "TopCover", root.transform, new Vector3(0f, 0.062f, 0.12f), new Vector3(0.056f, 0.020f, 0.24f), Quaternion.identity, lmgMat);
-                CreateVMPart(PrimitiveType.Cube, "Bipod", root.transform, new Vector3(0f, -0.035f, 0.46f), new Vector3(0.070f, 0.012f, 0.020f), Quaternion.identity, _matSteel);
+                CreateGripGlove(root.transform, "L", new Vector3(-0.02f, -0.04f, 0.26f), new Vector3(0.068f, 0.062f, 0.09f), Quaternion.identity);
+                CreateVMPart(PrimitiveType.Cube, "Receiver", root.transform, new Vector3(0f, 0.010f, 0.10f), new Vector3(0.066f, 0.092f, 0.36f), Quaternion.identity, lmgMat);
+                CreateVMPart(PrimitiveType.Cube, "FeedCoverHinge", root.transform, new Vector3(-0.030f, 0.058f, 0.10f), new Vector3(0.010f, 0.014f, 0.20f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "TopCover", root.transform, new Vector3(0f, 0.064f, 0.12f), new Vector3(0.058f, 0.022f, 0.26f), Quaternion.identity, lmgMat);
+                CreateVMPart(PrimitiveType.Cube, "Stock", root.transform, new Vector3(0f, 0.000f, -0.19f), new Vector3(0.052f, 0.092f, 0.24f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "StockPad", root.transform, new Vector3(0f, -0.002f, -0.315f), new Vector3(0.054f, 0.096f, 0.024f), Quaternion.identity, _matGrip);
+                CreateVMPart(PrimitiveType.Cube, "PistolGrip", root.transform, new Vector3(0f, -0.066f, -0.02f), new Vector3(0.040f, 0.092f, 0.052f), Quaternion.Euler(18f, 0f, 0f), _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "TriggerGuard", root.transform, new Vector3(0f, -0.038f, 0.05f), new Vector3(0.012f, 0.008f, 0.075f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "Trigger", root.transform, new Vector3(0f, -0.024f, 0.035f), new Vector3(0.006f, 0.020f, 0.010f), Quaternion.Euler(-10f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cylinder, "Barrel", root.transform, new Vector3(0f, 0.020f, 0.54f), new Vector3(0.028f, 0.24f, 0.028f), Quaternion.Euler(90f, 0f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "BarrelShroud", root.transform, new Vector3(0f, 0.010f, 0.40f), new Vector3(0.052f, 0.056f, 0.20f), Quaternion.identity, lmgMat);
+                CreateVMPart(PrimitiveType.Cube, "Muzzle", root.transform, new Vector3(0f, 0.020f, 0.79f), new Vector3(0.036f, 0.036f, 0.05f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "FrontSight", root.transform, new Vector3(0f, 0.062f, 0.62f), new Vector3(0.012f, 0.030f, 0.016f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "RearSight", root.transform, new Vector3(0f, 0.070f, -0.02f), new Vector3(0.028f, 0.018f, 0.018f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "BoxMag", root.transform, new Vector3(0f, -0.118f, 0.14f), new Vector3(0.090f, 0.15f, 0.12f), Quaternion.identity, _matPolymer);
+                CreateVMPart(PrimitiveType.Cube, "BoxMagLid", root.transform, new Vector3(0f, -0.040f, 0.14f), new Vector3(0.092f, 0.012f, 0.122f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "BipodMount", root.transform, new Vector3(0f, -0.020f, 0.52f), new Vector3(0.030f, 0.018f, 0.035f), Quaternion.identity, _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "BipodL", root.transform, new Vector3(-0.030f, -0.060f, 0.56f), new Vector3(0.010f, 0.010f, 0.18f), Quaternion.Euler(18f, -12f, 0f), _matSteel);
+                CreateVMPart(PrimitiveType.Cube, "BipodR", root.transform, new Vector3(0.030f, -0.060f, 0.56f), new Vector3(0.010f, 0.010f, 0.18f), Quaternion.Euler(18f, 12f, 0f), _matSteel);
             }
 
             if (!def.isMelee && root.transform.Find("MirageHandL") == null)

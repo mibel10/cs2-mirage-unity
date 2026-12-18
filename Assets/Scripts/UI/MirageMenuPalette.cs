@@ -5,15 +5,16 @@ namespace CS2Prototype.UI
 {
     internal static class MirageMenuPalette
     {
-        internal static readonly Color Ink = new Color32(10,15,22,255);
-        internal static readonly Color Panel = new Color32(17,24,34,249);
-        internal static readonly Color Card = new Color32(28,39,53,255);
-        internal static readonly Color Line = new Color32(65,80,96,255);
-        internal static readonly Color Gold = new Color32(240,178,83,255);
-        internal static readonly Color Paper = new Color32(241,241,233,255);
-        internal static readonly Color Quiet = new Color32(153,174,193,255);
-        internal static readonly Color Teal = new Color32(139,231,194,255);
-        internal static readonly Color Danger = new Color32(176,90,96,255);
+        // Paleta mais limpa/CS2: fundo escuro neutro + acento laranja.
+        internal static readonly Color Ink = new Color32(11, 14, 18, 255);
+        internal static readonly Color Panel = new Color32(20, 24, 30, 245);
+        internal static readonly Color Card = new Color32(32, 38, 46, 255);
+        internal static readonly Color Line = new Color32(72, 84, 98, 255);
+        internal static readonly Color Gold = new Color32(242, 163, 60, 255);   // acento CS2
+        internal static readonly Color Paper = new Color32(245, 245, 240, 255);
+        internal static readonly Color Quiet = new Color32(160, 175, 188, 255);
+        internal static readonly Color Teal = new Color32(120, 210, 170, 255);
+        internal static readonly Color Danger = new Color32(210, 90, 90, 255);
 
         internal static RectTransform Box(Transform parent,string name,Color color)
         {

@@ -160,30 +160,33 @@ namespace CS2Prototype.Combat
                 inventory.Add(UtilityType.Molotov);
         }
 
-        private void TryOnlineThrow(UtilityType type, int strength, Vector3 aim)
+        private bool TryOnlineThrow(UtilityType type, int strength, Vector3 aim)
         {
             var net = OnlineMultiplayerManager.Instance;
             if (!HasTransport(net))
             {
-                Notice("Utilitários online disponíveis em salas Unity Relay compatíveis.");
-                return;
+                Notice("Utilitarios online disponiveis em salas Unity Relay compativeis.");
+                return false;
             }
             if (inventory.GetCount(type) == 0)
             {
-                Notice("Nenhum utilitário desse tipo.");
-                return;
+                Notice("Nenhum utilitario desse tipo.");
+                return false;
             }
-            if (nextRequest == int.MaxValue) return;
+            if (nextRequest == int.MaxValue) return false;
             int request = ++nextRequest;
             nextThrow = Time.time + OnlineThrowInterval;
             if (net.IsHost)
             {
-                if (!TryAcceptOnlineThrow(net.LocalPeerId, game.RoundNumber, request, type, strength, aim))
-                    Notice("Arremesso não disponível neste momento.");
-                return;
+                bool accepted = TryAcceptOnlineThrow(net.LocalPeerId, game.RoundNumber, request, type, strength, aim);
+                if (!accepted)
+                    Notice("Arremesso nao disponivel neste momento.");
+                return accepted;
             }
-            if (!net.RequestOnlineUtility(game.RoundNumber, request, (int)type, strength, aim))
-                Notice("Não foi possível enviar o arremesso.");
+            bool sent = net.RequestOnlineUtility(game.RoundNumber, request, (int)type, strength, aim);
+            if (!sent)
+                Notice("Nao foi possivel enviar o arremesso.");
+            return sent;
         }
 
         private bool TryAcceptOnlineThrow(int peer, int round, int request, UtilityType kind, int strength, Vector3 aim)

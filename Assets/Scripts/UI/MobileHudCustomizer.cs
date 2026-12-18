@@ -56,6 +56,11 @@ namespace CS2Prototype.UI
 
         private void Awake()
         {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
             Instance = this;
             _rootCanvas = GetComponentInParent<Canvas>();
         }
@@ -86,8 +91,10 @@ namespace CS2Prototype.UI
 
         private void OnDestroy()
         {
+            if (Instance != this) return;
             if (IsEditMode) SetEditMode(false, true);
             IsEditMode = false;
+            Instance = null;
         }
 
         private void CacheDefaults()

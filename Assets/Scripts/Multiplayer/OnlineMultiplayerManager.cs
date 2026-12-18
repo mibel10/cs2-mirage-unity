@@ -211,6 +211,8 @@ namespace CS2Prototype.Multiplayer
 
         private void OnDestroy()
         {
+            if (Instance != this) return;
+            Instance = null;
             Disconnect();
         }
 

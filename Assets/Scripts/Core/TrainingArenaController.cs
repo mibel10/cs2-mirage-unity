@@ -60,6 +60,11 @@ namespace CS2Prototype.Core
 
         private void Awake()
         {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
             Instance = this;
             _hud = FindFirstObjectByType<HUDController>();
             _audio = FindFirstObjectByType<ProceduralAudio>();

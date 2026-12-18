@@ -68,6 +68,7 @@ namespace CS2Prototype.Core
         {
             if (network == null || !network.HasRoomRuntime) return;
             if (_customNetwork == network) return;
+            if (_customNetwork != null) EndCustomRoomMatch();
             _customWasEnabled = enabled; _customPreviousOnline = IsOnlineMatch;
             StopAllCoroutines(); StopLocalObjective(); ClearRoundEntities();
             _customNetwork = network;

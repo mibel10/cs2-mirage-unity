@@ -69,8 +69,10 @@ namespace CS2Prototype.AI
         private Transform _defusePlanSite;
         private bool _defuseEscort;
         private Transform _defusePost;
-        private enum FightMove { Advance, Hold, Retreat, Strafe }
+        private enum FightMove { Advance, Hold, Retreat, Strafe, Peek }
+        private enum BotState { Patrol, Hold, Contact, Chase, Search, Retreat, Plant, Defuse, Rotate, Push, Retake }
         private FightMove _fightMove;
+        private BotState _state = BotState.Patrol;
         private float _nextFightDecision;
         private bool _lowHealthRetreated;
         private float _nextRouteEvaluation;
@@ -86,9 +88,20 @@ namespace CS2Prototype.AI
         private bool _boughtThisSpawn, _wasFakePlanting;
         private float _utilityAimUntil;
         private int _fakePlantBeat;
+        private float _nextOpportunisticUtility, _holdRotateAt, _peekReturnUntil, _nextPeekSwitch;
+        private int _peekDir = 1;
+        private bool _difficultySynced;
+        private WeaponId _equippedWeaponId = WeaponId.AK47;
+        private WeaponDefinition _equippedWeapon;
+        private bool _hasArmor, _hasHelmet;
+        private float _searchUntil, _nextSearchTurn, _searchYaw;
+        private Vector3 _searchLookDir;
+        private bool _ecoRoundPlanned;
         internal bool HasSmokeUtility => _utility != null && _utility.GetCount(UtilityType.Smoke) > 0;
         internal bool HasFlashUtility => _utility != null && _utility.GetCount(UtilityType.Flash) > 0;
+        internal bool HasHeUtility => _utility != null && _utility.GetCount(UtilityType.HE) > 0;
         internal float CarrierPlantProgress => isBombCarrier && !_hasPlanted ? _plantProgress : 0f;
+        internal BotState CurrentState => _state;
 
         // The project has no per-bot money or utility price table (GameManager
         // only tracks the human's PlayerMoney), so each local bot keeps a
@@ -131,6 +144,63 @@ namespace CS2Prototype.AI
             return Mathf.Clamp(Mathf.Lerp(.21f, .65f, difficulty) + variation, .16f, .70f);
         }
 
+        private float Difficulty01 => Mathf.Clamp01(Mathf.InverseLerp(.85f, .29f, fireInterval));
+        private float Aggression01 => Mathf.Clamp01(Mathf.Lerp(.28f, .78f, Difficulty01) + (Team == BotTeam.Terrorists ? .06f : 0f));
+        private float AimErrorDeg
+        {
+            get
+            {
+                float baseAim = Mathf.Max(.35f, aimInaccuracyDeg);
+                return Mathf.Clamp(baseAim * Mathf.Lerp(1.25f, .85f, Difficulty01), .35f, 8f);
+            }
+        }
+
+        private float GetAimErrorForShot(float distance)
+        {
+            float baseError = AimErrorDeg;
+            float distFactor = Mathf.Lerp(.85f, 1.35f, Mathf.InverseLerp(6f, 35f, distance));
+            float moving = _cc != null && _cc.velocity.sqrMagnitude > 2.2f ? 1.2f : 1f;
+            float stateFactor = _state == BotState.Hold || _state == BotState.Retake ? .92f : 1f;
+            return Mathf.Clamp(baseError * distFactor * moving * stateFactor, .25f, 9f);
+        }
+
+        private float GetReactionDelay()
+        {
+            // Holding an angle gives faster reaction; rotating/searching is slower.
+            float baseDelay = _reactionSeconds;
+            if (_state == BotState.Hold || TeamPlan.HoldPosition) baseDelay *= .78f;
+            if (_state == BotState.Rotate || _state == BotState.Search) baseDelay *= 1.12f;
+            if (_state == BotState.Retake) baseDelay *= .92f;
+            return Mathf.Clamp(baseDelay, .12f, .85f);
+        }
+
+        private int GetStableProfile()
+        {
+            int profile = GetInstanceID();
+            if (!string.IsNullOrEmpty(_botName))
+            {
+                profile = 17;
+                unchecked { for (int i = 0; i < _botName.Length; i++) profile = profile * 31 + _botName[i]; }
+            }
+            return profile;
+        }
+
+        private void SyncDifficultyProfile()
+        {
+            int profile = GetStableProfile();
+            _reactionSeconds = ReactionSeconds(fireInterval, profile);
+            _scanSeconds = Mathf.Lerp(.085f, .16f, Mathf.InverseLerp(.20f, .57f, _reactionSeconds));
+            _difficultySynced = true;
+        }
+
+        private void EquipWeapon(WeaponId id)
+        {
+            _equippedWeaponId = id;
+            _equippedWeapon = WeaponDatabase.GetDefinition(id);
+            botDamage = _equippedWeapon != null ? _equippedWeapon.baseDamage : botDamage;
+            _roundsInMagazine = _equippedWeapon != null ? Mathf.Max(1, _equippedWeapon.magazineSize) : 30;
+        }
+
         public void Initialize(string botName, Transform[] waypoints, Transform playerTarget, bool freeForAll = false,
             BotTeam team = BotTeam.Unknown, BotTeam humanTeam = BotTeam.Unknown)
         {
@@ -152,9 +222,16 @@ namespace CS2Prototype.AI
             _advanceStuckTimer = _advanceSidestepUntil = 0f; _advanceSidestepDir = Vector3.zero;
             _defusePlanSite = _defusePost = null; _objective = null; _hasPlanted = false;
             TeamPlan = default; _initialized = true;
-            _roundsInMagazine = 30; _reloadUntil = _nextBurst = 0; _plantProgress = 0;
+            _reloadUntil = _nextBurst = 0; _plantProgress = 0;
             _utility = new UtilityInventory(); _boughtThisSpawn = false;
             _utilityAimUntil = 0f; _wasFakePlanting = false; _fakePlantBeat = 0;
+            _nextOpportunisticUtility = 0f; _holdRotateAt = 0f; _peekReturnUntil = 0f; _nextPeekSwitch = 0f;
+            _searchUntil = _nextSearchTurn = 0f; _searchYaw = 0f; _searchLookDir = Vector3.zero;
+            _ecoRoundPlanned = false;
+            _hasArmor = _hasHelmet = false;
+            EquipWeapon(Team == BotTeam.CounterTerrorists ? WeaponId.M4A4 : WeaponId.AK47);
+            _state = BotState.Patrol;
+            _difficultySynced = false;
             _economy = null;
             if (!string.IsNullOrEmpty(botName) && BotEconomies.TryGetValue(botName, out BotEconomyState saved))
                 _economy = saved;
@@ -285,12 +362,12 @@ namespace CS2Prototype.AI
                 _teamDirector?.Leave(this); _teamDirector = null;
                 return;
             }
+            if (!_difficultySynced) SyncDifficultyProfile();
             if (_game != null && !_game.IsTrainingMode && _game.CurrentRoundPhase != GameManager.LocalRoundPhase.Live)
             {
-                // Item 102: bots buy their own smoke/flash during buy freeze,
-                // from their own persistent economy (see BotEconomyState).
+                // Bots buy loadout/utility during buy freeze from their own economy.
                 if (_game.CurrentRoundPhase == GameManager.LocalRoundPhase.BuyFreeze) TryBuyUtilities();
-                LeaveDefuse(); _plantProgress = 0; return;
+                LeaveDefuse(); _plantProgress = 0; _state = BotState.Hold; return;
             }
             if (_game != null && _game.IsTrainingMode) TryBuyUtilities();
             if (_teamDirector == null && !_freeForAll) _teamDirector = BotTeamDirector.Join(this, _waypoints, _game);
@@ -334,39 +411,127 @@ namespace CS2Prototype.AI
             bool urgentDefuse = _objective != null && !_objective.IsFinished &&
                 Team == BotTeam.CounterTerrorists && TeamPlan.Role == BotTeamRole.Defuser &&
                 _objective.TimeRemaining <= _objective.defuseDuration + 1.2f;
-            if (urgentDefuse && TryPlayObjective()) return;
-            if (_reloadUntil > now && _hasLastKnown && TryMoveToCover()) return;
+            if (urgentDefuse && TryPlayObjective()) { _state = BotState.Defuse; return; }
+
+            if (_reloadUntil > now && _hasLastKnown && TryMoveToCover())
+            {
+                _state = BotState.Retreat;
+                return;
+            }
+
             if (_seesPlayer && _playerTarget != null && (_playerHealth == null || !_playerHealth.IsDead))
             {
                 _plantProgress = 0f;
                 LeaveDefuse();
+                _state = BotState.Contact;
+                // Opportunistic utility in contact (simple, rare): flash/HE before or during fight.
+                if (TryOpportunisticUtility()) return;
                 EngagePlayer();
             }
-            else if (!_freeForAll && TryPlayObjective()) return;
+            else if (!_freeForAll && TryPlayObjective())
+            {
+                if (Team == BotTeam.Terrorists && isBombCarrier && !_hasPlanted && targetBombsite != null) _state = BotState.Plant;
+                else if (Team == BotTeam.CounterTerrorists && _objective != null && !_objective.IsFinished)
+                    _state = (_game != null && _game.IsBombPlanted) ? BotState.Retake : BotState.Defuse;
+                else
+                    _state = TeamPlan.Phase == BotTeamPhase.Retake ? BotState.Retake :
+                             TeamPlan.Phase == BotTeamPhase.Attack ? BotState.Push : BotState.Rotate;
+                return;
+            }
             else if (_hasLastKnown && now < _lastKnownUntil && !TeamPlan.HoldPosition)
             {
                 Vector3 toClue = _lastKnown - transform.position;
                 toClue.y = 0f;
                 if (toClue.sqrMagnitude > 2.25f)
                 {
-                    AdvanceViaWaypoints(_lastKnown, chaseSpeed * .84f);
+                    _state = BotState.Chase;
+                    AdvanceViaWaypoints(_lastKnown, chaseSpeed * Mathf.Lerp(.78f, .94f, Difficulty01));
                     _searching = true;
+                    _searchUntil = 0f;
                 }
                 else
                 {
-                    // Pause to clear the corner, rather than snap to the invisible player's current position.
-                    if (_searching) _lastKnownUntil = Mathf.Min(_lastKnownUntil, now + .7f);
-                    _searching = false;
-                    if (toClue.sqrMagnitude > .01f) RotateTowards(toClue.normalized, 4f);
-                    ApplyGravityAndMove(Vector3.zero);
+                    // Arrived at last known: clear the corner with a short search sweep.
+                    if (_searching)
+                    {
+                        _searching = false;
+                        _searchUntil = now + Mathf.Lerp(.8f, 1.6f, Difficulty01);
+                        _nextSearchTurn = 0f;
+                        _searchLookDir = toClue.sqrMagnitude > .01f ? toClue.normalized : transform.forward;
+                        _searchYaw = 0f;
+                    }
+                    if (now < _searchUntil)
+                    {
+                        _state = BotState.Search;
+                        PerformSearchSweep();
+                    }
+                    else
+                    {
+                        _hasLastKnown = false;
+                        _state = BotState.Hold;
+                        ApplyGravityAndMove(Vector3.zero);
+                    }
                 }
             }
             else
             {
                 _hasLastKnown = _searching = false;
-                if (!_freeForAll && (TryExecuteTeamPlan() || TryHoldDefusePost())) return;
+                _searchUntil = 0f;
+                if (!_freeForAll && (TryExecuteTeamPlan() || TryHoldDefusePost()))
+                {
+                    _state = ResolvePlanState();
+                    return;
+                }
+                _state = BotState.Patrol;
                 Patrol();
             }
+        }
+
+        private BotState ResolvePlanState()
+        {
+            if (!TeamPlan.HasDestination) return BotState.Hold;
+            return TeamPlan.Phase switch
+            {
+                BotTeamPhase.Attack => BotState.Push,
+                BotTeamPhase.Retake => BotState.Retake,
+                BotTeamPhase.Recover => BotState.Rotate,
+                BotTeamPhase.PostPlant => BotState.Hold,
+                BotTeamPhase.Defend => BotState.Rotate,
+                _ => BotState.Rotate
+            };
+        }
+
+        private void PerformSearchSweep()
+        {
+            if (Time.time >= _nextSearchTurn)
+            {
+                _nextSearchTurn = Time.time + Random.Range(.25f, .45f);
+                _searchYaw = Mathf.Clamp(_searchYaw + Random.Range(-70f, 70f), -110f, 110f);
+                if (Mathf.Abs(_searchYaw) < 15f) _searchYaw = _searchYaw < 0 ? -35f : 35f;
+            }
+            Vector3 baseDir = _searchLookDir.sqrMagnitude > .01f ? _searchLookDir : transform.forward;
+            Vector3 look = Quaternion.Euler(0f, _searchYaw, 0f) * baseDir;
+            look = AvoidWallStare(look);
+            RotateTowards(look, 5.5f);
+            ApplyGravityAndMove(Vector3.zero);
+        }
+
+        private Vector3 AvoidWallStare(Vector3 desiredDir)
+        {
+            if (desiredDir.sqrMagnitude < .001f) return transform.forward;
+            Vector3 dir = desiredDir.normalized;
+            Vector3 origin = transform.position + Vector3.up * 1.45f;
+            if (Physics.Raycast(origin, dir, out RaycastHit hit, 1.2f, sightMask, QueryTriggerInteraction.Ignore))
+            {
+                // Don't stare at a wall up close; bias toward open side.
+                Vector3 right = Vector3.Cross(Vector3.up, dir);
+                bool rightOpen = !Physics.Raycast(origin, right, 1.5f, sightMask, QueryTriggerInteraction.Ignore);
+                bool leftOpen = !Physics.Raycast(origin, -right, 1.5f, sightMask, QueryTriggerInteraction.Ignore);
+                if (rightOpen && !leftOpen) return Vector3.Slerp(dir, right, .6f).normalized;
+                if (leftOpen && !rightOpen) return Vector3.Slerp(dir, -right, .6f).normalized;
+                return Vector3.Slerp(dir, (_routeOffset % 2 == 0 ? right : -right), .5f).normalized;
+            }
+            return dir;
         }
 
         private void Remember(Vector3 position, float seconds)
@@ -447,6 +612,7 @@ namespace CS2Prototype.AI
         private void TryBuyUtilities()
         {
             if (!LocalSimulationAllowed || _isDead || _boughtThisSpawn || _economy == null || _game == null) return;
+            SyncDifficultyProfile();
             int round = _game.RoundNumber;
             if (_economy.LastBuyRound != round)
             {
@@ -475,13 +641,24 @@ namespace CS2Prototype.AI
                 _economy.LastRound = round;
                 _economy.LastCtScore = _game.CtScore; _economy.LastTScore = _game.TScore;
                 _economy.LastBuyRound = round;
+                _ecoRoundPlanned = ShouldEcoRound(round);
             }
             _boughtThisSpawn = true;
+            BuyLoadoutForRound();
             // Deterministic per-seat buy order (even seat: smoke first).
-            int seat = !string.IsNullOrEmpty(_botName) && char.IsDigit(_botName[_botName.Length - 1]) ?
-                _botName[_botName.Length - 1] - '0' : 0;
-            if (seat % 2 == 0) { TryBuyUtility(UtilityType.Smoke, SmokePrice); TryBuyUtility(UtilityType.Flash, FlashPrice); }
-            else { TryBuyUtility(UtilityType.Flash, FlashPrice); TryBuyUtility(UtilityType.Smoke, SmokePrice); }
+            int seat = GetSeat();
+            bool fullBuy = !_ecoRoundPlanned && _economy.Money >= 2500;
+            if (fullBuy)
+            {
+                if (seat % 2 == 0) { TryBuyUtility(UtilityType.Smoke, SmokePrice); TryBuyUtility(UtilityType.Flash, FlashPrice); TryBuyUtility(UtilityType.HE, 300); }
+                else { TryBuyUtility(UtilityType.Flash, FlashPrice); TryBuyUtility(UtilityType.Smoke, SmokePrice); TryBuyUtility(UtilityType.HE, 300); }
+            }
+            else if (_economy.Money >= 600)
+            {
+                // Force/eco: prioritize one flash or HE over smoke.
+                if (seat % 2 == 0) TryBuyUtility(UtilityType.Flash, FlashPrice);
+                else TryBuyUtility(UtilityType.HE, 300);
+            }
         }
 
         private void TryBuyUtility(UtilityType type, int price)
@@ -490,6 +667,169 @@ namespace CS2Prototype.AI
             if (!_utility.Add(type)) return;
             _economy.Money = EconomyManager.ClampMoney(_economy.Money - price);
             _audio?.PlaySoundAtPoint(SoundType.BuySuccess, transform.position, .3f);
+        }
+
+        private void BuyLoadoutForRound()
+        {
+            if (_economy == null) return;
+
+            bool ct = Team == BotTeam.CounterTerrorists;
+            int money = _economy.Money;
+            bool pistolRound = _game != null && (_game.RoundNumber == 1 || _game.RoundNumber == (_game.halftimeRounds + 1));
+            bool fullBuyMoney = money >= (ct ? 4200 : 3700);
+            bool forceBuy = !fullBuyMoney && money >= 2000 && _economy.LossStreak >= 2;
+            bool eco = _ecoRoundPlanned && !pistolRound && !forceBuy && !fullBuyMoney;
+
+            // Armor/helmet: buy with full/force buys; on eco skip unless rich enough to keep save.
+            if (!eco)
+            {
+                if (!_hasArmor && money >= 650)
+                {
+                    _economy.Money = EconomyManager.ClampMoney(_economy.Money - 650);
+                    money = _economy.Money;
+                    _hasArmor = true;
+                }
+                if (_hasArmor && !_hasHelmet && money >= 1000)
+                {
+                    // Prefer vest+helm combo when affordable on rifle rounds.
+                    _economy.Money = EconomyManager.ClampMoney(_economy.Money - 350);
+                    money = _economy.Money;
+                    _hasHelmet = true;
+                }
+                else if (_hasArmor && !_hasHelmet && money >= 350 && (fullBuyMoney || forceBuy))
+                {
+                    _economy.Money = EconomyManager.ClampMoney(_economy.Money - 350);
+                    money = _economy.Money;
+                    _hasHelmet = true;
+                }
+            }
+            else if (!_hasArmor && money >= 650 && money < 1400)
+            {
+                // Light eco armor if it doesn't ruin next round.
+                _economy.Money = EconomyManager.ClampMoney(_economy.Money - 650);
+                money = _economy.Money;
+                _hasArmor = true;
+            }
+
+            if (_health != null && (_hasArmor || _hasHelmet))
+            {
+                var armor = new ArmorSystem();
+                if (_hasArmor) armor.BuyBodyArmor();
+                if (_hasHelmet) armor.BuyHelmet();
+                _health.EquipArmor(armor);
+            }
+
+            WeaponId desired = ChooseWeaponForBudget(money, pistolRound, eco, forceBuy);
+            WeaponDefinition def = WeaponDatabase.GetDefinition(desired);
+            int price = def != null ? def.price : 0;
+
+            if (def != null && price > 0 && money >= price)
+            {
+                _economy.Money = EconomyManager.ClampMoney(_economy.Money - price);
+                EquipWeapon(desired);
+            }
+            else
+            {
+                WeaponId affordable = ChooseAffordableWeapon(_economy.Money, eco);
+                WeaponDefinition affordableDef = WeaponDatabase.GetDefinition(affordable);
+                if (affordableDef != null && affordableDef.price > 0 && _economy.Money >= affordableDef.price)
+                {
+                    _economy.Money = EconomyManager.ClampMoney(_economy.Money - affordableDef.price);
+                    EquipWeapon(affordable);
+                }
+                else
+                {
+                    EquipWeapon(ct ? WeaponId.SilencedPistol : WeaponId.Glock);
+                }
+            }
+
+            _economy.Money = EconomyManager.ClampMoney(_economy.Money);
+        }
+
+        private bool ShouldEcoRound(int round)
+        {
+            if (_game == null || _economy == null) return false;
+            if (round == 1 || round == (_game.halftimeRounds + 1)) return false; // pistol round
+            int money = _economy.Money;
+            bool ct = Team == BotTeam.CounterTerrorists;
+            int minFull = ct ? 4200 : 3700;
+            if (money >= minFull) return false;
+            // Save if close to a proper buy next round (loss bonus will help).
+            int[] bonus = { 1400, 1900, 2400, 2900, 3400 };
+            int nextBonus = bonus[Mathf.Min(_economy.LossStreak, bonus.Length - 1)];
+            int projected = money + nextBonus;
+            if (projected >= minFull + 800 && money < 2000) return true;
+            // Force if team is on bad loss streak and we have some money.
+            if (_economy.LossStreak >= 2 && money >= 2000) return false;
+            return money < 2000;
+        }
+
+        private WeaponId ChooseWeaponForBudget(int money, bool pistolRound, bool eco, bool forceBuy)
+        {
+            bool ct = Team == BotTeam.CounterTerrorists;
+            int seat = GetSeat();
+
+            if (pistolRound)
+            {
+                if (money >= 700 && seat % 3 == 0) return WeaponId.Deagle;
+                if (money >= 500 && seat % 2 == 0) return WeaponId.AutoPistol;
+                return ct ? WeaponId.SilencedPistol : WeaponId.Glock;
+            }
+
+            if (eco)
+            {
+                if (money >= 1050 && seat % 4 == 0) return WeaponId.Shotgun;
+                if (money >= 700 && seat % 2 == 0) return WeaponId.Deagle;
+                if (money >= 500) return WeaponId.AutoPistol;
+                return ct ? WeaponId.SilencedPistol : WeaponId.Glock;
+            }
+
+            // Full/force buys.
+            if (money >= 5200 && Difficulty01 >= 0.55f && seat % 5 == 0 && !forceBuy)
+                return WeaponId.AWP;
+            if (money >= (ct ? 3100 : 2700))
+                return ct ? WeaponId.M4A4 : WeaponId.AK47;
+            if (forceBuy)
+            {
+                if (money >= 1700) return seat % 2 == 0 ? WeaponId.Scout : WeaponId.SilencedSMG;
+                if (money >= 1500) return WeaponId.SilencedSMG;
+                if (money >= 1050) return WeaponId.Shotgun;
+                if (money >= 700) return WeaponId.Deagle;
+            }
+            if (money >= 1700)
+                return seat % 2 == 0 ? WeaponId.Scout : WeaponId.LMG;
+            if (money >= 1500)
+                return WeaponId.SilencedSMG;
+            if (money >= 1050)
+                return WeaponId.Shotgun;
+            if (money >= 700)
+                return WeaponId.Deagle;
+            return ct ? WeaponId.SilencedPistol : WeaponId.Glock;
+        }
+
+        private WeaponId ChooseAffordableWeapon(int money, bool eco)
+        {
+            bool ct = Team == BotTeam.CounterTerrorists;
+            if (!eco)
+            {
+                if (money >= (ct ? 3100 : 2700)) return ct ? WeaponId.M4A4 : WeaponId.AK47;
+                if (money >= 1700) return WeaponId.Scout;
+                if (money >= 1500) return WeaponId.SilencedSMG;
+            }
+            if (money >= 1050) return WeaponId.Shotgun;
+            if (money >= 700) return WeaponId.Deagle;
+            if (money >= 500) return WeaponId.AutoPistol;
+            return ct ? WeaponId.SilencedPistol : WeaponId.Glock;
+        }
+
+        private int GetSeat()
+        {
+            if (!string.IsNullOrEmpty(_botName))
+            {
+                for (int i = _botName.Length - 1; i >= 0; i--)
+                    if (char.IsDigit(_botName[i])) return _botName[i] - '0';
+            }
+            return Mathf.Abs(GetInstanceID() % 10);
         }
 
         // Item 107 rotation sync: the planner may flip the attacked site
@@ -644,8 +984,14 @@ namespace CS2Prototype.AI
             if (delta.sqrMagnitude > 2.25f)
             {
                 _utilityAimUntil = 0f;
-                float speed = TeamPlan.Role == BotTeamRole.Entry || TeamPlan.Role == BotTeamRole.Defuser ||
-                    TeamPlan.Role == BotTeamRole.RecoverBomb ? chaseSpeed : patrolSpeed;
+                _holdRotateAt = 0f;
+                float speed = patrolSpeed;
+                bool urgent = TeamPlan.Role == BotTeamRole.Entry || TeamPlan.Role == BotTeamRole.Defuser ||
+                    TeamPlan.Role == BotTeamRole.RecoverBomb || TeamPlan.Phase == BotTeamPhase.Retake;
+                bool push = TeamPlan.Phase == BotTeamPhase.Attack || TeamPlan.Phase == BotTeamPhase.Retake;
+                if (urgent) speed = chaseSpeed;
+                else if (push) speed = Mathf.Lerp(patrolSpeed, chaseSpeed, .75f);
+                else if (TeamPlan.Phase == BotTeamPhase.Defend) speed = patrolSpeed * .95f;
                 AdvanceViaWaypoints(TeamPlan.Destination, speed);
             }
             else
@@ -654,9 +1000,22 @@ namespace CS2Prototype.AI
                 // throws its registered lineup before the entry proceeds.
                 if (TryThrowPlannedUtility()) return true;
                 Vector3 look = TeamPlan.LookAt - transform.position; look.y = 0;
-                float scan = Mathf.Sin(Time.time * .65f + TeamPlan.Lane) * 30f;
-                RotateTowards(Quaternion.Euler(0, scan, 0) * look.normalized, 4f);
+                float scanAmp = TeamPlan.HoldPosition ? 38f : 24f;
+                float scan = Mathf.Sin(Time.time * .7f + TeamPlan.Lane) * scanAmp;
+                Vector3 desired = look.sqrMagnitude > .01f ? look.normalized : transform.forward;
+                desired = Quaternion.Euler(0, scan, 0) * desired;
+                desired = AvoidWallStare(desired);
+                RotateTowards(desired, 4.5f);
                 ApplyGravityAndMove(Vector3.zero);
+
+                // Rotate by timer/objective: if held here too long with no contact, refresh route so the bot can reposition.
+                if (_holdRotateAt <= 0f) _holdRotateAt = Time.time + Random.Range(4.0f, 8.0f);
+                if (Time.time >= _holdRotateAt && !_seesPlayer && !TeamPlan.HoldPosition)
+                {
+                    _holdRotateAt = 0f;
+                    _plannedRoute.Clear();
+                    _nextRouteEvaluation = 0f;
+                }
             }
             return true;
         }
@@ -691,6 +1050,73 @@ namespace CS2Prototype.AI
             return true;
         }
 
+        private bool TryOpportunisticUtility()
+        {
+            if (_utility == null || Time.time < _nextOpportunisticUtility || _reloadUntil > Time.time) return false;
+            if (!_hasLastKnown || _playerTarget == null) return false;
+            float dist = Vector3.Distance(transform.position, _lastKnown);
+            if (dist < 4f || dist > 30f) return false;
+
+            // Situational chance: harder bots use utility more, push/retake increases chance.
+            float chance = Mathf.Lerp(.03f, .14f, Difficulty01);
+            if (TeamPlan.Phase == BotTeamPhase.Attack || TeamPlan.Phase == BotTeamPhase.Retake) chance += .04f;
+            if (_fightMove == FightMove.Retreat) chance -= .03f;
+            if (Random.value > Mathf.Clamp01(chance)) { _nextOpportunisticUtility = Time.time + 1.8f; return false; }
+
+            UtilityType type;
+            if (HasFlashUtility && dist > 7f && (TeamPlan.Role == BotTeamRole.Entry || _fightMove == FightMove.Advance || TeamPlan.Phase == BotTeamPhase.Attack))
+                type = UtilityType.Flash;
+            else if (HasHeUtility && dist < 16f)
+                type = UtilityType.HE;
+            else if (HasFlashUtility)
+                type = UtilityType.Flash;
+            else if (HasSmokeUtility && (TeamPlan.Phase == BotTeamPhase.Retake || _state == BotState.Retreat) && dist > 10f)
+                type = UtilityType.Smoke;
+            else if (HasHeUtility)
+                type = UtilityType.HE;
+            else return false;
+
+            if (_utility.GetCount(type) <= 0) return false;
+
+            Vector3 target = _lastKnown + Vector3.up * (type == UtilityType.HE ? .2f : 1.1f);
+            if (type == UtilityType.Smoke) target = _lastKnown + Vector3.up * .15f;
+            // Don't throw blindly through a wall right in front of us.
+            Vector3 origin = transform.position + Vector3.up * 1.55f + transform.forward * .45f;
+            Vector3 toTarget = target - origin;
+            if (toTarget.sqrMagnitude < .25f) return false;
+            if (Physics.Raycast(origin, toTarget.normalized, out RaycastHit wallHit, Mathf.Min(6f, toTarget.magnitude), sightMask, QueryTriggerInteraction.Ignore))
+            {
+                if (_playerTarget == null || (wallHit.collider.transform != _playerTarget && !wallHit.collider.transform.IsChildOf(_playerTarget)))
+                    return false;
+            }
+
+            // Avoid flashing teammate right in front.
+            if (type == UtilityType.Flash)
+            {
+                for (int i = 0; i < Mathf.Min(ActiveBots.Count, BotTeamDirector.MaxRegisteredBots); i++)
+                {
+                    BotAI ally = ActiveBots[i];
+                    if (!IsFriendlyBot(ally)) continue;
+                    Vector3 toAlly = ally.transform.position - transform.position;
+                    float d = toAlly.magnitude;
+                    if (d < 5f && d > .1f && Vector3.Dot(transform.forward, toAlly / d) > .55f)
+                        return false;
+                }
+            }
+
+            float gravity = Mathf.Abs(Physics.gravity.y) > .01f ? Mathf.Abs(Physics.gravity.y) : 9.81f;
+            float throwSpeed = type == UtilityType.HE ? 16f : 14f;
+            if (!BotBallistics.TrySolve(origin, target, throwSpeed, gravity, out Vector3 velocity, out _))
+                return false;
+            if (!_utility.Use(type)) return false;
+
+            SpawnBotGrenade(type, origin, velocity);
+            _audio?.PlaySoundAtPoint(SoundType.WeaponDropPickup, origin, .55f);
+            _nextOpportunisticUtility = Time.time + Random.Range(7f, 13f) * Mathf.Lerp(1.2f, .8f, Difficulty01);
+            _nextBurst = Mathf.Max(_nextBurst, Time.time + .35f);
+            return false; // throw is instant; keep fighting same tick
+        }
+
         // Same offline projectile GrenadeThrowController spawns for the human
         // (SpawnProjectile is private there); bot throws stay local/offline.
         private void SpawnBotGrenade(UtilityType type, Vector3 position, Vector3 velocity)
@@ -702,7 +1128,15 @@ namespace CS2Prototype.AI
             grenade.GetComponent<Collider>().enabled = false;
             var renderer = grenade.GetComponent<Renderer>();
             var props = new MaterialPropertyBlock();
-            props.SetColor("_Color", type == UtilityType.Smoke ? Color.gray : Color.white);
+            Color color = type switch
+            {
+                UtilityType.Smoke => Color.gray,
+                UtilityType.Flash => Color.white,
+                UtilityType.HE => new Color(.35f, .42f, .28f),
+                UtilityType.Molotov or UtilityType.Incendiary => new Color(1f, .45f, .1f),
+                _ => Color.white
+            };
+            props.SetColor("_Color", color);
             renderer.SetPropertyBlock(props);
             grenade.AddComponent<GrenadeBehavior>().Launch(type, gameObject, velocity);
         }
@@ -721,8 +1155,9 @@ namespace CS2Prototype.AI
                 Vector3 towardSite = _defusePlanSite.position - transform.position;
                 towardSite.y = 0f;
                 float scan = Mathf.Sin(Time.time * .8f + _routeOffset) * 45f;
-                if (towardSite.sqrMagnitude > .1f)
-                    RotateTowards(Quaternion.Euler(0f, scan, 0f) * towardSite.normalized, 4f);
+                Vector3 desired = towardSite.sqrMagnitude > .1f ? towardSite.normalized : transform.forward;
+                desired = AvoidWallStare(Quaternion.Euler(0f, scan, 0f) * desired);
+                RotateTowards(desired, 4.2f);
                 ApplyGravityAndMove(Vector3.zero);
             }
             return true;
@@ -1067,22 +1502,33 @@ namespace CS2Prototype.AI
         {
             if (_roundsInMagazine <= 0 && _reloadUntil <= 0)
             {
-                _reloadUntil = Time.time + 2.2f; _burstRemaining = 0; _hasCover = false; _nextCoverSearch = 0;
+                float reloadTime = _equippedWeapon != null ? Mathf.Clamp(_equippedWeapon.reloadTime, 1.4f, 3.2f) : 2.2f;
+                _reloadUntil = Time.time + reloadTime;
+                _burstRemaining = 0; _hasCover = false; _nextCoverSearch = 0;
             }
             if (_reloadUntil > Time.time)
             {
-                if (!TryMoveToCover()) ApplyGravityAndMove(Vector3.zero);
+                _state = BotState.Retreat;
+                if (!TryMoveToCover())
+                {
+                    Vector3 away = _hasLastKnown ? (transform.position - _lastKnown) : -transform.forward;
+                    away.y = 0f;
+                    if (away.sqrMagnitude > .01f) ApplyGravityAndMove(ApplyObstacleAvoidance(away.normalized) * patrolSpeed);
+                    else ApplyGravityAndMove(Vector3.zero);
+                }
                 return;
             }
+
             // Tracking between perception ticks uses the last observed point, not a hidden live pose.
             Vector3 toPlayer = _lastKnown - transform.position;
             toPlayer.y = 0f;
             float dist = toPlayer.magnitude;
-            Vector3 dirToPlayer = toPlayer.normalized;
+            Vector3 dirToPlayer = dist > .001f ? toPlayer / dist : transform.forward;
 
-            RotateTowards(dirToPlayer, 12f);
-            if (Time.time - _visibleSince < _reactionSeconds)
+            RotateTowards(dirToPlayer, Mathf.Lerp(9f, 15f, Difficulty01));
+            if (Time.time - _visibleSince < GetReactionDelay())
             {
+                // Reaction delay: hold/peek a bit instead of snapping shots.
                 ApplyGravityAndMove(Vector3.zero);
                 return;
             }
@@ -1090,72 +1536,137 @@ namespace CS2Prototype.AI
             if (Time.time >= _nextStrafeSwitchTime)
             {
                 _strafeDir = Random.value > 0.5f ? 1f : -1f;
-                _nextStrafeSwitchTime = Time.time + Random.Range(0.8f, 1.8f);
+                _nextStrafeSwitchTime = Time.time + Random.Range(.7f, 1.6f) * Mathf.Lerp(1.2f, .85f, Difficulty01);
             }
 
+            float preferred = GetPreferredCombatDistance();
+            bool low = _health != null && _health.CurrentHealth < 32f;
+            bool shouldPush = TeamPlan.Phase == BotTeamPhase.Attack || TeamPlan.Phase == BotTeamPhase.Retake || TeamPlan.Role == BotTeamRole.Entry;
+            bool shouldHold = TeamPlan.HoldPosition || TeamPlan.Role == BotTeamRole.Support || TeamPlan.Role == BotTeamRole.Defender;
             if (Time.time >= _nextFightDecision)
             {
-                float preference = Mathf.Max(3f, preferredCombatDistance);
-                bool low = _health != null && _health.CurrentHealth < 32f;
                 // Retreat once per contact as a deliberate reposition, not permanent kiting.
-                if (dist < preference * .45f || (low && !_lowHealthRetreated && dist < preference * 1.2f))
+                if (dist < preferred * .45f || (low && !_lowHealthRetreated && dist < preferred * 1.2f))
                 {
                     _fightMove = FightMove.Retreat;
                     _lowHealthRetreated |= low;
-                    _nextFightDecision = Time.time + Random.Range(.40f, .75f);
+                    _nextFightDecision = Time.time + Random.Range(.45f, .9f);
                 }
-                else if (dist > preference * 1.27f && !TeamPlan.HoldPosition && TeamPlan.Role != BotTeamRole.Support)
+                else if (dist > preferred * 1.35f && !shouldHold)
                 {
-                    _fightMove = FightMove.Advance;
-                    _nextFightDecision = Time.time + Random.Range(.45f, .90f);
+                    float pushChance = Aggression01 + (shouldPush ? .18f : 0f);
+                    _fightMove = (Random.value < pushChance) ? FightMove.Advance : FightMove.Peek;
+                    _nextFightDecision = Time.time + Random.Range(.32f, .72f);
                 }
                 else
                 {
-                    _fightMove = Random.value < .43f ? FightMove.Hold : FightMove.Strafe;
-                    _nextFightDecision = Time.time + Random.Range(.38f, .72f);
+                    float roll = Random.value;
+                    float holdWeight = shouldHold ? .45f : .28f;
+                    float strafeWeight = shouldHold ? .30f : .34f;
+                    if (roll < holdWeight) _fightMove = FightMove.Hold;
+                    else if (roll < holdWeight + strafeWeight) _fightMove = FightMove.Strafe;
+                    else _fightMove = FightMove.Peek;
+                    _nextFightDecision = Time.time + Random.Range(.25f, .65f);
                 }
             }
 
-            Vector3 strafeVec = Vector3.Cross(Vector3.up, dirToPlayer) * (_strafeDir * 0.65f);
+            if (_fightMove == FightMove.Peek && Time.time >= _nextPeekSwitch)
+            {
+                _peekDir = -_peekDir;
+                _peekReturnUntil = Time.time + Random.Range(.18f, .32f);
+                _nextPeekSwitch = Time.time + Random.Range(.35f, .7f);
+            }
+
+            if (_fightMove == FightMove.Retreat) _state = BotState.Retreat;
+
+            Vector3 strafeVec = Vector3.Cross(Vector3.up, dirToPlayer) * _strafeDir;
+            Vector3 peekVec = Vector3.Cross(Vector3.up, dirToPlayer) * _peekDir;
             Vector3 intent = _fightMove switch
             {
-                FightMove.Retreat => (-dirToPlayer + strafeVec).normalized,
-                FightMove.Advance => (dirToPlayer + strafeVec).normalized,
+                FightMove.Retreat => (-dirToPlayer + strafeVec * .55f).normalized,
+                FightMove.Advance => (dirToPlayer + strafeVec * .35f).normalized,
                 FightMove.Strafe => strafeVec.normalized,
+                FightMove.Peek => (peekVec + (Time.time < _peekReturnUntil ? Vector3.zero : -peekVec * .15f)).normalized,
                 _ => Vector3.zero
             };
-            float pace = _fightMove == FightMove.Advance ? chaseSpeed : patrolSpeed * .82f;
-            ApplyGravityAndMove(intent.sqrMagnitude > .001f ? ApplyObstacleAvoidance(intent) * pace : Vector3.zero);
+
+            float pace = _fightMove switch
+            {
+                FightMove.Advance => chaseSpeed * Mathf.Lerp(.85f, 1f, Aggression01),
+                FightMove.Retreat => chaseSpeed * .95f,
+                FightMove.Peek => patrolSpeed * 1.05f,
+                FightMove.Strafe => patrolSpeed * .9f,
+                _ => 0f
+            };
+
+            if (intent.sqrMagnitude > .001f)
+            {
+                Vector3 moved = ApplyObstacleAvoidance(intent);
+                if (moved.sqrMagnitude < .01f)
+                {
+                    _strafeDir = -_strafeDir; // blocked while strafing/peeking: flip
+                    moved = ApplyObstacleAvoidance(-intent);
+                }
+                ApplyGravityAndMove(moved.sqrMagnitude > .001f ? moved * pace : Vector3.zero);
+            }
+            else ApplyGravityAndMove(Vector3.zero);
 
             if (_burstRemaining == 0 && Time.time >= _nextBurst)
-                _burstRemaining = fireInterval > .65f ? 2 : 3;
+            {
+                int minBurst = _equippedWeapon != null && _equippedWeapon.isAutomatic ? 2 : 1;
+                int maxBurst = _equippedWeapon != null && _equippedWeapon.isAutomatic ? (Difficulty01 > .6f ? 4 : 3) : 2;
+                _burstRemaining = Random.Range(minBurst, maxBurst + 1);
+            }
+
             if (_burstRemaining > 0 && Time.time >= _nextFireTime && CanSeePlayer())
             {
                 FireAtPlayer();
-                _roundsInMagazine--; _burstRemaining--;
-                _nextFireTime = Time.time + Mathf.Clamp(fireInterval * .28f, .09f, .18f);
+                _roundsInMagazine = Mathf.Max(0, _roundsInMagazine - 1);
+                _burstRemaining--;
+                float weaponCadence = _equippedWeapon != null && _equippedWeapon.fireRate > 0.01f ? (1f / _equippedWeapon.fireRate) : fireInterval;
+                float cadence = Mathf.Max(weaponCadence, fireInterval * .22f);
+                _nextFireTime = Time.time + Mathf.Clamp(cadence * Random.Range(.95f, 1.15f), .07f, .35f);
                 if (_burstRemaining == 0)
-                    _nextBurst = Time.time + fireInterval * Random.Range(1.6f, 2.2f);
+                    _nextBurst = Time.time + fireInterval * Random.Range(1.2f, 2.4f) * Mathf.Lerp(1.25f, .85f, Difficulty01);
             }
+        }
+
+        private float GetPreferredCombatDistance()
+        {
+            float preferred = Mathf.Max(3f, preferredCombatDistance);
+            if (_equippedWeapon == null) return preferred;
+            if (_equippedWeapon.id == WeaponId.AWP || _equippedWeapon.id == WeaponId.Scout) return Mathf.Max(preferred, 18f);
+            if (_equippedWeapon.slot == WeaponSlot.Secondary) return Mathf.Max(5f, preferred * .75f);
+            if (_equippedWeapon.id == WeaponId.Shotgun) return Mathf.Min(preferred, 7f);
+            return preferred;
         }
 
         private void FireAtPlayer()
         {
             Vector3 eyePos = transform.position + Vector3.up * 1.5f;
-            Vector3 targetPos = _playerTarget.position + Vector3.up * 1.25f;
-            Vector3 dir = (targetPos - eyePos).normalized;
+            // Aim at last observed point (perception owns visibility); no live hidden pose.
+            Vector3 targetPos = _lastKnown + Vector3.up * 1.25f;
+            Vector3 dir = (targetPos - eyePos);
+            float distance = dir.magnitude;
+            if (distance < .0001f) return;
+            dir /= distance;
 
-            float settling = Mathf.Lerp(1.25f, .67f, Mathf.Clamp01((Time.time - _visibleSince) / 1.5f));
-            float movementPenalty = _cc.velocity.sqrMagnitude > 3f ? 1.3f : 1f;
-            float error = aimInaccuracyDeg * settling * movementPenalty;
+            float settling = Mathf.Lerp(1.4f, .72f, Mathf.Clamp01((Time.time - _visibleSince) / Mathf.Lerp(1.8f, 1.0f, Difficulty01)));
+            float movementPenalty = _cc != null && _cc.velocity.sqrMagnitude > 2.2f ? 1.35f : 1f;
+            float stancePenalty = _fightMove == FightMove.Advance ? 1.15f : (_fightMove == FightMove.Hold ? .9f : 1f);
+            float firstShotBonus = Time.time - _visibleSince < .35f ? .95f : 1f;
+            float error = GetAimErrorForShot(distance) * settling * movementPenalty * stancePenalty * firstShotBonus;
+            // Small vertical bias control so bots don't dump mags into the floor/wall forever.
             float yaw = Random.Range(-error, error);
-            float pitch = Random.Range(-error, error);
+            float pitch = Random.Range(-error * .75f, error * .75f);
             Vector3 spreadDir = Quaternion.Euler(pitch, yaw, 0f) * dir;
 
-            _audio?.PlaySoundAtPoint(SoundType.BotShot, eyePos, 0.55f);
+            SoundType sound = _equippedWeapon != null ? _equippedWeapon.fireSound : SoundType.BotShot;
+            _audio?.PlaySoundAtPoint(sound, eyePos, 0.55f);
             GetComponentInChildren<MirageOperatorModel>()?.PulseShot(.55f);
 
-            if (!TryNearestOtherHit(eyePos, spreadDir, sightRange, out RaycastHit hit))
+            float range = _equippedWeapon != null ? Mathf.Max(sightRange, _equippedWeapon.range) : sightRange;
+            if (!TryNearestOtherHit(eyePos, spreadDir, range, out RaycastHit hit))
                 return;
 
             bool hitPlayer = IsPlayer(hit.collider.transform);
@@ -1163,8 +1674,10 @@ namespace CS2Prototype.AI
             {
                 var region = HitboxMultipliers.RegionFromCapsule(hit.collider, hit.point);
                 bool hs = region == HitboxRegion.Head;
-                _playerHealth.TakeDamage(botDamage * HitboxMultipliers.GetMultiplier(region), _botName,
-                    Team == BotTeam.CounterTerrorists ? "M4A4" : "AK-47", hs, 0.72f);
+                float damage = (_equippedWeapon != null ? _equippedWeapon.baseDamage : botDamage) * HitboxMultipliers.GetMultiplier(region);
+                float pen = _equippedWeapon != null ? _equippedWeapon.armorPenetration : 0.72f;
+                string weaponName = _equippedWeapon != null ? _equippedWeapon.displayName : (Team == BotTeam.CounterTerrorists ? "M4A4" : "AK-47");
+                _playerHealth.TakeDamage(damage, _botName, weaponName, hs, pen);
             }
             BulletImpact.Spawn(hit.point, hit.normal, hitPlayer);
         }
@@ -1241,10 +1754,13 @@ namespace CS2Prototype.AI
             }
             transform.Rotate(Vector3.right * 85f);
 
-            // Drop M4A4 for CT bots, AK-47 for T bots
-            WeaponId dropId = Team == BotTeam.CounterTerrorists ? WeaponId.M4A4 : WeaponId.AK47;
+            // Drop the bot's actual equipped weapon for pickup.
+            WeaponId dropId = _equippedWeaponId;
+            if (_equippedWeapon == null || _equippedWeapon.isMelee) dropId = Team == BotTeam.CounterTerrorists ? WeaponId.M4A4 : WeaponId.AK47;
+            int dropMag = _equippedWeapon != null ? Mathf.Clamp(_roundsInMagazine, 0, _equippedWeapon.magazineSize) : 30;
+            int dropReserve = _equippedWeapon != null ? _equippedWeapon.maxReserveAmmo : 90;
             _audio?.PlaySoundAtPoint(SoundType.WeaponDrop, transform.position, .55f);
-            DroppedWeapon.Spawn(dropId, 30, 90, transform.position + Vector3.up * 0.9f,
+            DroppedWeapon.Spawn(dropId, dropMag, dropReserve, transform.position + Vector3.up * 0.9f,
                 new Vector3(UnityEngine.Random.Range(-1.5f, 1.5f), 2.2f, UnityEngine.Random.Range(-1.5f, 1.5f)));
         }
     }

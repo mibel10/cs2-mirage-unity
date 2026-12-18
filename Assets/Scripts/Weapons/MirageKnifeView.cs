@@ -1,60 +1,40 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 namespace CS2Prototype.Weapons
 {
-    /// <summary>Original, UV-mapped knife geometry with actual articulated folding parts.</summary>
+    /// <summary>Procedural knife geometry with articulated folding parts and CS2-inspired posing.</summary>
     public sealed class MirageKnifeView : MonoBehaviour
     {
         private KnifeModelId model;
-        private Transform mechanism, bladePivot, safeHandle, biteHandle;
-        private readonly List<Mesh> meshes = new List<Mesh>(2);
+        private Transform mechanism;
+        private Transform bladePivot;
+        private Transform safeHandle;
+        private Transform biteHandle;
+        private Vector3 basePos;
+        private Quaternion baseRot;
+        private readonly List<Mesh> meshes = new List<Mesh>(4);
 
         public void Build(KnifeModelId kind, Material blade, Material steel, Material grip)
         {
             model = kind;
-            mechanism = Node("Knife mechanism", transform, new Vector3(-.02f, -.01f, .09f));
-            mechanism.localRotation = Quaternion.Euler(8, -18, 12);
+            mechanism = Node("Knife mechanism", transform, new Vector3(-.018f, -.012f, .082f));
+            basePos = mechanism.localPosition;
+            baseRot = Quaternion.Euler(8f, -18f, 10f);
+            mechanism.localRotation = baseRot;
             bladePivot = Node("Blade hinge", mechanism, Vector3.zero);
-            float length = kind == KnifeModelId.Stiletto ? .235f : kind == KnifeModelId.Classic ? .225f : .205f;
-            float width = kind == KnifeModelId.Stiletto ? .023f : kind == KnifeModelId.Classic ? .058f : .041f;
-            var bladeObject = new GameObject(kind + " original blade", typeof(MeshFilter), typeof(MeshRenderer));
-            bladeObject.transform.SetParent(bladePivot, false);
-            Mesh mesh = BuildBlade(kind, length, width);
-            meshes.Add(mesh);
-            bladeObject.GetComponent<MeshFilter>().sharedMesh = mesh;
-            bladeObject.GetComponent<MeshRenderer>().sharedMaterial = blade;
+
+            BuildBladeMesh(kind, blade);
 
             if (kind == KnifeModelId.Butterfly)
-            {
-                safeHandle = Node("Safe handle hinge", mechanism, new Vector3(0, -.016f, 0));
-                biteHandle = Node("Bite handle hinge", mechanism, new Vector3(0, .016f, 0));
-                foreach (Transform handle in new[] { safeHandle, biteHandle })
-                {
-                    Part("Skeleton handle", handle, new Vector3(0, 0, -.068f), new Vector3(.025f, .019f, .142f), steel);
-                    Part("Grip inset", handle, new Vector3(-.013f, 0, -.073f), new Vector3(.003f, .012f, .106f), grip);
-                    for (int i = 0; i < 5; i++)
-                        Part("Machined handle channel", handle, new Vector3(.013f, 0, -.025f - i * .021f),
-                            new Vector3(.003f, .011f, .012f), grip);
-                    Pin(handle, steel);
-                }
-                Part("Latch", biteHandle, new Vector3(0, -.014f, -.136f), new Vector3(.014f, .035f, .008f), steel);
-            }
+                BuildButterfly(steel, grip);
+            else if (kind == KnifeModelId.Karambit)
+                BuildKarambit(steel, grip);
+            else if (kind == KnifeModelId.Stiletto)
+                BuildStiletto(steel, grip);
             else
-            {
-                bool slim = kind == KnifeModelId.Stiletto;
-                Part("Contoured grip", mechanism, new Vector3(0, 0, -.067f),
-                    new Vector3(.026f, slim ? .029f : .037f, .129f), grip);
-                Part("Pommel", mechanism, new Vector3(0, 0, -.135f), new Vector3(.030f, .037f, .013f), steel);
-                Part(slim ? "Stiletto crossguard" : "Classic finger guard", mechanism,
-                    new Vector3(0, 0, -.004f), new Vector3(.033f, slim ? .075f : .065f, .012f), steel);
-                for (int i = 0; i < 6; i++)
-                    Part("Grip machining", mechanism, new Vector3(-.014f, 0, -.025f - i * .018f),
-                        new Vector3(.003f, slim ? .020f : .029f, .004f), steel);
-                Pin(mechanism, steel);
-                if (slim)
-                    Part("Release button", mechanism, new Vector3(-.017f, 0, -.037f), new Vector3(.008f, .011f, .011f), steel);
-            }
+                BuildClassic(steel, grip);
+
             ApplyPose(1f, -1f);
         }
 
@@ -63,93 +43,380 @@ namespace CS2Prototype.Weapons
             if (mechanism == null) return;
             draw = Mathf.Clamp01(draw);
             bool inspecting = inspect >= 0f && inspect < 1f;
-            float show = inspecting ? Mathf.Sin(inspect * Mathf.PI) : 0f;
-            mechanism.localRotation = Quaternion.Euler(8 - show * 9, -18 - show * 22, 12 + show * 35);
+            float show = inspecting ? Mathf.SmoothStep(0f, 1f, Mathf.Sin(inspect * Mathf.PI)) : 0f;
+            float idle = (!inspecting && draw >= .999f) ? 1f : 0f;
+            float t = Time.time;
+
+            float idleBob = idle * Mathf.Sin(t * 1.7f) * .0022f;
+            float idleRoll = idle * Mathf.Sin(t * 1.2f) * .55f;
+            float idleYaw = idle * Mathf.Sin(t * .9f + .35f) * .35f;
+
+            mechanism.localPosition = basePos + new Vector3(0f, idleBob, 0f);
+            mechanism.localRotation = baseRot * Quaternion.Euler(
+                -show * 10f + idleBob * 18f,
+                -show * 28f + idleYaw,
+                show * 42f + idleRoll);
+
             if (model == KnifeModelId.Butterfly)
             {
-                float opening = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(draw * 1.5f));
-                float flourish = inspecting ? Mathf.Sin(inspect * Mathf.PI * 4f) * show : 0;
-                safeHandle.localRotation = Quaternion.Euler(opening * 180 + flourish * 125, 0, 0);
-                biteHandle.localRotation = Quaternion.Euler(-opening * 180 - flourish * 85, 0, 0);
-                bladePivot.localRotation = Quaternion.Euler(flourish * 25, 0, 0);
+                float closed = 1f - Smooth01(draw, .02f, .92f);
+                float fan = inspecting ? Mathf.Sin(inspect * Mathf.PI * 3f) : 0f;
+                float fan2 = inspecting ? Mathf.Sin(inspect * Mathf.PI * 6f) : 0f;
+                float safe = closed * 178f + fan * show * 95f + fan2 * show * 18f;
+                float bite = -closed * 178f - fan * show * 72f + fan2 * show * 12f;
+                safeHandle.localRotation = Quaternion.Euler(safe, 0f, 0f);
+                biteHandle.localRotation = Quaternion.Euler(bite, 0f, 0f);
+                bladePivot.localRotation = Quaternion.Euler(fan * show * -18f, 0f, 0f);
+                mechanism.localPosition = basePos + new Vector3(show * -.01f, idleBob + show * .012f, show * -.03f);
             }
             else if (model == KnifeModelId.Stiletto)
             {
-                float snap = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.08f, .42f, draw));
-                bladePivot.localRotation = Quaternion.Euler(180 * (1 - snap), 0, 0);
+                float snap = Smooth01(draw, .10f, .42f);
+                float settle = Mathf.Sin(Mathf.Clamp01((draw - .42f) / .18f) * Mathf.PI) * .06f * (1f - show);
+                float openAngle = 178f * (1f - snap) + settle * 18f;
+                bladePivot.localRotation = Quaternion.Euler(openAngle, 0f, 0f);
+                mechanism.localRotation = baseRot * Quaternion.Euler(-show * 18f - snap * 2f, -show * 32f, show * 50f + idleRoll);
+                mechanism.localPosition = basePos + new Vector3(show * -.008f, idleBob + show * .01f, show * -.025f + (1f - snap) * -.01f);
             }
+            else if (model == KnifeModelId.Karambit)
+            {
+                float ready = Smooth01(draw, .0f, .55f);
+                float spin = show * Mathf.Sin(inspect * Mathf.PI * 2f) * 35f;
+                bladePivot.localRotation = Quaternion.Euler(0f, 0f, 0f);
+                mechanism.localRotation = baseRot * Quaternion.Euler(
+                    Mathf.Lerp(28f, 0f, ready) - show * 25f,
+                    Mathf.Lerp(18f, 0f, ready) - show * 55f + spin,
+                    Mathf.Lerp(-35f, 0f, ready) + show * 95f);
+                mechanism.localPosition = basePos + new Vector3(show * -.015f, idleBob + show * .018f, Mathf.Lerp(-.05f, 0f, ready) + show * -.02f);
+            }
+            else
+            {
+                float ready = Smooth01(draw, .0f, .45f);
+                bladePivot.localRotation = Quaternion.identity;
+                mechanism.localRotation = baseRot * Quaternion.Euler(
+                    Mathf.Lerp(18f, 0f, ready) - show * 20f,
+                    Mathf.Lerp(10f, 0f, ready) - show * 40f,
+                    Mathf.Lerp(-18f, 0f, ready) + show * 70f + idleRoll);
+                mechanism.localPosition = basePos + new Vector3(show * -.012f, idleBob + show * .015f, Mathf.Lerp(-.035f, 0f, ready) + show * -.018f);
+            }
+        }
+
+        private void BuildBladeMesh(KnifeModelId kind, Material bladeMat)
+        {
+            float length = kind == KnifeModelId.Stiletto ? .245f : kind == KnifeModelId.Classic ? .235f : kind == KnifeModelId.Karambit ? .175f : .205f;
+            float width = kind == KnifeModelId.Stiletto ? .020f : kind == KnifeModelId.Classic ? .052f : kind == KnifeModelId.Karambit ? .046f : .038f;
+            var bladeObject = new GameObject(kind + " blade", typeof(MeshFilter), typeof(MeshRenderer));
+            bladeObject.transform.SetParent(bladePivot, false);
+            Mesh mesh = BuildBlade(kind, length, width);
+            meshes.Add(mesh);
+            bladeObject.GetComponent<MeshFilter>().sharedMesh = mesh;
+            bladeObject.GetComponent<MeshRenderer>().sharedMaterial = bladeMat;
+
+            // Ricasso / blade root collar for a more finished look.
+            float collarW = kind == KnifeModelId.Stiletto ? .028f : kind == KnifeModelId.Butterfly ? .030f : .036f;
+            float collarH = kind == KnifeModelId.Stiletto ? .014f : .018f;
+            Part("Blade collar", bladePivot, new Vector3(0f, kind == KnifeModelId.Karambit ? -.006f : 0f, .010f),
+                new Vector3(collarW, collarH, .028f), bladeMat);
         }
 
         public static Mesh BuildBlade(KnifeModelId kind, float length, float width)
         {
-            const int sections = 12, sides = 8;
-            var vertices = new List<Vector3>((sections + 1) * sides + 2);
-            var uv = new List<Vector2>((sections + 1) * sides + 2);
-            var indices = new List<int>(sections * sides * 6 + 48);
+            const int sections = 14;
+            // 6-point wedge cross section: spine, upperR, edgeR, edge, edgeL, upperL
+            var vertices = new List<Vector3>((sections + 1) * 6 + 2);
+            var uv = new List<Vector2>((sections + 1) * 6 + 2);
+            var indices = new List<int>(sections * 6 * 6 + 48);
+
             for (int i = 0; i <= sections; i++)
             {
                 float t = i / (float)sections;
-                float tip = Mathf.Max(.012f, 1f - Mathf.Pow(t, kind == KnifeModelId.Stiletto ? 3f : 5f));
-                float w = width * tip * .5f;
-                float center = kind == KnifeModelId.Classic ? -width * .20f * Mathf.Pow(t, 3f) :
-                    kind == KnifeModelId.Butterfly ? Mathf.Sin(t * Mathf.PI) * width * .12f : 0;
-                float thick = .004f * Mathf.Lerp(1, .12f, t);
-                for (int s = 0; s < sides; s++)
+                Profile(kind, t, width, length, out float halfW, out float yCenter, out float thick);
+
+                // Cross section in local XY, blade runs along +Z.
+                Vector3[] ring = new Vector3[6];
+                ring[0] = new Vector3(0f, yCenter + halfW, t * length);                    // spine
+                ring[1] = new Vector3(thick, yCenter + halfW * .45f, t * length);           // upper right
+                ring[2] = new Vector3(thick * .35f, yCenter - halfW * .10f, t * length);    // lower right
+                ring[3] = new Vector3(0f, yCenter - halfW, t * length);                     // edge
+                ring[4] = new Vector3(-thick * .35f, yCenter - halfW * .10f, t * length);   // lower left
+                ring[5] = new Vector3(-thick, yCenter + halfW * .45f, t * length);          // upper left
+
+                for (int p = 0; p < 6; p++)
                 {
-                    float a = s * Mathf.PI * 2 / sides;
-                    vertices.Add(new Vector3(Mathf.Cos(a) * thick, center + Mathf.Sin(a) * w, t * length));
-                    uv.Add(new Vector2(t, .5f + Mathf.Sin(a) * .5f));
-                    if (i == 0) continue;
-                    int a0 = (i - 1) * sides + s, a1 = (i - 1) * sides + (s + 1) % sides;
-                    int b0 = i * sides + s, b1 = i * sides + (s + 1) % sides;
-                    indices.Add(a0); indices.Add(a1); indices.Add(b1);
-                    indices.Add(a0); indices.Add(b1); indices.Add(b0);
+                    vertices.Add(ring[p]);
+                    uv.Add(new Vector2(t, p / 5f));
+                }
+
+                if (i == 0) continue;
+                int prev = (i - 1) * 6;
+                int curr = i * 6;
+                for (int p = 0; p < 6; p++)
+                {
+                    int n = (p + 1) % 6;
+                    indices.Add(prev + p); indices.Add(curr + p); indices.Add(curr + n);
+                    indices.Add(prev + p); indices.Add(curr + n); indices.Add(prev + n);
                 }
             }
-            for (int end = 0; end < 2; end++)
-            {
-                int center = vertices.Count;
-                int ring = end * sections * sides;
-                vertices.Add(new Vector3(0, end == 0 ? 0 : vertices[ring].y, end * length));
-                uv.Add(new Vector2(end, .5f));
-                for (int s = 0; s < sides; s++)
-                {
-                    indices.Add(center);
-                    indices.Add(ring + (end == 0 ? (s + 1) % sides : s));
-                    indices.Add(ring + (end == 0 ? s : (s + 1) % sides));
-                }
-            }
-            var mesh = new Mesh { name = "Mirage original " + kind + " beveled blade" };
-            mesh.SetVertices(vertices); mesh.SetUVs(0, uv); mesh.SetTriangles(indices, 0);
-            mesh.RecalculateNormals(); mesh.RecalculateBounds();
+
+            // Cap start and tip
+            AddCap(vertices, uv, indices, 0, 6, false);
+            AddCap(vertices, uv, indices, sections * 6, 6, true);
+
+            var mesh = new Mesh { name = "Mirage " + kind + " blade" };
+            mesh.SetVertices(vertices);
+            mesh.SetUVs(0, uv);
+            mesh.SetTriangles(indices, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            mesh.RecalculateTangents();
             return mesh;
+        }
+
+        private static void Profile(KnifeModelId kind, float t, float width, float length, out float halfW, out float yCenter, out float thick)
+        {
+            float tipTaper;
+            switch (kind)
+            {
+                case KnifeModelId.Karambit:
+                    tipTaper = 1f - Mathf.Pow(t, 2.2f);
+                    halfW = width * .5f * Mathf.Lerp(.55f, 1.05f, Smooth01(t, 0f, .35f)) * Mathf.Max(.06f, tipTaper);
+                    yCenter = -Mathf.Sin(t * Mathf.PI) * width * .75f - t * width * .15f;
+                    thick = .0048f * Mathf.Lerp(1.1f, .10f, Mathf.Pow(t, 1.4f));
+                    break;
+                case KnifeModelId.Stiletto:
+                    tipTaper = 1f - Mathf.Pow(t, 4.5f);
+                    halfW = width * .5f * Mathf.Max(.04f, tipTaper);
+                    yCenter = 0f;
+                    thick = .0034f * Mathf.Lerp(1f, .08f, t);
+                    break;
+                case KnifeModelId.Butterfly:
+                    tipTaper = 1f - Mathf.Pow(t, 2.8f);
+                    halfW = width * .5f * Mathf.Lerp(.72f, 1f, Smooth01(t, 0f, .25f)) * Mathf.Max(.05f, tipTaper);
+                    yCenter = Mathf.Sin(t * Mathf.PI) * width * .10f;
+                    thick = .0042f * Mathf.Lerp(1f, .10f, Mathf.Pow(t, 1.3f));
+                    break;
+                default: // Classic / Huntsman-like
+                    tipTaper = 1f - Mathf.Pow(t, 2.4f);
+                    halfW = width * .5f * Mathf.Lerp(.65f, 1.05f, Smooth01(t, 0f, .28f)) * Mathf.Max(.05f, tipTaper);
+                    yCenter = -t * width * .18f + Mathf.Sin(t * Mathf.PI) * width * .05f;
+                    thick = .0048f * Mathf.Lerp(1.05f, .10f, Mathf.Pow(t, 1.25f));
+                    break;
+            }
+        }
+
+        private static void AddCap(List<Vector3> vertices, List<Vector2> uv, List<int> indices, int ringStart, int ringCount, bool tip)
+        {
+            int centerIndex = vertices.Count;
+            Vector3 center = Vector3.zero;
+            for (int i = 0; i < ringCount; i++) center += vertices[ringStart + i];
+            center /= ringCount;
+            // Pull tip cap slightly forward for a pointier look.
+            if (tip) center.z += .003f;
+            vertices.Add(center);
+            uv.Add(new Vector2(tip ? 1f : 0f, .5f));
+            for (int i = 0; i < ringCount; i++)
+            {
+                int a = ringStart + i;
+                int b = ringStart + (i + 1) % ringCount;
+                if (tip) { indices.Add(centerIndex); indices.Add(a); indices.Add(b); }
+                else { indices.Add(centerIndex); indices.Add(b); indices.Add(a); }
+            }
+        }
+
+        private void BuildKarambit(Material steel, Material grip)
+        {
+            // Curved tactical handle (approximated with segments).
+            Part("Handle spine", mechanism, new Vector3(0f, -.004f, -.055f), new Vector3(.028f, .034f, .118f), grip);
+            Part("Handle belly", mechanism, new Vector3(0f, -.018f, -.062f), new Vector3(.024f, .018f, .092f), grip);
+            Part("Pommel cap", mechanism, new Vector3(0f, -.010f, -.120f), new Vector3(.030f, .038f, .014f), steel);
+            Part("Finger guard", mechanism, new Vector3(0f, -.038f, -.012f), new Vector3(.034f, .016f, .034f), steel);
+            Part("Guard lip", mechanism, new Vector3(0f, -.046f, -.020f), new Vector3(.028f, .008f, .020f), steel);
+
+            // Finger grooves
+            for (int i = 0; i < 4; i++)
+            {
+                float z = -.034f - i * .020f;
+                Part("Finger groove", mechanism, new Vector3(.015f, -.010f, z), new Vector3(.004f, .018f, .010f), steel);
+                Part("Finger groove", mechanism, new Vector3(-.015f, -.010f, z), new Vector3(.004f, .018f, .010f), steel);
+            }
+
+            // Karambit finger ring (signature).
+            Transform ring = Node("Finger ring", mechanism, new Vector3(0f, .006f, -.136f));
+            BuildRing(ring, steel, .020f, .0085f, .012f);
+
+            // Pivot hardware
+            Pin(mechanism, steel);
+            Part("Pivot screw", mechanism, new Vector3(.018f, 0f, 0f), new Vector3(.004f, .014f, .014f), steel);
+            Part("Pivot screw", mechanism, new Vector3(-.018f, 0f, 0f), new Vector3(.004f, .014f, .014f), steel);
+        }
+
+        private void BuildButterfly(Material steel, Material grip)
+        {
+            safeHandle = Node("Safe handle hinge", mechanism, new Vector3(0f, -.017f, 0f));
+            biteHandle = Node("Bite handle hinge", mechanism, new Vector3(0f, .017f, 0f));
+
+            BuildBalisongHandle(safeHandle, steel, grip, false);
+            BuildBalisongHandle(biteHandle, steel, grip, true);
+
+            // Bite-side latch
+            Part("Latch base", biteHandle, new Vector3(0f, -.010f, -.132f), new Vector3(.016f, .010f, .018f), steel);
+            Part("Latch hook", biteHandle, new Vector3(0f, -.020f, -.140f), new Vector3(.012f, .018f, .008f), steel);
+
+            // Central pivot/spacers
+            Pin(mechanism, steel);
+            Part("Pivot spacer", mechanism, new Vector3(0f, 0f, .006f), new Vector3(.020f, .040f, .006f), steel);
+        }
+
+        private void BuildBalisongHandle(Transform handle, Material steel, Material grip, bool bite)
+        {
+            // Sandwich construction: two steel sides + grip insets.
+            Part("Handle spine", handle, new Vector3(0f, 0f, -.072f), new Vector3(.022f, .014f, .148f), steel);
+            Part("Handle outer plate", handle, new Vector3(0f, bite ? .010f : -.010f, -.072f), new Vector3(.024f, .004f, .146f), steel);
+            Part("Handle inner plate", handle, new Vector3(0f, bite ? -.006f : .006f, -.072f), new Vector3(.024f, .003f, .146f), steel);
+            Part("Grip inset", handle, new Vector3(-.012f, 0f, -.078f), new Vector3(.003f, .010f, .112f), grip);
+
+            // Skeletonized holes (dark insets)
+            for (int i = 0; i < 4; i++)
+            {
+                float z = -.038f - i * .026f;
+                Part("Handle cutout", handle, new Vector3(0f, 0f, z), new Vector3(.012f, .016f, .014f), grip);
+            }
+
+            // Channel/jimping lines
+            for (int i = 0; i < 5; i++)
+            {
+                float z = -.030f - i * .022f;
+                Part("Handle channel", handle, new Vector3(.013f, 0f, z), new Vector3(.003f, .009f, .010f), grip);
+            }
+
+            Part("Handle end", handle, new Vector3(0f, 0f, -.148f), new Vector3(.026f, .016f, .010f), steel);
+            Pin(handle, steel);
+        }
+
+        private void BuildStiletto(Material steel, Material grip)
+        {
+            Part("Slim grip", mechanism, new Vector3(0f, 0f, -.072f), new Vector3(.024f, .026f, .138f), grip);
+            Part("Grip scale left", mechanism, new Vector3(-.013f, 0f, -.072f), new Vector3(.003f, .022f, .128f), steel);
+            Part("Grip scale right", mechanism, new Vector3(.013f, 0f, -.072f), new Vector3(.003f, .022f, .128f), steel);
+            Part("Pommel", mechanism, new Vector3(0f, 0f, -.144f), new Vector3(.028f, .030f, .012f), steel);
+            Part("Crossguard", mechanism, new Vector3(0f, 0f, -.004f), new Vector3(.030f, .072f, .010f), steel);
+            Part("Guard accent", mechanism, new Vector3(0f, 0f, -.010f), new Vector3(.026f, .058f, .005f), grip);
+
+            for (int i = 0; i < 6; i++)
+            {
+                float z = -.030f - i * .018f;
+                Part("Grip groove", mechanism, new Vector3(-.014f, 0f, z), new Vector3(.003f, .016f, .004f), steel);
+                Part("Grip groove", mechanism, new Vector3(.014f, 0f, z), new Vector3(.003f, .016f, .004f), steel);
+            }
+
+            // Slide release / firing button
+            Part("Release button", mechanism, new Vector3(-.016f, .004f, -.042f), new Vector3(.006f, .010f, .014f), steel);
+            Part("Release recess", mechanism, new Vector3(-.014f, .004f, -.042f), new Vector3(.004f, .014f, .022f), grip);
+            Pin(mechanism, steel);
+        }
+
+        private void BuildClassic(Material steel, Material grip)
+        {
+            Part("Contoured grip", mechanism, new Vector3(0f, 0f, -.070f), new Vector3(.028f, .038f, .132f), grip);
+            Part("Grip scale left", mechanism, new Vector3(-.015f, 0f, -.070f), new Vector3(.003f, .032f, .118f), steel);
+            Part("Grip scale right", mechanism, new Vector3(.015f, 0f, -.070f), new Vector3(.003f, .032f, .118f), steel);
+            Part("Pommel", mechanism, new Vector3(0f, 0f, -.140f), new Vector3(.032f, .040f, .014f), steel);
+            Part("Finger guard", mechanism, new Vector3(0f, -.006f, -.006f), new Vector3(.036f, .062f, .014f), steel);
+            Part("Guard notch", mechanism, new Vector3(0f, -.028f, -.010f), new Vector3(.026f, .014f, .010f), grip);
+
+            // Grip screws / pins
+            for (int i = 0; i < 3; i++)
+            {
+                float z = -.040f - i * .034f;
+                Part("Grip screw", mechanism, new Vector3(.016f, 0f, z), new Vector3(.004f, .010f, .010f), steel);
+                Part("Grip screw", mechanism, new Vector3(-.016f, 0f, z), new Vector3(.004f, .010f, .010f), steel);
+            }
+
+            // Spine jimping near guard
+            for (int i = 0; i < 5; i++)
+            {
+                float z = .018f + i * .008f;
+                Part("Spine jimping", mechanism, new Vector3(0f, .022f, z), new Vector3(.018f, .003f, .004f), steel);
+            }
+
+            Pin(mechanism, steel);
+        }
+
+        private static void BuildRing(Transform parent, Material material, float radius, float thickness, float depth)
+        {
+            const int segments = 8;
+            for (int i = 0; i < segments; i++)
+            {
+                float a0 = (i / (float)segments) * Mathf.PI * 2f;
+                float a1 = ((i + 1) / (float)segments) * Mathf.PI * 2f;
+                float mid = (a0 + a1) * .5f;
+                Vector3 pos = new Vector3(0f, Mathf.Sin(mid) * radius, Mathf.Cos(mid) * radius - radius);
+                Vector3 scale = new Vector3(depth, thickness, Mathf.Max(thickness, 2f * radius * Mathf.Tan(Mathf.PI / segments) * .75f));
+                var seg = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                seg.name = "Ring segment";
+                seg.transform.SetParent(parent, false);
+                seg.transform.localPosition = pos;
+                seg.transform.localRotation = Quaternion.Euler(-mid * Mathf.Rad2Deg, 0f, 0f);
+                seg.transform.localScale = scale;
+                var col = seg.GetComponent<Collider>();
+                if (col != null) { col.enabled = false; Release(col); }
+                seg.GetComponent<Renderer>().sharedMaterial = material;
+            }
+
+            // Inner ring opening reinforcement (small block)
+            Part("Ring root", parent, new Vector3(0f, -radius * .2f, -radius * .1f), new Vector3(depth + .002f, thickness * 1.4f, thickness * 1.6f), material);
+        }
+
+        private static float Smooth01(float value, float min, float max)
+        {
+            return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(min, max, value));
         }
 
         private static Transform Node(string label, Transform parent, Vector3 position)
         {
             var t = new GameObject(label).transform;
-            t.SetParent(parent, false); t.localPosition = position;
+            t.SetParent(parent, false);
+            t.localPosition = position;
+            t.localRotation = Quaternion.identity;
+            t.localScale = Vector3.one;
             return t;
         }
-        private static void Part(string label, Transform parent, Vector3 p, Vector3 size, Material material)
+
+        private static void Part(string label, Transform parent, Vector3 localPos, Vector3 localScale, Material material)
         {
             var g = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            g.name = label; g.transform.SetParent(parent, false);
-            g.transform.localPosition = p; g.transform.localScale = size;
-            var collider = g.GetComponent<Collider>(); collider.enabled = false; Release(collider);
-            g.GetComponent<Renderer>().sharedMaterial = material;
+            g.name = label;
+            g.transform.SetParent(parent, false);
+            g.transform.localPosition = localPos;
+            g.transform.localRotation = Quaternion.identity;
+            g.transform.localScale = localScale;
+            var collider = g.GetComponent<Collider>();
+            if (collider != null)
+            {
+                collider.enabled = false;
+                Release(collider);
+            }
+            var renderer = g.GetComponent<Renderer>();
+            if (renderer != null) renderer.sharedMaterial = material;
         }
-        private static void Pin(Transform parent, Material material) =>
-            Part("Pivot pin", parent, Vector3.zero, new Vector3(.034f, .012f, .012f), material);
+
+        private static void Pin(Transform parent, Material material)
+        {
+            Part("Pivot pin", parent, Vector3.zero, new Vector3(.034f, .010f, .010f), material);
+        }
 
         private void OnDestroy()
         {
-            foreach (Mesh mesh in meshes) Release(mesh);
+            for (int i = 0; i < meshes.Count; i++)
+                Release(meshes[i]);
+            meshes.Clear();
         }
-        private static void Release(UnityEngine.Object value)
+
+        private static void Release(Object value)
         {
-            if(value==null)return;
-            if(Application.isPlaying)Destroy(value);else DestroyImmediate(value);
+            if (value == null) return;
+            if (Application.isPlaying) Object.Destroy(value);
+            else Object.DestroyImmediate(value);
         }
     }
 }

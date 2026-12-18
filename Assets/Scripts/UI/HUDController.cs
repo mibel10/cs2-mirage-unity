@@ -146,6 +146,16 @@ namespace CS2Prototype.UI
         private Transform _playerTransform;
         private PlayerMovement _playerMovement;
 
+        // Combat feedback (code-created, no external assets)
+        private Text _hitFeedbackText;
+        private CanvasGroup _hitFeedbackGroup;
+        private float _hitFeedbackTimer;
+        private Color _hitFeedbackColor = Color.white;
+        private Text _bombStateText;
+        private Text _defuseLabelText;
+        private bool _bombPlantedState;
+        private float _bombStatePulse;
+
         private void Start()
         {
             GameSettingsManager.OnSettingsChanged += ApplyVisualSettings;
@@ -373,6 +383,14 @@ namespace CS2Prototype.UI
                 float w = Mathf.Clamp01((_objectiveAccentUntil-now)/.65f);
                 timerText.color = Color.Lerp(basis,new Color(1f,.84f,.6f),w);
             }
+
+            if (_bombStateText != null && _bombStateText.gameObject.activeSelf && _bombPlantedState)
+            {
+                float pulse = 0.78f + 0.22f * Mathf.Sin(Time.unscaledTime * 5.5f);
+                Color c = _bombStateText.color;
+                c.a = pulse;
+                _bombStateText.color = c;
+            }
         }
 
         private void OnDisable()
@@ -409,6 +427,18 @@ namespace CS2Prototype.UI
                 {
                     hitmarkerImage.gameObject.SetActive(false);
                     hitmarkerImage.rectTransform.localScale = Vector3.one;
+                }
+            }
+
+            if (_hitFeedbackText != null && _hitFeedbackTimer > 0f)
+            {
+                _hitFeedbackTimer -= Time.unscaledDeltaTime;
+                float a = Mathf.Clamp01(_hitFeedbackTimer / 0.35f);
+                if (_hitFeedbackGroup != null) _hitFeedbackGroup.alpha = Mathf.Max(0f, a);
+                if (_hitFeedbackTimer <= 0f)
+                {
+                    if (_hitFeedbackGroup != null) _hitFeedbackGroup.alpha = 0f;
+                    _hitFeedbackText.gameObject.SetActive(false);
                 }
             }
 
@@ -486,8 +516,60 @@ namespace CS2Prototype.UI
 
         public void SetDefuseProgress(bool active, float progress01)
         {
+            EnsureCombatFeedbackUi();
+            float p = Mathf.Clamp01(progress01);
             if (defuseBarRoot != null) defuseBarRoot.SetActive(active);
-            if (defuseBarFill != null) defuseBarFill.fillAmount = Mathf.Clamp01(progress01);
+            if (defuseBarFill != null)
+            {
+                defuseBarFill.fillAmount = p;
+                defuseBarFill.color = new Color(0.30f, 0.90f, 1f, 0.95f);
+            }
+            if (_defuseLabelText != null)
+            {
+                _defuseLabelText.gameObject.SetActive(active);
+                if (active) _defuseLabelText.text = $"DESARMANDO  {Mathf.RoundToInt(p * 100f)}%";
+            }
+            if (active)
+                SetBombState("DESARMANDO A C4...", new Color(0.35f, 0.90f, 1f, 1f));
+            else if (_bombPlantedState)
+                SetBombState("C4 PLANTADA - DESARME!", new Color(1f, 0.45f, 0.35f, 1f));
+            else
+                SetBombState(string.Empty, Color.white);
+        }
+
+        // Additive helper for plant/defuse-like progress bars without breaking existing callers.
+        public void SetPlantProgress(bool active, float progress01)
+        {
+            EnsureCombatFeedbackUi();
+            float p = Mathf.Clamp01(progress01);
+            if (defuseBarRoot != null) defuseBarRoot.SetActive(active);
+            if (defuseBarFill != null)
+            {
+                defuseBarFill.fillAmount = p;
+                defuseBarFill.color = new Color(1f, 0.62f, 0.22f, 0.95f);
+            }
+            if (_defuseLabelText != null)
+            {
+                _defuseLabelText.gameObject.SetActive(active);
+                if (active) _defuseLabelText.text = $"PLANTANDO  {Mathf.RoundToInt(p * 100f)}%";
+            }
+            if (active)
+                SetBombState("PLANTANDO A C4...", new Color(1f, 0.72f, 0.25f, 1f));
+            else if (_bombPlantedState)
+                SetBombState("C4 PLANTADA", new Color(1f, 0.45f, 0.35f, 1f));
+        }
+
+        public void SetBombState(string label, Color color)
+        {
+            EnsureCombatFeedbackUi();
+            if (_bombStateText == null) return;
+            bool show = !string.IsNullOrEmpty(label);
+            _bombStateText.gameObject.SetActive(show);
+            if (show)
+            {
+                _bombStateText.text = label;
+                _bombStateText.color = color;
+            }
         }
 
         public void UpdateTopScoreboard(int roundNumber, float timeRemaining, int ctScore, int tScore, int ctAlive, int tAlive, bool bombPlanted)
@@ -499,10 +581,26 @@ namespace CS2Prototype.UI
             SetAliveCounter(ctAliveText, ctAlive, teams, new Color32(129, 204, 255, 255));
             SetAliveCounter(tAliveText, tAlive, teams, new Color32(255, 204, 134, 255));
             if (bombPlantedBadge != null) bombPlantedBadge.SetActive(bombPlanted);
+            _bombPlantedState = bombPlanted;
             if (bombPlanted != _previousBombPlanted)
             {
-                _previousBombPlanted=bombPlanted;
-                _objectiveAccentUntil=Time.unscaledTime+.65f;
+                _previousBombPlanted = bombPlanted;
+                _objectiveAccentUntil = Time.unscaledTime + .65f;
+            }
+
+            if (bombPlanted)
+            {
+                // Keep defuse progress label if it's already active; otherwise show planted status.
+                bool defusing = defuseBarRoot != null && defuseBarRoot.activeSelf && _defuseLabelText != null && _defuseLabelText.text.StartsWith("DESARMANDO");
+                if (!defusing)
+                {
+                    int secs = Mathf.Max(0, Mathf.CeilToInt(timeRemaining));
+                    SetBombState($"C4 PLANTADA  {secs:00}s", new Color(1f, 0.42f, 0.34f, 1f));
+                }
+            }
+            else if (defuseBarRoot == null || !defuseBarRoot.activeSelf)
+            {
+                SetBombState(string.Empty, Color.white);
             }
         }
 
@@ -555,13 +653,37 @@ namespace CS2Prototype.UI
         // lethal hit is distinguishable without reading the killfeed.
         public void TriggerHitMarker(bool isHeadshot, bool isKill)
         {
-            if (hitmarkerImage == null) return;
-            hitmarkerImage.color = isKill
-                ? new Color(1f, 0.16f, 0.16f, 1f)
-                : isHeadshot ? new Color(1f, 0.22f, 0.22f, 0.95f) : new Color(1f, 1f, 1f, 0.85f);
-            hitmarkerImage.rectTransform.localScale = isKill ? Vector3.one * 1.35f : Vector3.one;
-            hitmarkerImage.gameObject.SetActive(true);
-            _hitmarkerTimer = isKill ? 0.22f : isHeadshot ? 0.16f : 0.10f;
+            if (hitmarkerImage != null)
+            {
+                hitmarkerImage.color = isKill
+                    ? new Color(1f, 0.16f, 0.16f, 1f)
+                    : isHeadshot ? new Color(1f, 0.22f, 0.22f, 0.95f) : new Color(1f, 1f, 1f, 0.85f);
+                hitmarkerImage.rectTransform.localScale = isKill ? Vector3.one * 1.45f : (isHeadshot ? Vector3.one * 1.15f : Vector3.one);
+                hitmarkerImage.gameObject.SetActive(true);
+                _hitmarkerTimer = isKill ? 0.26f : isHeadshot ? 0.18f : 0.10f;
+            }
+
+            ShowHitFeedback(isHeadshot, isKill);
+        }
+
+        private void ShowHitFeedback(bool isHeadshot, bool isKill)
+        {
+            EnsureCombatFeedbackUi();
+            if (_hitFeedbackText == null) return;
+
+            string label;
+            if (isKill && isHeadshot) { label = "<color=#FF5A4A>HEADSHOT KILL</color>"; _hitFeedbackColor = new Color(1f, .36f, .28f, 1f); }
+            else if (isKill) { label = "<color=#FFD06A>ELIMINADO</color>"; _hitFeedbackColor = new Color(1f, .84f, .42f, 1f); }
+            else if (isHeadshot) { label = "<color=#FF7A6A>HEADSHOT</color>"; _hitFeedbackColor = new Color(1f, .52f, .42f, 1f); }
+            else { label = "<color=#F2F4F8>HIT</color>"; _hitFeedbackColor = new Color(.95f, .96f, .98f, 1f); }
+
+            _hitFeedbackText.text = label;
+            _hitFeedbackText.color = _hitFeedbackColor;
+            _hitFeedbackTimer = isKill ? 0.75f : (isHeadshot ? 0.55f : 0.22f);
+            if (_hitFeedbackGroup != null) _hitFeedbackGroup.alpha = 1f;
+            _hitFeedbackText.gameObject.SetActive(true);
+            _hitFeedbackText.rectTransform.anchoredPosition = new Vector2(0f, isKill ? -62f : -56f);
+            _hitFeedbackText.rectTransform.localScale = isKill ? Vector3.one * 1.08f : Vector3.one;
         }
 
         public void TriggerDamageFlash()
@@ -619,14 +741,28 @@ namespace CS2Prototype.UI
 
         public void UpdateHealth(float hp, float armor, float armorCapacity = 100f)
         {
+            float hp01 = Mathf.Clamp01(hp / 100f);
             if (healthText != null)
             {
-                healthText.text = $"{Mathf.CeilToInt(hp)}";
-                healthText.color = hp <= 25f ? new Color(1f, 0.3f, 0.3f) : Color.white;
+                healthText.text = $"{Mathf.CeilToInt(Mathf.Max(0f, hp))}";
+                healthText.color = hp <= 25f ? new Color(1f, 0.32f, 0.32f) : (hp <= 50f ? new Color(1f, 0.82f, 0.38f) : Color.white);
             }
-            if (healthBarFill != null) healthBarFill.fillAmount = Mathf.Clamp01(hp / 100f);
-            if (armorText != null) armorText.text = $"{Mathf.CeilToInt(armor)}";
-            if (armorBarFill != null) armorBarFill.fillAmount = Mathf.Clamp01(armor / Mathf.Max(1f, armorCapacity));
+            if (healthBarFill != null)
+            {
+                healthBarFill.fillAmount = hp01;
+                healthBarFill.color = hp <= 25f ? new Color(0.95f, 0.28f, 0.24f, 0.95f)
+                    : (hp <= 50f ? new Color(0.96f, 0.72f, 0.22f, 0.95f) : new Color(0.42f, 0.92f, 0.52f, 0.95f));
+            }
+            if (armorText != null)
+            {
+                armorText.text = $"{Mathf.CeilToInt(Mathf.Max(0f, armor))}";
+                armorText.color = armor > 0f ? new Color(0.72f, 0.88f, 1f, 1f) : new Color(0.62f, 0.65f, 0.70f, 0.85f);
+            }
+            if (armorBarFill != null)
+            {
+                armorBarFill.fillAmount = Mathf.Clamp01(armor / Mathf.Max(1f, armorCapacity));
+                armorBarFill.color = armor > 0f ? new Color(0.45f, 0.74f, 1f, 0.95f) : new Color(0.35f, 0.38f, 0.42f, 0.5f);
+            }
         }
 
         public void UpdateMoney(int money)
@@ -659,8 +795,27 @@ namespace CS2Prototype.UI
 
         public void UpdateWeaponInfo(string weaponName, int mag, int reserve, bool isMelee = false, int magazineCapacity = 0)
         {
-            if (weaponNameText != null) weaponNameText.text = weaponName.ToUpper();
-            if (ammoText != null) ammoText.text = isMelee ? "∞" : $"{mag}  /  {reserve}";
+            if (weaponNameText != null) weaponNameText.text = string.IsNullOrEmpty(weaponName) ? "ARMA" : weaponName.ToUpper();
+            if (ammoText != null)
+            {
+                if (isMelee)
+                {
+                    ammoText.text = "--";
+                    ammoText.color = new Color(0.90f, 0.92f, 0.96f, 1f);
+                }
+                else
+                {
+                    ammoText.text = $"{mag} / {reserve}";
+                    if (mag <= 0 && reserve <= 0) ammoText.color = new Color(1f, 0.35f, 0.35f, 1f);
+                    else if (mag <= 0) ammoText.color = new Color(1f, 0.62f, 0.25f, 1f);
+                    else
+                    {
+                        int cap = magazineCapacity > 0 ? magazineCapacity : (_ammoCapacityWeapon == weaponName ? _ammoCapacityCached : 0);
+                        bool low = cap > 0 ? mag <= Mathf.Max(3, Mathf.CeilToInt(cap * 0.2f)) : mag <= 5;
+                        ammoText.color = low ? new Color(1f, 0.78f, 0.32f, 1f) : new Color(0.95f, 0.96f, 0.98f, 1f);
+                    }
+                }
+            }
             if (ammoBarFill != null)
             {
                 int capacity = magazineCapacity;
@@ -673,7 +828,14 @@ namespace CS2Prototype.UI
                     }
                     capacity = _ammoCapacityCached;
                 }
-                ammoBarFill.fillAmount = isMelee ? 1f : Mathf.Clamp01(mag / (float)(capacity > 0 ? capacity : 30));
+                float fill = isMelee ? 1f : Mathf.Clamp01(mag / (float)(capacity > 0 ? capacity : 30));
+                ammoBarFill.fillAmount = fill;
+                if (!isMelee)
+                {
+                    if (mag <= 0) ammoBarFill.color = new Color(1f, 0.35f, 0.30f, 0.95f);
+                    else if (fill <= 0.2f) ammoBarFill.color = new Color(1f, 0.72f, 0.24f, 0.95f);
+                    else ammoBarFill.color = new Color(0.90f, 0.93f, 0.98f, 0.95f);
+                }
             }
         }
 
@@ -758,12 +920,15 @@ namespace CS2Prototype.UI
         {
             KillFlags all = flags | ConsumePendingKillFlags(killer, victim);
             if (isHeadshot) all |= KillFlags.Headshot;
-            string hsTag = (all & KillFlags.Headshot) != 0 ? " <color=#FF4444>[HS]</color>" : "";
+            string hsTag = (all & KillFlags.Headshot) != 0 ? " <color=#FF5555>HS</color>" : "";
             string extraTags = "";
-            if ((all & KillFlags.Wallbang) != 0) extraTags += " <color=#FFB347>[WB]</color>";
-            if ((all & KillFlags.NoScope) != 0) extraTags += " <color=#7FD4FF>[NO-SCOPE]</color>";
-            if ((all & KillFlags.ThroughSmoke) != 0) extraTags += " <color=#C9D2DE>[SMOKE]</color>";
-            string line = $"{killer} [{weapon}]{hsTag}{extraTags} {victim}";
+            if ((all & KillFlags.Wallbang) != 0) extraTags += " <color=#FFB347>WB</color>";
+            if ((all & KillFlags.NoScope) != 0) extraTags += " <color=#7FD4FF>NO-SCOPE</color>";
+            if ((all & KillFlags.ThroughSmoke) != 0) extraTags += " <color=#C9D2DE>SMOKE</color>";
+            string killerName = MirageHudExtras.Plain(killer, 18);
+            string victimName = MirageHudExtras.Plain(victim, 18);
+            string weaponName = MirageHudExtras.Plain(weapon, 16);
+            string line = $"<color=#F2F4F8>{killerName}</color>  <color=#AEB8C6>[{weaponName}]</color>{hsTag}{extraTags}  <color=#F2F4F8>{victimName}</color>";
             _killfeed.Add(new KillEntry { text = line, flags = all, expiresAt = Time.time + 5.5f });
             if (_killfeed.Count > 5) _killfeed.RemoveAt(0);
             RefreshKillfeedText();
@@ -837,7 +1002,7 @@ namespace CS2Prototype.UI
             if (label == null) return;
             if (label.gameObject.activeSelf != visible) label.gameObject.SetActive(visible);
             if (!visible) return;
-            string value = "● " + Mathf.Max(0, count);
+            string value = Mathf.Max(0, count).ToString();
             if (label.text != value) label.text = value;
             label.color = count > 0 ? color : new Color32(157, 159, 164, 255);
         }
@@ -901,6 +1066,100 @@ namespace CS2Prototype.UI
             var outline = _netPanel.gameObject.AddComponent<Outline>();
             outline.effectColor = new Color32(7, 16, 24, 236);
             outline.effectDistance = new Vector2(1, -1);
+
+            EnsureCombatFeedbackUi();
+        }
+
+        private void EnsureCombatFeedbackUi()
+        {
+            if (killfeedText != null)
+            {
+                killfeedText.supportRichText = true;
+                killfeedText.alignment = TextAnchor.UpperRight;
+                killfeedText.horizontalOverflow = HorizontalWrapMode.Overflow;
+                killfeedText.verticalOverflow = VerticalWrapMode.Overflow;
+                killfeedText.color = new Color(0.95f, 0.96f, 0.98f, 0.98f);
+                if (killfeedText.GetComponent<Outline>() == null)
+                {
+                    var ol = killfeedText.gameObject.AddComponent<Outline>();
+                    ol.effectColor = new Color(0f, 0f, 0f, 0.85f);
+                    ol.effectDistance = new Vector2(1, -1);
+                }
+            }
+
+            if (_hitFeedbackText == null)
+            {
+                Font font = healthText != null ? healthText.font : (timerText != null ? timerText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"));
+                var go = new GameObject("HitFeedback", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(CanvasGroup), typeof(Outline));
+                var rt = go.GetComponent<RectTransform>();
+                rt.SetParent(transform, false);
+                rt.anchorMin = rt.anchorMax = new Vector2(.5f, .5f);
+                rt.pivot = new Vector2(.5f, .5f);
+                rt.anchoredPosition = new Vector2(0f, -56f);
+                rt.sizeDelta = new Vector2(320f, 42f);
+                _hitFeedbackText = go.GetComponent<Text>();
+                _hitFeedbackText.font = font;
+                _hitFeedbackText.fontSize = 24;
+                _hitFeedbackText.fontStyle = FontStyle.Bold;
+                _hitFeedbackText.alignment = TextAnchor.MiddleCenter;
+                _hitFeedbackText.color = Color.white;
+                _hitFeedbackText.raycastTarget = false;
+                _hitFeedbackText.supportRichText = true;
+                var ol = go.GetComponent<Outline>();
+                ol.effectColor = new Color(0f, 0f, 0f, .95f);
+                ol.effectDistance = new Vector2(1, -1);
+                _hitFeedbackGroup = go.GetComponent<CanvasGroup>();
+                _hitFeedbackGroup.alpha = 0f;
+                go.SetActive(false);
+            }
+
+            if (_bombStateText == null)
+            {
+                Font font = timerText != null ? timerText.font : (healthText != null ? healthText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"));
+                Transform parent = timerText != null ? timerText.transform.parent : transform;
+                var go = new GameObject("BombState", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(Outline));
+                var rt = go.GetComponent<RectTransform>();
+                rt.SetParent(parent, false);
+                rt.anchorMin = rt.anchorMax = new Vector2(.5f, 0f);
+                rt.pivot = new Vector2(.5f, 1f);
+                rt.anchoredPosition = new Vector2(0f, -2f);
+                rt.sizeDelta = new Vector2(320f, 28f);
+                _bombStateText = go.GetComponent<Text>();
+                _bombStateText.font = font;
+                _bombStateText.fontSize = 16;
+                _bombStateText.fontStyle = FontStyle.Bold;
+                _bombStateText.alignment = TextAnchor.MiddleCenter;
+                _bombStateText.color = new Color(1f, .45f, .35f, 1f);
+                _bombStateText.raycastTarget = false;
+                _bombStateText.supportRichText = true;
+                var ol = go.GetComponent<Outline>();
+                ol.effectColor = new Color(0f, 0f, 0f, .9f);
+                ol.effectDistance = new Vector2(1, -1);
+                go.SetActive(false);
+            }
+
+            if (_defuseLabelText == null && defuseBarRoot != null)
+            {
+                Font font = healthText != null ? healthText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                var go = new GameObject("DefuseLabel", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(Outline));
+                var rt = go.GetComponent<RectTransform>();
+                rt.SetParent(defuseBarRoot.transform, false);
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.one;
+                rt.offsetMin = Vector2.zero;
+                rt.offsetMax = Vector2.zero;
+                _defuseLabelText = go.GetComponent<Text>();
+                _defuseLabelText.font = font;
+                _defuseLabelText.fontSize = 16;
+                _defuseLabelText.fontStyle = FontStyle.Bold;
+                _defuseLabelText.alignment = TextAnchor.MiddleCenter;
+                _defuseLabelText.color = new Color(.95f, .98f, 1f, 1f);
+                _defuseLabelText.raycastTarget = false;
+                _defuseLabelText.text = "DESARMANDO";
+                var ol = go.GetComponent<Outline>();
+                ol.effectColor = new Color(0f, 0f, 0f, .9f);
+                ol.effectDistance = new Vector2(1, -1);
+            }
         }
 
         private float _nextNetworkText;

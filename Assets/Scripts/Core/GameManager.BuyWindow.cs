@@ -107,10 +107,15 @@ namespace CS2Prototype.Core
             {
                 if (IsFreeBuyMode) return true;
                 var spawn = _playerTeam == "T" && tSpawnPoint != null ? tSpawnPoint : playerSpawnPoint;
-                return spawn != null && _playerMovement != null &&
-                    WithinBuyZone(_playerMovement.transform.position, spawn.position, buyZoneRadius);
+                if (spawn == null || _playerMovement == null) return true; // fail-open: sem spawn ref não bloqueia
+                // Offline: janela de compra já é a restrição principal; não travar por zona mal posicionada.
+                if (!IsOnlineMatch) return true;
+                return WithinBuyZone(_playerMovement.transform.position, spawn.position, buyZoneRadius);
             }
         }
+
+        // Exposto para UI mostrar motivo amigável.
+        public bool IsFreeBuyModeSafe => IsFreeBuyMode;
         private float _buyEndsAt = float.NegativeInfinity;
         private bool Alive => _playerHealth != null && !_playerHealth.IsDead;
         private bool IsFreeBuyMode => IsTrainingMode || (_roundActive &&
@@ -189,14 +194,11 @@ namespace CS2Prototype.Core
 
         private void SeedLocalUtilities()
         {
+            // Granadas não spawnam mais por padrão: o jogador compra no menu (estilo CS2).
             var thrower = _playerMovement != null ? _playerMovement.GetComponent<GrenadeThrowController>() : null;
             if (thrower == null) return;
             thrower.inventory ??= new UtilityInventory();
             thrower.inventory.Clear();
-            thrower.inventory.Add(UtilityType.Smoke);
-            thrower.inventory.Add(UtilityType.Flash);
-            thrower.inventory.Add(UtilityType.HE);
-            thrower.inventory.Add(UtilityType.Molotov);
         }
 
         private IEnumerator RunBuyFreezeCountdown(float seconds)
@@ -343,6 +345,41 @@ namespace CS2Prototype.Core
             if (!receipt.Undo()) return false;
             amount = receipt.Price;
             AddMoney(amount);
+            return true;
+        }
+
+        public static int UtilityPrice(UtilityType type) => type switch
+        {
+            UtilityType.Smoke => 300,
+            UtilityType.Flash => 200,
+            UtilityType.HE => 300,
+            UtilityType.Molotov => 400,
+            UtilityType.Incendiary => 500,
+            UtilityType.Decoy => 50,
+            _ => 300
+        };
+
+        public bool TryBuyUtility(UtilityType type)
+        {
+            if (!BeginPurchase()) return false;
+            bool completed = false;
+            try { return completed = PurchaseUtility(type); }
+            finally { FinishPurchase(completed); }
+        }
+
+        private bool PurchaseUtility(UtilityType type)
+        {
+            if (!CanBuyEquipment) return false;
+            var net = OnlineMultiplayerManager.Instance;
+            if (IsOnlineMatch && net?.HasRoomRuntime == true) return false; // room runtime: sem comando de utilitário por enquanto
+            if (LegacyOnlinePurchaseBlocked(net)) return false;
+            var thrower = _playerMovement != null ? _playerMovement.GetComponent<CS2Prototype.Combat.GrenadeThrowController>() : FindFirstObjectByType<CS2Prototype.Combat.GrenadeThrowController>();
+            if (thrower == null) return false;
+            thrower.inventory ??= new UtilityInventory();
+            if (!thrower.inventory.CanAdd(type)) return false;
+            int price = UtilityPrice(type);
+            if (!SpendMoney(price)) return false;
+            if (!thrower.inventory.Add(type)) return false;
             return true;
         }
     }

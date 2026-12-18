@@ -81,6 +81,7 @@ namespace CS2Prototype.Core
             _prevRtHeld = _prevLtHeld = true;
             TouchMoveAxis = Vector2.zero;
             TouchFireHeld = TouchJumpHeld = TouchInteractHeld = TouchWalkHeld = TouchScoreboardHeld = false;
+            TouchCrouchToggled = false;
             _gyroCalibrationSamples = 0;
             _gyroBiasSum = Vector3.zero;
             ConsumeTouchOneShots();

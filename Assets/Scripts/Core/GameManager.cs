@@ -422,6 +422,7 @@ namespace CS2Prototype.Core
             _playerTeam = playerTeam == "T" ? "T" : "CT";
             _currentMatchId = System.Guid.NewGuid().ToString("N");
             _playerDefusesThisMatch = 0;
+            HasDefuseKit = false;
             ActiveModeRules = GameModeRules.ForMode(CurrentGameMode);
             int halfRounds = CurrentGameMode == GameMode.Wingman ? 8 : 12;
             localSpent = 0; localPause = 0;
@@ -464,6 +465,11 @@ namespace CS2Prototype.Core
             RoundNumber = 0;
             CtScore = 0;
             TScore = 0;
+            _playerKills = 0;
+            _playerDeaths = 0;
+            _playerHeadshots = 0;
+            _playerDefusesThisMatch = 0;
+            HasDefuseKit = false;
             _lossBonus.Reset();
             _lastOnlineRewardedRound = 0;
             _onlineRoundEnded = false;
@@ -687,9 +693,7 @@ namespace CS2Prototype.Core
             {
                 if (throwCtrl.inventory == null) throwCtrl.inventory = new UtilityInventory();
                 throwCtrl.inventory.Clear();
-                throwCtrl.inventory.Add(UtilityType.Smoke);
-                throwCtrl.inventory.Add(UtilityType.Flash);
-                throwCtrl.inventory.Add(UtilityType.HE);
+                // Sem granadas grátis no spawn; compre no menu.
             }
         }
 
@@ -1832,6 +1836,14 @@ namespace CS2Prototype.Core
                 bool isDraw = summary.winnerSide == "DRAW";
                 string mapName = ActiveMap != null ? ActiveMap.displayName : "DE_MIRAGE";
                 CompetitiveRankManager.TryRecordMatchResult(_currentMatchId, mapName, playerWonMatch, isDraw, 1000, CtScore, TScore, _playerKills, _playerDeaths, _playerHeadshots, _playerDefusesThisMatch, out int delta);
+                // Persistência local simples (progresso/histórico)
+                PlayerPrefs.SetInt("mirage.stats.matches", PlayerPrefs.GetInt("mirage.stats.matches", 0) + 1);
+                if (playerWonMatch) PlayerPrefs.SetInt("mirage.stats.wins", PlayerPrefs.GetInt("mirage.stats.wins", 0) + 1);
+                else if (isDraw) PlayerPrefs.SetInt("mirage.stats.draws", PlayerPrefs.GetInt("mirage.stats.draws", 0) + 1);
+                else PlayerPrefs.SetInt("mirage.stats.losses", PlayerPrefs.GetInt("mirage.stats.losses", 0) + 1);
+                PlayerPrefs.SetInt("mirage.stats.kills", PlayerPrefs.GetInt("mirage.stats.kills", 0) + _playerKills);
+                PlayerPrefs.SetInt("mirage.stats.deaths", PlayerPrefs.GetInt("mirage.stats.deaths", 0) + _playerDeaths);
+                PlayerPrefs.Save();
                 string deltaStr = delta >= 0 ? $"+{delta}" : delta.ToString();
                 string divLabel = CompetitiveRankManager.GetDivisionLabel(CompetitiveRankManager.CurrentDivision);
                 _hud?.ShowRoundBanner($"FIM DE PARTIDA ({CtScore}:{TScore}) — MVP: {summary.matchMvp.playerName} | MMR: {CompetitiveRankManager.Profile.mmr} ({deltaStr}) [{divLabel}]",

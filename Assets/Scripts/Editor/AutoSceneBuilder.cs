@@ -76,12 +76,12 @@ public static class AutoSceneBuilder
         Texture2D texContainer = GenerateAndSaveTexture("Assets/Textures/Tex_ContainerGreen.png", GenerateContainerTex(512, new Color(0.22f, 0.28f, 0.22f)));
         Texture2D texContainerRed = GenerateAndSaveTexture("Assets/Textures/Tex_ContainerRed.png", GenerateContainerTex(512, new Color(0.42f, 0.19f, 0.16f)));
 
-        Material matFloor = CreateOrUpdateMaterial("Assets/Materials/Mat_SandstoneFloor.mat", new Color(0.86f, 0.84f, 0.80f), 0.10f, texFloor, new Vector2(24f, 24f), texFloorN, 0.0f);
-        Material matWall = CreateOrUpdateMaterial("Assets/Materials/Mat_SandstoneWall.mat", new Color(0.88f, 0.85f, 0.80f), 0.06f, texWall, new Vector2(4f, 2f), texWallN, 0.0f);
-        Material matTrim = CreateOrUpdateMaterial("Assets/Materials/Mat_TrimAccent.mat", new Color(0.84f, 0.80f, 0.76f), 0.12f, texTrim, new Vector2(3f, 2f), null, 0.0f);
-        Material matWood = CreateOrUpdateMaterial("Assets/Materials/Mat_CrateWood.mat", new Color(0.84f, 0.80f, 0.75f), 0.12f, texWood, Vector2.one, texWoodN, 0.0f);
-        Material matMetal = CreateOrUpdateMaterial("Assets/Materials/Mat_CrateMetal.mat", new Color(0.86f, 0.88f, 0.90f), 0.42f, texMetal, Vector2.one, texMetalN, 0.65f);
-        Material matRug = CreateOrUpdateMaterial("Assets/Materials/Mat_CarpetRug.mat", new Color(0.82f, 0.80f, 0.78f), 0.04f, texRug, new Vector2(1f, 2f), null, 0.0f);
+        Material matFloor = CreateOrUpdateMaterial("Assets/Materials/Mat_SandstoneFloor.mat", new Color(0.90f, 0.83f, 0.72f), 0.10f, texFloor, new Vector2(24f, 24f), texFloorN, 0.0f);
+        Material matWall = CreateOrUpdateMaterial("Assets/Materials/Mat_SandstoneWall.mat", new Color(0.93f, 0.86f, 0.74f), 0.06f, texWall, new Vector2(4f, 2f), texWallN, 0.0f);
+        Material matTrim = CreateOrUpdateMaterial("Assets/Materials/Mat_TrimAccent.mat", new Color(0.78f, 0.66f, 0.54f), 0.12f, texTrim, new Vector2(3f, 2f), null, 0.0f);
+        Material matWood = CreateOrUpdateMaterial("Assets/Materials/Mat_CrateWood.mat", new Color(0.86f, 0.74f, 0.58f), 0.12f, texWood, Vector2.one, texWoodN, 0.0f);
+        Material matMetal = CreateOrUpdateMaterial("Assets/Materials/Mat_CrateMetal.mat", new Color(0.82f, 0.84f, 0.86f), 0.42f, texMetal, Vector2.one, texMetalN, 0.65f);
+        Material matRug = CreateOrUpdateMaterial("Assets/Materials/Mat_CarpetRug.mat", new Color(0.88f, 0.78f, 0.70f), 0.04f, texRug, new Vector2(1f, 2f), null, 0.0f);
 
         Material matVertigoFloor = CreateOrUpdateMaterial("Assets/Materials/Mat_VertigoFloor.mat", Color.white, 0.14f, texConcreteFloor, new Vector2(22f, 22f), texConcreteFloorN, 0.0f);
         Material matVertigoWall = CreateOrUpdateMaterial("Assets/Materials/Mat_VertigoWall.mat", Color.white, 0.10f, texConcreteWall, new Vector2(4f, 2f), texConcreteWallN, 0.0f);
@@ -93,8 +93,8 @@ public static class AutoSceneBuilder
         Material matCacheContainerG = CreateOrUpdateMaterial("Assets/Materials/Mat_CacheContainerGreen.mat", Color.white, 0.36f, texContainer, Vector2.one, texMetalN, 0.55f);
         Material matCacheContainerR = CreateOrUpdateMaterial("Assets/Materials/Mat_CacheContainerRed.mat", Color.white, 0.36f, texContainerRed, Vector2.one, texMetalN, 0.55f);
 
-        Material matBotBody = CreateOrUpdateMaterial("Assets/Materials/Mat_BotBody.mat", new Color(0.20f, 0.22f, 0.24f), 0.12f);
-        Material matBotHead = CreateOrUpdateMaterial("Assets/Materials/Mat_BotHead.mat", new Color(0.54f, 0.22f, 0.18f), 0.14f);
+        Material matBotBody = CreateOrUpdateMaterial("Assets/Materials/Mat_BotBody.mat", new Color(0.42f, 0.40f, 0.30f), 0.12f);
+        Material matBotHead = CreateOrUpdateMaterial("Assets/Materials/Mat_BotHead.mat", new Color(0.62f, 0.24f, 0.20f), 0.14f);
 
         // 2. Realistic Lighting & Atmosphere
         Light sunLight = CreateLighting();
@@ -656,6 +656,11 @@ public static class AutoSceneBuilder
         CreateBox("A_Firebox_2", new Vector3(34.2f, 0.6f, -17f), new Vector3(1.8f, 1.2f, 1.8f), matWood, parent);
         CreateBox("A_DefaultBox", new Vector3(22.5f, 0.7f, -7.5f), new Vector3(1.7f, 1.4f, 1.7f), matWood, parent);
         CreateBox("A_Tetris", new Vector3(29.5f, 0.65f, 2.5f), new Vector3(2.4f, 1.3f, 2.0f), matTrim, parent);
+        // A ramp / palace-exit readability (extra cover and lane cue)
+        CreateBox("A_RampLane", new Vector3(27.5f, 0.02f, 10.5f), new Vector3(6.5f, 0.04f, 8.5f), matTrim, parent);
+        CreateBox("A_RampSandbag", new Vector3(24.2f, 0.35f, 11.8f), new Vector3(2.2f, 0.7f, 1.0f), matTrim, parent);
+        CreateBox("A_RampSandbagTop", new Vector3(24.2f, 0.78f, 11.8f), new Vector3(1.6f, 0.25f, 0.8f), matTrim, parent);
+        CreateBox("A_ShadowBox", new Vector3(28.2f, 0.7f, -5.2f), new Vector3(1.7f, 1.4f, 1.7f), matWood, parent);
 
         // Ticket Booth (CT -> A) & CT-A Divider
         CreateBox("A_TicketBooth", new Vector3(21f, 1.5f, -23f), new Vector3(3.2f, 3.0f, 3.2f), matTrim, parent);
@@ -663,23 +668,57 @@ public static class AutoSceneBuilder
 
         // Stairs & Jungle (connecting A Site to Connector/Window/CT)
         CreateRamp("A_Stairs", new Vector3(17.5f, 0.55f, -8f), new Vector3(4.5f, 0.4f, 5.5f), Quaternion.Euler(0f, 0f, 14f), matTrim, parent);
+        CreateBox("A_Stairs_Step1", new Vector3(16.7f, 0.24f, -8.0f), new Vector3(1.1f, 0.18f, 5.2f), matTrim, parent);
+        CreateBox("A_Stairs_Step2", new Vector3(17.9f, 0.56f, -8.0f), new Vector3(1.0f, 0.18f, 5.2f), matTrim, parent);
+        CreateBox("A_Stairs_Step3", new Vector3(19.0f, 0.88f, -8.0f), new Vector3(0.9f, 0.18f, 5.2f), matTrim, parent);
+        CreateBox("A_Stairs_Rail", new Vector3(15.4f, 1.15f, -5.5f), new Vector3(0.2f, 0.9f, 0.2f), matMetal, parent);
+        CreateBox("A_Stairs_RailTop", new Vector3(16.8f, 1.55f, -5.5f), new Vector3(3.0f, 0.12f, 0.18f), matMetal, parent);
         CreateBox("Jungle_Platform", new Vector3(12.5f, 0.6f, -11f), new Vector3(6f, 1.2f, 8f), matWall, parent);
+        CreateBox("Jungle_Rail", new Vector3(9.6f, 1.45f, -11.0f), new Vector3(0.25f, 0.5f, 7.5f), matTrim, parent);
+        CreateBox("Jungle_Ladder", new Vector3(10.2f, 1.55f, -15.2f), new Vector3(0.25f, 2.2f, 0.7f), matWood, parent);
+        CreateBox("Jungle_Ladder_Rung1", new Vector3(10.35f, 0.8f, -15.2f), new Vector3(0.12f, 0.08f, 0.55f), matMetal, parent);
+        CreateBox("Jungle_Ladder_Rung2", new Vector3(10.35f, 1.3f, -15.2f), new Vector3(0.12f, 0.08f, 0.55f), matMetal, parent);
+        CreateBox("Jungle_Ladder_Rung3", new Vector3(10.35f, 1.8f, -15.2f), new Vector3(0.12f, 0.08f, 0.55f), matMetal, parent);
+        CreateBox("Jungle_CornerBox", new Vector3(14.7f, 1.75f, -8.0f), new Vector3(1.4f, 1.1f, 1.4f), matWood, parent);
+        CreateBox("Jungle_Sandbag", new Vector3(10.8f, 0.35f, -6.4f), new Vector3(2.0f, 0.7f, 1.0f), matTrim, parent);
         CreateBox("Wall_Jungle_South", new Vector3(11f, 3.0f, -19f), new Vector3(12f, 6f, 1.5f), matWall, parent);
 
         // ======================== MID, CONNECTOR & WINDOW ========================
         // Connector Corridor (Mid <-> A Site/Jungle)
         CreateBox("Wall_Connector_North", new Vector3(13f, 3.0f, 3f), new Vector3(9f, 6f, 1.5f), matWall, parent);
+        CreateBox("Connector_Frame", new Vector3(8.8f, 2.2f, 3.0f), new Vector3(0.8f, 4.4f, 1.8f), matTrim, parent);
+        CreateBox("Connector_FrameTop", new Vector3(10.6f, 4.2f, 3.0f), new Vector3(4.2f, 0.5f, 1.8f), matTrim, parent);
+        CreateBox("Connector_FrameBase", new Vector3(10.6f, 0.15f, 3.0f), new Vector3(4.2f, 0.3f, 1.6f), matTrim, parent);
+        CreateBox("Connector_EntryBox", new Vector3(12.8f, 0.6f, 1.2f), new Vector3(1.4f, 1.2f, 1.4f), matWood, parent);
+
+        // Underpass (CT-mid to connector/jungle route) - low ceiling/readable lane
+        CreateBox("Underpass_Ceiling", new Vector3(2.5f, 3.15f, -6.5f), new Vector3(10f, 0.5f, 5.5f), matWall, parent);
+        CreateBox("Underpass_BackWall", new Vector3(-2.8f, 1.5f, -6.5f), new Vector3(0.8f, 3.0f, 5.5f), matWall, parent);
+        CreateBox("Underpass_SidePillar", new Vector3(6.8f, 1.5f, -8.8f), new Vector3(1.0f, 3.0f, 1.0f), matTrim, parent);
+        CreateBox("Underpass_EntryTrim", new Vector3(2.5f, 0.08f, -3.8f), new Vector3(9.5f, 0.16f, 0.5f), matTrim, parent);
+        CreateBox("Underpass_ExitTrim", new Vector3(2.5f, 0.08f, -9.2f), new Vector3(9.5f, 0.16f, 0.5f), matTrim, parent);
 
         // Sniper's Nest (Window) overlooking Mid (Y = 2.2m)
         CreateBox("Window_Floor", new Vector3(-1f, 1.1f, -14f), new Vector3(10f, 2.2f, 6f), matWall, parent);
         CreateBox("Window_Ledge", new Vector3(-1f, 2.55f, -11.2f), new Vector3(10f, 0.7f, 0.6f), matTrim, parent);
         CreateBox("Window_TopArch", new Vector3(-1f, 5.2f, -11.2f), new Vector3(10f, 1.6f, 0.8f), matWall, parent);
         CreateRamp("Window_BackRamp", new Vector3(-1f, 1.1f, -19.5f), new Vector3(6f, 0.4f, 6f), Quaternion.Euler(-22f, 0f, 0f), matTrim, parent);
+        CreateBox("Window_SidePillar_L", new Vector3(-5.8f, 3.2f, -11.2f), new Vector3(0.8f, 2.4f, 0.8f), matTrim, parent);
+        CreateBox("Window_SidePillar_R", new Vector3(3.8f, 3.2f, -11.2f), new Vector3(0.8f, 2.4f, 0.8f), matTrim, parent);
+        CreateBox("Window_RoomCrate", new Vector3(-3.8f, 2.85f, -15.2f), new Vector3(1.4f, 1.3f, 1.4f), matWood, parent);
+        CreateBox("Window_FrameBottom", new Vector3(-1f, 2.18f, -11.0f), new Vector3(9.2f, 0.12f, 0.25f), matWood, parent);
+        CreateBox("Window_FrameMid", new Vector3(-1f, 3.2f, -11.0f), new Vector3(0.2f, 2.0f, 0.2f), matWood, parent);
 
         // Mid Boxes / Cart & Top Mid Cover
         CreateBox("Mid_Boxes_1", new Vector3(-1.5f, 0.7f, 4f), new Vector3(2.2f, 1.4f, 2.2f), matWood, parent);
         CreateBox("Mid_Boxes_2", new Vector3(0.4f, 0.5f, 4.5f), new Vector3(1.5f, 1.0f, 1.5f), matMetal, parent);
+        CreateBox("Mid_Cart", new Vector3(-2.8f, 0.45f, 6.2f), new Vector3(2.8f, 0.9f, 1.4f), matWood, parent);
+        CreateBox("Mid_CartWheel_L", new Vector3(-3.8f, 0.22f, 5.6f), new Vector3(0.18f, 0.44f, 0.18f), matMetal, parent);
+        CreateBox("Mid_CartWheel_R", new Vector3(-1.8f, 0.22f, 5.6f), new Vector3(0.18f, 0.44f, 0.18f), matMetal, parent);
         CreateBox("TopMid_Boxes", new Vector3(2.5f, 0.85f, 17f), new Vector3(2.5f, 1.7f, 2.0f), matWood, parent);
+        CreateBox("TopMid_CornerCover", new Vector3(-4.5f, 0.8f, 20.5f), new Vector3(2.0f, 1.6f, 1.8f), matWood, parent);
+        CreateBox("TopMid_Sandbag", new Vector3(6.2f, 0.35f, 15.5f), new Vector3(2.2f, 0.7f, 1.0f), matTrim, parent);
+        CreateBox("Mid_SideSandbag", new Vector3(-7.5f, 0.35f, 10.5f), new Vector3(2.4f, 0.7f, 1.0f), matTrim, parent);
 
         // ======================== B SITE, SHORT & B APPS (WEST) ========================
         // Short / Catwalk (Mid <-> B Site)
@@ -687,12 +726,28 @@ public static class AutoSceneBuilder
         CreateRamp("Short_EastRamp", new Vector3(-7.5f, 0.35f, 6f), new Vector3(3.5f, 0.4f, 5.5f), Quaternion.Euler(0f, 0f, -13f), matTrim, parent);
         CreateBox("Wall_Short_South", new Vector3(-12f, 3.0f, -1f), new Vector3(10f, 6f, 1.5f), matWall, parent);
         CreateBox("Short_Arches", new Vector3(-17.5f, 3.2f, 12f), new Vector3(1.5f, 6.4f, 8f), matWall, parent);
+        CreateBox("Short_Ladder", new Vector3(-18.7f, 1.35f, 2.2f), new Vector3(0.25f, 2.4f, 0.7f), matWood, parent);
+        CreateBox("Short_Ladder_Rung1", new Vector3(-18.55f, 0.6f, 2.2f), new Vector3(0.12f, 0.08f, 0.55f), matMetal, parent);
+        CreateBox("Short_Ladder_Rung2", new Vector3(-18.55f, 1.1f, 2.2f), new Vector3(0.12f, 0.08f, 0.55f), matMetal, parent);
+        CreateBox("Short_Ladder_Rung3", new Vector3(-18.55f, 1.6f, 2.2f), new Vector3(0.12f, 0.08f, 0.55f), matMetal, parent);
+        CreateBox("Short_StackBox", new Vector3(-15.5f, 1.25f, 8.5f), new Vector3(1.6f, 0.9f, 1.6f), matWood, parent);
+        CreateBox("Short_Rail", new Vector3(-10.8f, 1.1f, 8.8f), new Vector3(4.0f, 0.2f, 0.2f), matMetal, parent);
+        CreateBox("Short_RailPost", new Vector3(-12.8f, 0.95f, 8.8f), new Vector3(0.2f, 0.9f, 0.2f), matMetal, parent);
 
         // B Apartments (Elevated Y = 2.6m)
         CreateBox("BApps_Floor", new Vector3(-33f, 2.4f, 18f), new Vector3(10f, 0.4f, 18f), matWall, parent);
         CreateBox("BApps_EastWall", new Vector3(-28f, 4.5f, 15.75f), new Vector3(1f, 4.2f, 13.5f), matWall, parent);
         CreateBox("BApps_BalconyLedge", new Vector3(-33f, 3.0f, 9.2f), new Vector3(10f, 0.8f, 0.6f), matTrim, parent);
         CreateRamp("BApps_TRamp", new Vector3(-23f, 1.1f, 25f), new Vector3(11f, 0.4f, 5f), Quaternion.Euler(0f, 0f, -14f), matTrim, parent);
+        CreateBox("BApps_Ladder", new Vector3(-28.4f, 1.1f, 10.2f), new Vector3(0.25f, 2.2f, 0.7f), matWood, parent);
+        CreateBox("BApps_Ladder_Rung1", new Vector3(-28.25f, 0.5f, 10.2f), new Vector3(0.12f, 0.08f, 0.55f), matMetal, parent);
+        CreateBox("BApps_Ladder_Rung2", new Vector3(-28.25f, 1.0f, 10.2f), new Vector3(0.12f, 0.08f, 0.55f), matMetal, parent);
+        CreateBox("BApps_Ladder_Rung3", new Vector3(-28.25f, 1.5f, 10.2f), new Vector3(0.12f, 0.08f, 0.55f), matMetal, parent);
+        CreateBox("BApps_EntryCrate", new Vector3(-30.5f, 3.15f, 10.8f), new Vector3(1.5f, 1.1f, 1.5f), matWood, parent);
+        CreateBox("BApps_DoorFrame_L", new Vector3(-28.2f, 3.9f, 9.6f), new Vector3(0.4f, 2.8f, 0.4f), matWood, parent);
+        CreateBox("BApps_DoorFrame_R", new Vector3(-28.2f, 3.9f, 12.2f), new Vector3(0.4f, 2.8f, 0.4f), matWood, parent);
+        CreateBox("BApps_DoorFrame_T", new Vector3(-28.2f, 5.25f, 10.9f), new Vector3(0.45f, 0.35f, 3.0f), matWood, parent);
+        CreateBox("BApps_WindowSill", new Vector3(-37.8f, 3.8f, 14.5f), new Vector3(0.2f, 0.2f, 2.4f), matWood, parent);
 
         // B Site Cover: Van, Pillar, Default Boxes, Bench
         CreateBox("Trim_BSite", new Vector3(-28f, 0.02f, -4f), new Vector3(14f, 0.04f, 16f), matTrim, parent);
@@ -700,16 +755,57 @@ public static class AutoSceneBuilder
         CreateBox("B_Pillar", new Vector3(-27f, 2.2f, -3f), new Vector3(2.0f, 4.4f, 2.0f), matWall, parent);
         CreateBox("B_DefaultBox", new Vector3(-24.5f, 0.7f, -6.5f), new Vector3(1.8f, 1.4f, 1.8f), matWood, parent);
         CreateBox("B_Bench", new Vector3(-37.5f, 0.45f, -10f), new Vector3(1.5f, 0.9f, 4.0f), matWood, parent);
+        CreateBox("B_BenchBack", new Vector3(-38.3f, 1.05f, -10f), new Vector3(0.2f, 0.8f, 3.8f), matWood, parent);
+        CreateBox("B_SitePlantCrate", new Vector3(-23.8f, 0.65f, -2.8f), new Vector3(1.6f, 1.3f, 1.6f), matWood, parent);
 
         // Market / Kitchen (B Site <-> CT Spawn)
         CreateBox("Wall_Market_North", new Vector3(-25f, 3.0f, -16f), new Vector3(14f, 6f, 1.5f), matWall, parent);
         CreateBox("Wall_Market_East", new Vector3(-14f, 3.0f, -22f), new Vector3(1.5f, 6f, 12f), matWall, parent);
         CreateBox("Market_Counter", new Vector3(-23f, 0.6f, -22f), new Vector3(4.5f, 1.2f, 1.5f), matWood, parent);
+        CreateBox("Market_Shelf", new Vector3(-27.5f, 1.0f, -25.5f), new Vector3(4.2f, 2.0f, 0.8f), matWood, parent);
+        CreateBox("Market_ShelfTop", new Vector3(-27.5f, 1.75f, -24.8f), new Vector3(3.8f, 0.2f, 0.8f), matMetal, parent);
+        CreateBox("Market_WindowFrame", new Vector3(-18.5f, 2.1f, -22.0f), new Vector3(0.2f, 1.6f, 3.2f), matWood, parent);
 
         // ======================== T SPAWN & CT SPAWN ACCENTS ========================
         CreateBox("Trim_TSpawn", new Vector3(16f, 0.02f, 32f), new Vector3(12f, 0.04f, 10f), matTrim, parent);
         CreateBox("Trim_CTSpawn", new Vector3(16f, 0.02f, -31f), new Vector3(12f, 0.04f, 10f), matTrim, parent);
         CreateBox("Wall_TSpawn_Divider", new Vector3(9f, 3.0f, 29f), new Vector3(1.5f, 6f, 9f), matWall, parent);
+
+        // Extra spawn-side cover (keeps starts readable and less empty)
+        CreateBox("TSpawn_Crate_A", new Vector3(11.5f, 0.7f, 28.5f), new Vector3(1.8f, 1.4f, 1.8f), matWood, parent);
+        CreateBox("TSpawn_Crate_B", new Vector3(20.5f, 0.55f, 34.5f), new Vector3(1.6f, 1.1f, 1.6f), matMetal, parent);
+        CreateBox("TSpawn_Barrel", new Vector3(14.8f, 0.55f, 35.2f), new Vector3(0.8f, 1.1f, 0.8f), matMetal, parent);
+        CreateBox("TSpawn_LaneTrim", new Vector3(16f, 0.02f, 25.5f), new Vector3(2.2f, 0.04f, 6.0f), matTrim, parent);
+        CreateBox("CTSpawn_Crate_A", new Vector3(10.8f, 0.7f, -34.5f), new Vector3(1.8f, 1.4f, 1.8f), matWood, parent);
+        CreateBox("CTSpawn_Barrier", new Vector3(21.5f, 0.65f, -27.5f), new Vector3(2.4f, 1.3f, 1.2f), matMetal, parent);
+        CreateBox("CTSpawn_Sandbag", new Vector3(13.5f, 0.35f, -35.8f), new Vector3(2.2f, 0.7f, 1.0f), matTrim, parent);
+        CreateBox("CTSpawn_LaneTrim", new Vector3(16f, 0.02f, -24.5f), new Vector3(2.2f, 0.04f, 6.0f), matTrim, parent);
+
+        // Mid/connector readability props
+        CreateBox("Mid_Underpass_Block", new Vector3(-4.5f, 0.75f, -6.5f), new Vector3(2.0f, 1.5f, 1.6f), matWood, parent);
+        CreateBox("Connector_Sandbag", new Vector3(8.0f, 0.35f, -2.5f), new Vector3(2.2f, 0.7f, 1.0f), matTrim, parent);
+        CreateBox("Connector_SandbagTop", new Vector3(8.0f, 0.78f, -2.5f), new Vector3(1.6f, 0.25f, 0.8f), matTrim, parent);
+        CreateBox("Connector_Crate", new Vector3(14.8f, 0.65f, -1.2f), new Vector3(1.5f, 1.3f, 1.5f), matWood, parent);
+
+        // A site extra cover (keeps silhouette close to classic callouts without copying 1:1)
+        CreateBox("A_StairsBox", new Vector3(17.5f, 0.65f, -15.5f), new Vector3(1.8f, 1.3f, 1.8f), matWood, parent);
+        CreateBox("A_RampCorner", new Vector3(23.5f, 0.75f, 10.5f), new Vector3(1.6f, 1.5f, 1.6f), matMetal, parent);
+        CreateBox("A_BalconyCrate", new Vector3(29.5f, 3.75f, 2.0f), new Vector3(1.2f, 1.1f, 1.2f), matWood, parent);
+        CreateBox("A_PalaceExitCover", new Vector3(31.2f, 3.75f, -4.8f), new Vector3(1.4f, 1.1f, 1.4f), matWood, parent);
+        CreateBox("A_SiteNinja", new Vector3(36.2f, 0.65f, -11.5f), new Vector3(1.6f, 1.3f, 1.6f), matWood, parent);
+        CreateBox("A_CT_CrossCover", new Vector3(18.5f, 0.65f, -24.5f), new Vector3(1.6f, 1.3f, 2.2f), matMetal, parent);
+        CreateBox("A_TicketCornerBox", new Vector3(23.8f, 0.65f, -20.8f), new Vector3(1.5f, 1.3f, 1.5f), matWood, parent);
+        CreateBox("A_DefaultSandbag", new Vector3(20.2f, 0.35f, -12.5f), new Vector3(2.0f, 0.7f, 1.0f), matTrim, parent);
+
+        // B site / apps extra cover
+        CreateBox("B_SiteCrate", new Vector3(-31.5f, 0.65f, -7.5f), new Vector3(1.7f, 1.3f, 1.7f), matWood, parent);
+        CreateBox("B_CarBoost", new Vector3(-36.5f, 0.45f, 2.0f), new Vector3(1.4f, 0.9f, 1.4f), matWood, parent);
+        CreateBox("B_AppsCrate", new Vector3(-33.0f, 3.25f, 22.5f), new Vector3(1.6f, 1.3f, 1.6f), matWood, parent);
+        CreateBox("B_AppsSandbag", new Vector3(-31.0f, 2.95f, 14.5f), new Vector3(2.0f, 0.7f, 1.0f), matTrim, parent);
+        CreateBox("Short_CornerBox", new Vector3(-11.5f, 0.65f, 1.5f), new Vector3(1.5f, 1.3f, 1.5f), matWood, parent);
+        CreateBox("B_MarketDoorCover", new Vector3(-16.8f, 0.7f, -17.5f), new Vector3(1.6f, 1.4f, 1.6f), matWood, parent);
+        CreateBox("B_VanBoostCrate", new Vector3(-35.8f, 0.55f, 6.2f), new Vector3(1.3f, 1.1f, 1.3f), matWood, parent);
+        CreateBox("B_ShortCornerSandbag", new Vector3(-20.2f, 0.35f, -12.8f), new Vector3(2.0f, 0.7f, 1.0f), matTrim, parent);
 
         // ======================== ARCHITECTURAL DETAILS & LANDMARKS ========================
         AddMirageArchitecturalDetails(parent, matWall, matTrim, matWood, matMetal, matRug);
@@ -788,6 +884,90 @@ public static class AutoSceneBuilder
         CreateTower("Skyline_Dome_North", new Vector3(0f, 0f, 52f), 12f, 16f, matWall, matTrim, detailsRoot.transform);
         CreateTower("Skyline_Tower_SE", new Vector3(50f, 0f, -44f), 10f, 21f, matWall, matTrim, detailsRoot.transform);
         CreateTower("Skyline_Tower_SW", new Vector3(-50f, 0f, -42f), 8f, 18f, matWall, matTrim, detailsRoot.transform);
+        CreateTower("Skyline_Tower_East", new Vector3(56f, 0f, -6f), 9f, 17f, matWall, matTrim, detailsRoot.transform);
+        CreateTower("Skyline_Tower_West", new Vector3(-56f, 0f, 2f), 8f, 15f, matWall, matTrim, detailsRoot.transform);
+
+        // 9. Bombsite readability + route cues (procedural decals/props)
+        Material matSiteYellow = CreateOrUpdateMaterial("Assets/Materials/Mat_SitePaintYellow.mat", new Color(0.92f, 0.74f, 0.18f), 0.08f);
+        Material matCloth = CreateOrUpdateMaterial("Assets/Materials/Mat_MarketCloth.mat", new Color(0.58f, 0.24f, 0.18f), 0.06f);
+        Material matClothBlue = CreateOrUpdateMaterial("Assets/Materials/Mat_MarketClothBlue.mat", new Color(0.20f, 0.36f, 0.52f), 0.06f);
+
+        // A site plant zone border
+        CreateDecoBox("SiteA_Border_N", new Vector3(25f, 0.04f, -6.2f), new Vector3(7.2f, 0.02f, 0.22f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("SiteA_Border_S", new Vector3(25f, 0.04f, -15.8f), new Vector3(7.2f, 0.02f, 0.22f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("SiteA_Border_E", new Vector3(28.5f, 0.04f, -11.0f), new Vector3(0.22f, 0.02f, 9.8f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("SiteA_Border_W", new Vector3(21.5f, 0.04f, -11.0f), new Vector3(0.22f, 0.02f, 9.8f), matSiteYellow, detailsRoot.transform);
+        // B site plant zone border
+        CreateDecoBox("SiteB_Border_N", new Vector3(-28f, 0.04f, -1.2f), new Vector3(7.2f, 0.02f, 0.22f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("SiteB_Border_S", new Vector3(-28f, 0.04f, -10.8f), new Vector3(7.2f, 0.02f, 0.22f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("SiteB_Border_E", new Vector3(-24.5f, 0.04f, -6.0f), new Vector3(0.22f, 0.02f, 9.8f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("SiteB_Border_W", new Vector3(-31.5f, 0.04f, -6.0f), new Vector3(0.22f, 0.02f, 9.8f), matSiteYellow, detailsRoot.transform);
+
+        // Mid/CT/A route sandbags and utility clutter (visual landmarks)
+        CreateDecoBox("Sandbag_CT_1", new Vector3(7.0f, 0.35f, -24.5f), new Vector3(2.4f, 0.7f, 0.9f), matTrim, detailsRoot.transform);
+        CreateDecoBox("Sandbag_CT_2", new Vector3(7.0f, 0.78f, -24.5f), new Vector3(1.8f, 0.2f, 0.7f), matTrim, detailsRoot.transform);
+        CreateDecoBox("Sandbag_A_1", new Vector3(30.0f, 0.35f, -4.5f), new Vector3(2.0f, 0.7f, 1.0f), matTrim, detailsRoot.transform);
+        CreateDecoBox("Sandbag_A_2", new Vector3(30.0f, 0.78f, -4.5f), new Vector3(1.4f, 0.2f, 0.8f), matTrim, detailsRoot.transform);
+        CreateDecoBox("AC_Unit_Window", new Vector3(-5.2f, 1.1f, -14.8f), new Vector3(1.1f, 0.8f, 0.8f), matMetal, detailsRoot.transform);
+        CreateDecoBox("AC_Fan_Window", new Vector3(-4.7f, 1.1f, -14.8f), new Vector3(0.05f, 0.55f, 0.55f), matPaintRed, detailsRoot.transform);
+
+        // Market stall awnings / cloth for color identity
+        CreateDecoBox("Market_Awning_Frame_1", new Vector3(-23f, 2.35f, -22f), new Vector3(4.8f, 0.12f, 1.8f), matWood, detailsRoot.transform);
+        CreateDecoBox("Market_Awning_Cloth_1", new Vector3(-23f, 2.28f, -22f), new Vector3(4.6f, 0.04f, 1.6f), matCloth, detailsRoot.transform);
+        CreateDecoBox("Market_Awning_Frame_2", new Vector3(-29f, 2.35f, -22f), new Vector3(4.2f, 0.12f, 1.8f), matWood, detailsRoot.transform);
+        CreateDecoBox("Market_Awning_Cloth_2", new Vector3(-29f, 2.28f, -22f), new Vector3(4.0f, 0.04f, 1.6f), matClothBlue, detailsRoot.transform);
+        CreateDecoBox("Market_CrateStack", new Vector3(-31.5f, 0.55f, -20.5f), new Vector3(1.2f, 1.1f, 1.2f), matWood, detailsRoot.transform);
+        CreateDecoBox("Market_CrateStackTop", new Vector3(-31.5f, 1.35f, -20.5f), new Vector3(0.9f, 0.5f, 0.9f), matWood, detailsRoot.transform);
+
+        // Simple callout signs (colored panels, no text assets needed)
+        CreateDecoBox("Sign_A_Site", new Vector3(38.2f, 2.4f, -10f), new Vector3(0.08f, 0.9f, 1.6f), matPaintRed, detailsRoot.transform);
+        CreateDecoBox("Sign_A_SiteTrim", new Vector3(38.15f, 2.4f, -10f), new Vector3(0.06f, 1.05f, 1.8f), matTrim, detailsRoot.transform);
+        CreateDecoBox("Sign_B_Site", new Vector3(-41.2f, 2.4f, -4f), new Vector3(0.08f, 0.9f, 1.6f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("Sign_B_SiteTrim", new Vector3(-41.15f, 2.4f, -4f), new Vector3(0.06f, 1.05f, 1.8f), matTrim, detailsRoot.transform);
+        // Callout landmarks (color-coded props help orientation without external text assets)
+        CreateDecoBox("Sign_Palace", new Vector3(31.2f, 5.1f, 9.5f), new Vector3(0.08f, 0.7f, 1.4f), matClothBlue, detailsRoot.transform);
+        CreateDecoBox("Sign_Market", new Vector3(-18.5f, 2.2f, -18.5f), new Vector3(0.08f, 0.7f, 1.4f), matCloth, detailsRoot.transform);
+        CreateDecoBox("Sign_Underpass", new Vector3(2.5f, 2.2f, -8.9f), new Vector3(1.2f, 0.45f, 0.08f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("Sign_Connector", new Vector3(10.8f, 2.4f, 2.2f), new Vector3(1.0f, 0.45f, 0.08f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("Sign_Window", new Vector3(-1.0f, 4.2f, -11.7f), new Vector3(1.2f, 0.45f, 0.08f), matClothBlue, detailsRoot.transform);
+        CreateDecoBox("Sign_Jungle", new Vector3(9.0f, 2.0f, -12.5f), new Vector3(0.08f, 0.55f, 1.0f), matFoliage, detailsRoot.transform);
+        CreateDecoBox("Sign_Short", new Vector3(-12.5f, 2.2f, -0.2f), new Vector3(1.0f, 0.45f, 0.08f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("Sign_BApps", new Vector3(-28.8f, 4.8f, 18.0f), new Vector3(0.08f, 0.55f, 1.1f), matClothBlue, detailsRoot.transform);
+
+        // Palace / jungle / window / short readability props
+        CreateDecoBox("Palace_Lantern", new Vector3(35.2f, 4.0f, -4.8f), new Vector3(0.35f, 0.5f, 0.35f), matMetal, detailsRoot.transform);
+        CreateDecoBox("Palace_LanternGlow", new Vector3(35.2f, 3.95f, -4.8f), new Vector3(0.18f, 0.22f, 0.18f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("Jungle_CrateStack", new Vector3(13.8f, 1.7f, -13.8f), new Vector3(1.4f, 1.0f, 1.4f), matWood, detailsRoot.transform);
+        CreateDecoBox("Jungle_CrateStackTop", new Vector3(13.8f, 2.45f, -13.8f), new Vector3(1.0f, 0.5f, 1.0f), matWood, detailsRoot.transform);
+        CreateDecoBox("Window_Bench", new Vector3(1.8f, 2.45f, -15.6f), new Vector3(1.8f, 0.5f, 0.8f), matWood, detailsRoot.transform);
+        CreateDecoBox("Short_BoostCrate", new Vector3(-16.8f, 1.35f, 4.2f), new Vector3(1.2f, 1.1f, 1.2f), matWood, detailsRoot.transform);
+        CreateDecoCylinder("B_BenchBarrel", new Vector3(-39.2f, 0.55f, -11.8f), new Vector3(0.62f, 0.55f, 0.62f), matMetal, detailsRoot.transform);
+        CreateDecoBox("Van_SideCrate", new Vector3(-30.8f, 0.55f, 6.6f), new Vector3(1.2f, 1.1f, 1.2f), matWood, detailsRoot.transform);
+        CreateDecoBox("Market_DoorFrame_L", new Vector3(-17.2f, 1.35f, -18.8f), new Vector3(0.3f, 2.7f, 0.3f), matWood, detailsRoot.transform);
+        CreateDecoBox("Market_DoorFrame_R", new Vector3(-17.2f, 1.35f, -16.2f), new Vector3(0.3f, 2.7f, 0.3f), matWood, detailsRoot.transform);
+        CreateDecoBox("Market_DoorFrame_T", new Vector3(-17.2f, 2.75f, -17.5f), new Vector3(0.35f, 0.25f, 2.9f), matWood, detailsRoot.transform);
+
+        // Small rubble/trim piles to break up flat ground silhouettes
+        CreateDecoBox("Rubble_Mid_1", new Vector3(4.5f, 0.18f, 8.5f), new Vector3(1.6f, 0.36f, 1.0f), matTrim, detailsRoot.transform);
+        CreateDecoBox("Rubble_Mid_2", new Vector3(5.2f, 0.12f, 9.1f), new Vector3(1.0f, 0.24f, 0.8f), matWall, detailsRoot.transform);
+        CreateDecoBox("Rubble_B_1", new Vector3(-20.5f, 0.18f, -2.5f), new Vector3(1.4f, 0.36f, 1.0f), matTrim, detailsRoot.transform);
+        CreateDecoBox("Rubble_B_2", new Vector3(-21.2f, 0.10f, -1.9f), new Vector3(0.9f, 0.20f, 0.7f), matWall, detailsRoot.transform);
+
+        // Bombsite plant markers (readable from distance)
+        CreateDecoBox("SiteA_PlantMarker", new Vector3(25f, 0.05f, -10f), new Vector3(1.4f, 0.02f, 1.4f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("SiteA_PlantMarkerInner", new Vector3(25f, 0.055f, -10f), new Vector3(0.7f, 0.02f, 0.7f), matPaintRed, detailsRoot.transform);
+        CreateDecoBox("SiteB_PlantMarker", new Vector3(-28f, 0.05f, -4f), new Vector3(1.4f, 0.02f, 1.4f), matSiteYellow, detailsRoot.transform);
+        CreateDecoBox("SiteB_PlantMarkerInner", new Vector3(-28f, 0.055f, -4f), new Vector3(0.7f, 0.02f, 0.7f), matPaintRed, detailsRoot.transform);
+
+        // Warm local accents (subtle, readable landmarks; no external assets)
+        CreatePointLight("Light_PalaceWarm", new Vector3(35f, 4.6f, 4f), new Color(1.0f, 0.86f, 0.62f), 1.1f, 10f, detailsRoot.transform);
+        CreatePointLight("Light_ASiteWarm", new Vector3(25f, 3.6f, -10f), new Color(1.0f, 0.90f, 0.72f), 0.9f, 12f, detailsRoot.transform);
+        CreatePointLight("Light_MarketWarm", new Vector3(-25f, 3.2f, -22f), new Color(1.0f, 0.82f, 0.58f), 1.0f, 10f, detailsRoot.transform);
+        CreatePointLight("Light_BAppsCool", new Vector3(-33f, 4.2f, 18f), new Color(0.86f, 0.92f, 1.0f), 0.55f, 9f, detailsRoot.transform);
+        CreatePointLight("Light_UnderpassWarm", new Vector3(2.5f, 2.3f, -6.5f), new Color(1.0f, 0.88f, 0.66f), 0.6f, 7f, detailsRoot.transform);
+        CreatePointLight("Light_BSiteWarm", new Vector3(-28f, 3.2f, -4f), new Color(1.0f, 0.90f, 0.72f), 0.8f, 11f, detailsRoot.transform);
+        CreatePointLight("Light_ConnectorWarm", new Vector3(11.5f, 2.6f, -1.5f), new Color(1.0f, 0.90f, 0.74f), 0.65f, 8f, detailsRoot.transform);
+        CreatePointLight("Light_TopMidWarm", new Vector3(0f, 3.0f, 18f), new Color(1.0f, 0.92f, 0.78f), 0.55f, 9f, detailsRoot.transform);
     }
 
     private static void CreateDecoBox(string name, Vector3 pos, Vector3 scale, Material mat, Transform parent)
@@ -810,6 +990,20 @@ public static class AutoSceneBuilder
         go.transform.position = pos;
         go.transform.localScale = scale;
         go.GetComponent<Renderer>().sharedMaterial = mat;
+    }
+
+    private static void CreatePointLight(string name, Vector3 pos, Color color, float intensity, float range, Transform parent)
+    {
+        GameObject go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.transform.position = pos;
+        Light light = go.AddComponent<Light>();
+        light.type = LightType.Point;
+        light.color = color;
+        light.intensity = intensity;
+        light.range = range;
+        light.shadows = LightShadows.None;
+        light.renderMode = LightRenderMode.Auto;
     }
 
     private static void CreateColumn(string name, Vector3 basePos, float height, Material matShaft, Material matTrim, Transform parent)
@@ -911,6 +1105,11 @@ public static class AutoSceneBuilder
         // Elevated B Stairs approach
         CreateBox("B_StairsPlatform", new Vector3(-29f, 1.8f, 12f), new Vector3(10f, 0.4f, 10f), matWall, parent);
         CreateRamp("B_StairsRamp_T", new Vector3(-29f, 0.9f, 21f), new Vector3(7f, 0.4f, 9f), Quaternion.Euler(12f, 0f, 0f), matWall, parent);
+        // Extra site readability/cover
+        CreateBox("B_DefaultCrate", new Vector3(-24f, 0.8f, -8f), new Vector3(2.0f, 1.6f, 2.0f), matWood, parent);
+        CreateBox("B_Generator", new Vector3(-31f, 0.9f, -14f), new Vector3(2.6f, 1.8f, 1.8f), matMetal, parent);
+        CreateBox("B_SiteMarker", new Vector3(-26f, 0.06f, -10f), new Vector3(4.0f, 0.02f, 0.35f), matHazard, parent);
+        CreateBox("A_SiteMarker", new Vector3(24f, 0.06f, -12f), new Vector3(4.0f, 0.02f, 0.35f), matHazard, parent);
         CreateRamp("B_StairsRamp_Site", new Vector3(-29f, 0.9f, 3f), new Vector3(7f, 0.4f, 9f), Quaternion.Euler(-12f, 0f, 0f), matWall, parent);
         CreateBox("B_Wall_Divider", new Vector3(-17f, 2.6f, -10f), new Vector3(1.2f, 5.2f, 16f), matWall, parent);
         CreateBox("B_ElectricBox_1", new Vector3(-26f, 1.05f, -9f), new Vector3(2.2f, 2.1f, 1.8f), matMetal, parent);
@@ -981,8 +1180,10 @@ public static class AutoSceneBuilder
         // Quad (A Site back corner cover) & Forklift
         CreateBox("Cache_AQuad_1", new Vector3(35f, 1.3f, -18f), new Vector3(3.4f, 2.6f, 2.2f), matWall, parent);
         CreateBox("Cache_AForklift", new Vector3(21f, 1.0f, -6f), new Vector3(2.2f, 2.0f, 3.0f), matMetal, parent);
+        CreateBox("Cache_ForkliftMast", new Vector3(21f, 2.2f, -4.8f), new Vector3(0.25f, 2.2f, 0.25f), matSteel, parent);
         CreateBox("Cache_AHighwayWall", new Vector3(16f, 2.6f, -20f), new Vector3(1.4f, 5.2f, 14f), matWall, parent);
         CreateBox("Cache_ACrate", new Vector3(23f, 0.8f, -17f), new Vector3(2.0f, 1.6f, 2.0f), matWood, parent);
+        CreateBox("Cache_ASiteMarker", new Vector3(27f, 0.06f, -12f), new Vector3(0.35f, 0.02f, 4.0f), matContainerR, parent);
 
         // ======================== MID, GARAGE & WHITE BOX (CENTER) ========================
         CreateBox("Cache_GarageWall_W", new Vector3(-12f, 3.0f, 14f), new Vector3(1.4f, 6.0f, 16f), matWall, parent);
@@ -1005,6 +1206,8 @@ public static class AutoSceneBuilder
         CreateBox("Cache_BSiteBox_2", new Vector3(-31f, 0.7f, -10f), new Vector3(2.0f, 1.4f, 2.0f), matWood, parent);
         CreateBox("Cache_BContainer", new Vector3(-35f, 1.4f, -3f), new Vector3(3.0f, 2.8f, 6.5f), matContainerG, parent);
         CreateBox("Cache_BHeadshotWall", new Vector3(-24f, 1.0f, -14f), new Vector3(5.0f, 2.0f, 1.0f), matWall, parent);
+        CreateBox("Cache_BSiteMarker", new Vector3(-28f, 0.06f, -8f), new Vector3(0.35f, 0.02f, 4.0f), matContainerG, parent);
+        CreateBox("Cache_BTireStack", new Vector3(-20.5f, 0.35f, -6.5f), new Vector3(1.2f, 0.7f, 1.2f), matSteel, parent);
 
         // Industrial Cooling Towers / Chimneys outside perimeter for authentic Chernobyl silhouette
         CreateBox("Chernobyl_Tower1", new Vector3(-56f, 14f, 25f), new Vector3(12f, 28f, 12f), matWall, parent);
@@ -1168,12 +1371,17 @@ public static class AutoSceneBuilder
 
     private static GameObject CreateBotPrefab(Material matBody, Material matHead)
     {
-        Material matPants = CreateOrUpdateMaterial("Assets/Materials/Mat_BotPants.mat", new Color(0.35f, 0.34f, 0.25f), 0.1f);
-        Material matVest = CreateOrUpdateMaterial("Assets/Materials/Mat_BotVest.mat", new Color(0.16f, 0.17f, 0.19f), 0.2f);
+        // Tactical enemy silhouette (procedural, no external assets). Palette is readable at FPS distances.
+        Material matPants = CreateOrUpdateMaterial("Assets/Materials/Mat_BotPants.mat", new Color(0.28f, 0.30f, 0.24f), 0.10f);
+        Material matVest = CreateOrUpdateMaterial("Assets/Materials/Mat_BotVest.mat", new Color(0.16f, 0.18f, 0.20f), 0.22f);
+        Material matVestAccent = CreateOrUpdateMaterial("Assets/Materials/Mat_BotVestAccent.mat", new Color(0.32f, 0.34f, 0.28f), 0.18f);
         Material matSkin = CreateOrUpdateMaterial("Assets/Materials/Mat_BotSkin.mat", new Color(0.82f, 0.65f, 0.52f), 0.15f);
-        Material matBalaclava = CreateOrUpdateMaterial("Assets/Materials/Mat_BotBalaclava.mat", new Color(0.14f, 0.13f, 0.13f), 0.1f);
-        Material matWoodGun = CreateOrUpdateMaterial("Assets/Materials/Mat_BotGunWood.mat", new Color(0.50f, 0.27f, 0.12f), 0.25f);
-        Material matSteelGun = CreateOrUpdateMaterial("Assets/Materials/Mat_BotGunSteel.mat", new Color(0.14f, 0.15f, 0.17f), 0.6f);
+        Material matBalaclava = CreateOrUpdateMaterial("Assets/Materials/Mat_BotBalaclava.mat", new Color(0.12f, 0.12f, 0.13f), 0.10f);
+        Material matBoot = CreateOrUpdateMaterial("Assets/Materials/Mat_BotBoot.mat", new Color(0.10f, 0.10f, 0.11f), 0.12f);
+        Material matArmor = CreateOrUpdateMaterial("Assets/Materials/Mat_BotArmor.mat", new Color(0.22f, 0.23f, 0.25f), 0.28f);
+        Material matGoggle = CreateOrUpdateMaterial("Assets/Materials/Mat_BotGoggle.mat", new Color(0.35f, 0.42f, 0.46f), 0.65f);
+        Material matWoodGun = CreateOrUpdateMaterial("Assets/Materials/Mat_BotGunWood.mat", new Color(0.46f, 0.27f, 0.13f), 0.25f);
+        Material matSteelGun = CreateOrUpdateMaterial("Assets/Materials/Mat_BotGunSteel.mat", new Color(0.16f, 0.17f, 0.19f), 0.62f);
 
         GameObject botRoot = new GameObject("EnemyBot");
         CharacterController cc = botRoot.AddComponent<CharacterController>();
@@ -1186,66 +1394,90 @@ public static class AutoSceneBuilder
         health.maxHealth = 100f;
         botRoot.AddComponent<BotAI>();
 
-        // Body Hitbox (1x) - clean BoxCollider covering legs + torso up to neck (never overlaps Head!)
+        // Body Hitbox (1x) - covers legs + torso up to neck (kept below head hitbox).
         GameObject bodyHitObj = new GameObject("Body");
         bodyHitObj.transform.SetParent(botRoot.transform, false);
-        bodyHitObj.transform.localPosition = new Vector3(0f, 0.70f, 0f);
+        bodyHitObj.transform.localPosition = new Vector3(0f, 0.72f, 0f);
         BoxCollider bodyCol = bodyHitObj.AddComponent<BoxCollider>();
-        bodyCol.size = new Vector3(0.56f, 1.38f, 0.36f);
+        bodyCol.size = new Vector3(0.60f, 1.42f, 0.40f);
         Hitbox bodyHitbox = bodyHitObj.AddComponent<Hitbox>();
         bodyHitbox.targetHealth = health;
         bodyHitbox.isHead = false;
         bodyHitbox.damageMultiplier = 1f;
 
-        // Visual Torso & Tactical Vest
-        CreateBotPart(PrimitiveType.Cube, "Torso_Shirt", botRoot.transform, new Vector3(0f, 1.12f, 0f), new Vector3(0.46f, 0.54f, 0.26f), Quaternion.identity, matBody);
-        CreateBotPart(PrimitiveType.Cube, "TacticalVest", botRoot.transform, new Vector3(0f, 1.15f, 0.01f), new Vector3(0.49f, 0.42f, 0.30f), Quaternion.identity, matVest);
-        CreateBotPart(PrimitiveType.Cube, "VestPouch_L", botRoot.transform, new Vector3(-0.12f, 1.03f, 0.16f), new Vector3(0.11f, 0.13f, 0.06f), Quaternion.identity, matPants);
-        CreateBotPart(PrimitiveType.Cube, "VestPouch_R", botRoot.transform, new Vector3(0.12f, 1.03f, 0.16f), new Vector3(0.11f, 0.13f, 0.06f), Quaternion.identity, matPants);
-        CreateBotPart(PrimitiveType.Cube, "Belt", botRoot.transform, new Vector3(0f, 0.86f, 0f), new Vector3(0.47f, 0.08f, 0.28f), Quaternion.identity, matBalaclava);
+        // Torso / vest / belt (layered for a readable tactical silhouette)
+        CreateBotPart(PrimitiveType.Cube, "Torso_Shirt", botRoot.transform, new Vector3(0f, 1.12f, 0f), new Vector3(0.44f, 0.56f, 0.24f), Quaternion.identity, matBody);
+        CreateBotPart(PrimitiveType.Cube, "Torso_Shoulders", botRoot.transform, new Vector3(0f, 1.33f, 0f), new Vector3(0.56f, 0.16f, 0.28f), Quaternion.identity, matBody);
+        CreateBotPart(PrimitiveType.Cube, "TacticalVest", botRoot.transform, new Vector3(0f, 1.16f, 0.015f), new Vector3(0.50f, 0.44f, 0.31f), Quaternion.identity, matVest);
+        CreateBotPart(PrimitiveType.Cube, "VestCollar", botRoot.transform, new Vector3(0f, 1.36f, 0.05f), new Vector3(0.34f, 0.10f, 0.24f), Quaternion.identity, matArmor);
+        CreateBotPart(PrimitiveType.Cube, "VestPlate", botRoot.transform, new Vector3(0f, 1.18f, 0.17f), new Vector3(0.28f, 0.24f, 0.04f), Quaternion.identity, matArmor);
+        CreateBotPart(PrimitiveType.Cube, "VestPouch_L", botRoot.transform, new Vector3(-0.13f, 1.03f, 0.17f), new Vector3(0.11f, 0.13f, 0.06f), Quaternion.identity, matVestAccent);
+        CreateBotPart(PrimitiveType.Cube, "VestPouch_R", botRoot.transform, new Vector3(0.13f, 1.03f, 0.17f), new Vector3(0.11f, 0.13f, 0.06f), Quaternion.identity, matVestAccent);
+        CreateBotPart(PrimitiveType.Cube, "Belt", botRoot.transform, new Vector3(0f, 0.86f, 0f), new Vector3(0.48f, 0.08f, 0.29f), Quaternion.identity, matBalaclava);
+        CreateBotPart(PrimitiveType.Cube, "BeltBuckle", botRoot.transform, new Vector3(0f, 0.86f, 0.15f), new Vector3(0.08f, 0.06f, 0.02f), Quaternion.identity, matSteelGun);
+        CreateBotPart(PrimitiveType.Cube, "Backpack", botRoot.transform, new Vector3(0f, 1.14f, -0.17f), new Vector3(0.28f, 0.34f, 0.12f), Quaternion.identity, matArmor);
 
-        // Legs & Combat Boots
-        CreateBotPart(PrimitiveType.Cube, "Leg_L", botRoot.transform, new Vector3(-0.13f, 0.48f, 0f), new Vector3(0.18f, 0.72f, 0.20f), Quaternion.identity, matPants);
-        CreateBotPart(PrimitiveType.Cube, "Leg_R", botRoot.transform, new Vector3(0.13f, 0.48f, 0f), new Vector3(0.18f, 0.72f, 0.20f), Quaternion.identity, matPants);
-        CreateBotPart(PrimitiveType.Cube, "Boot_L", botRoot.transform, new Vector3(-0.13f, 0.08f, 0.04f), new Vector3(0.17f, 0.16f, 0.28f), Quaternion.identity, matBalaclava);
-        CreateBotPart(PrimitiveType.Cube, "Boot_R", botRoot.transform, new Vector3(0.13f, 0.08f, 0.04f), new Vector3(0.17f, 0.16f, 0.28f), Quaternion.identity, matBalaclava);
+        // Legs / knees / boots (separated for better proportions)
+        CreateBotPart(PrimitiveType.Cube, "Hip", botRoot.transform, new Vector3(0f, 0.82f, 0f), new Vector3(0.42f, 0.14f, 0.24f), Quaternion.identity, matPants);
+        CreateBotPart(PrimitiveType.Cube, "Leg_L_Upper", botRoot.transform, new Vector3(-0.12f, 0.60f, 0f), new Vector3(0.16f, 0.34f, 0.18f), Quaternion.identity, matPants);
+        CreateBotPart(PrimitiveType.Cube, "Leg_R_Upper", botRoot.transform, new Vector3(0.12f, 0.60f, 0f), new Vector3(0.16f, 0.34f, 0.18f), Quaternion.identity, matPants);
+        CreateBotPart(PrimitiveType.Cube, "KneePad_L", botRoot.transform, new Vector3(-0.12f, 0.41f, 0.06f), new Vector3(0.12f, 0.10f, 0.06f), Quaternion.identity, matArmor);
+        CreateBotPart(PrimitiveType.Cube, "KneePad_R", botRoot.transform, new Vector3(0.12f, 0.41f, 0.06f), new Vector3(0.12f, 0.10f, 0.06f), Quaternion.identity, matArmor);
+        CreateBotPart(PrimitiveType.Cube, "Leg_L_Lower", botRoot.transform, new Vector3(-0.12f, 0.24f, 0f), new Vector3(0.15f, 0.30f, 0.17f), Quaternion.identity, matPants);
+        CreateBotPart(PrimitiveType.Cube, "Leg_R_Lower", botRoot.transform, new Vector3(0.12f, 0.24f, 0f), new Vector3(0.15f, 0.30f, 0.17f), Quaternion.identity, matPants);
+        CreateBotPart(PrimitiveType.Cube, "Boot_L", botRoot.transform, new Vector3(-0.12f, 0.07f, 0.05f), new Vector3(0.17f, 0.14f, 0.30f), Quaternion.identity, matBoot);
+        CreateBotPart(PrimitiveType.Cube, "Boot_R", botRoot.transform, new Vector3(0.12f, 0.07f, 0.05f), new Vector3(0.17f, 0.14f, 0.30f), Quaternion.identity, matBoot);
 
-        // Posed Arms holding rifle
-        CreateBotPart(PrimitiveType.Cube, "Arm_R", botRoot.transform, new Vector3(0.28f, 1.22f, 0.16f), new Vector3(0.13f, 0.13f, 0.42f), Quaternion.Euler(14f, -18f, 0f), matBody);
-        CreateBotPart(PrimitiveType.Cube, "Arm_L", botRoot.transform, new Vector3(-0.20f, 1.20f, 0.24f), new Vector3(0.12f, 0.12f, 0.48f), Quaternion.Euler(12f, 34f, 0f), matBody);
-        CreateBotPart(PrimitiveType.Cube, "Glove_R", botRoot.transform, new Vector3(0.20f, 1.15f, 0.34f), new Vector3(0.11f, 0.11f, 0.12f), Quaternion.identity, matBalaclava);
-        CreateBotPart(PrimitiveType.Cube, "Glove_L", botRoot.transform, new Vector3(0.02f, 1.14f, 0.44f), new Vector3(0.11f, 0.11f, 0.12f), Quaternion.identity, matBalaclava);
+        // Arms in a weapon-hold pose (upper arm + forearm + glove) for clearer silhouette.
+        CreateBotPart(PrimitiveType.Cube, "ShoulderPad_L", botRoot.transform, new Vector3(-0.31f, 1.31f, 0.02f), new Vector3(0.14f, 0.10f, 0.18f), Quaternion.identity, matArmor);
+        CreateBotPart(PrimitiveType.Cube, "ShoulderPad_R", botRoot.transform, new Vector3(0.31f, 1.31f, 0.02f), new Vector3(0.14f, 0.10f, 0.18f), Quaternion.identity, matArmor);
+        CreateBotPart(PrimitiveType.Cube, "Arm_R_Upper", botRoot.transform, new Vector3(0.33f, 1.18f, 0.06f), new Vector3(0.12f, 0.12f, 0.28f), Quaternion.Euler(18f, -18f, 0f), matBody);
+        CreateBotPart(PrimitiveType.Cube, "Arm_R_Lower", botRoot.transform, new Vector3(0.22f, 1.12f, 0.28f), new Vector3(0.11f, 0.11f, 0.28f), Quaternion.Euler(10f, -8f, 0f), matBody);
+        CreateBotPart(PrimitiveType.Cube, "Glove_R", botRoot.transform, new Vector3(0.18f, 1.09f, 0.42f), new Vector3(0.11f, 0.10f, 0.12f), Quaternion.identity, matBalaclava);
+        CreateBotPart(PrimitiveType.Cube, "Arm_L_Upper", botRoot.transform, new Vector3(-0.28f, 1.20f, 0.10f), new Vector3(0.12f, 0.12f, 0.28f), Quaternion.Euler(18f, 28f, 0f), matBody);
+        CreateBotPart(PrimitiveType.Cube, "Arm_L_Lower", botRoot.transform, new Vector3(-0.10f, 1.14f, 0.34f), new Vector3(0.11f, 0.11f, 0.30f), Quaternion.Euler(8f, 42f, 0f), matBody);
+        CreateBotPart(PrimitiveType.Cube, "Glove_L", botRoot.transform, new Vector3(0.03f, 1.11f, 0.48f), new Vector3(0.11f, 0.10f, 0.12f), Quaternion.identity, matBalaclava);
 
-        // Neck & Head Hitbox (4x) - Phoenix-style balaclava + red bandana accent
-        CreateBotPart(PrimitiveType.Cylinder, "Neck", botRoot.transform, new Vector3(0f, 1.42f, 0f), new Vector3(0.13f, 0.08f, 0.13f), Quaternion.identity, matSkin);
+        // Neck + head (balaclava/helmet silhouette, readable at range)
+        CreateBotPart(PrimitiveType.Cylinder, "Neck", botRoot.transform, new Vector3(0f, 1.44f, 0.01f), new Vector3(0.12f, 0.07f, 0.12f), Quaternion.identity, matSkin);
 
         GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
         head.name = "Head";
         head.transform.SetParent(botRoot.transform, false);
-        head.transform.localPosition = new Vector3(0f, 1.58f, 0f);
-        head.transform.localScale = new Vector3(0.30f, 0.33f, 0.30f);
+        head.transform.localPosition = new Vector3(0f, 1.60f, 0.01f);
+        head.transform.localScale = new Vector3(0.31f, 0.34f, 0.31f);
         head.GetComponent<Renderer>().sharedMaterial = matBalaclava;
         SphereCollider headCol = head.GetComponent<SphereCollider>();
-        if (headCol != null) headCol.radius = 0.65f; // Crisp CS2 head hitbox (~0.20m world radius)
+        if (headCol != null) headCol.radius = 0.62f; // keeps ~0.20m world radius feel
         Hitbox headHitbox = head.AddComponent<Hitbox>();
         headHitbox.targetHealth = health;
         headHitbox.isHead = true;
         headHitbox.damageMultiplier = 4f;
 
-        // Eye slit & tactical bandana/visor so head silhouette reads clearly as CS2 Terrorist
-        CreateBotPart(PrimitiveType.Cube, "Face_EyeSlit", head.transform, new Vector3(0f, 0.08f, 0.38f), new Vector3(0.68f, 0.22f, 0.35f), Quaternion.identity, matSkin);
-        CreateBotPart(PrimitiveType.Cube, "Headband", head.transform, new Vector3(0f, 0.32f, 0.02f), new Vector3(1.04f, 0.22f, 1.04f), Quaternion.identity, matHead);
+        // Face/helmet details (no external textures; purely geometric).
+        CreateBotPart(PrimitiveType.Cube, "HelmetCap", head.transform, new Vector3(0f, 0.34f, -0.02f), new Vector3(0.96f, 0.30f, 0.98f), Quaternion.identity, matArmor);
+        CreateBotPart(PrimitiveType.Cube, "Headband", head.transform, new Vector3(0f, 0.22f, 0.02f), new Vector3(1.06f, 0.16f, 1.06f), Quaternion.identity, matHead);
+        CreateBotPart(PrimitiveType.Cube, "Face_EyeSlit", head.transform, new Vector3(0f, 0.06f, 0.40f), new Vector3(0.72f, 0.18f, 0.30f), Quaternion.identity, matSkin);
+        CreateBotPart(PrimitiveType.Cube, "Goggles", head.transform, new Vector3(0f, 0.10f, 0.46f), new Vector3(0.62f, 0.14f, 0.10f), Quaternion.identity, matGoggle);
+        CreateBotPart(PrimitiveType.Cube, "GoggleStrap", head.transform, new Vector3(0f, 0.10f, -0.02f), new Vector3(1.04f, 0.08f, 0.98f), Quaternion.identity, matBalaclava);
+        CreateBotPart(PrimitiveType.Cube, "Headset", head.transform, new Vector3(0.54f, 0.02f, 0.0f), new Vector3(0.14f, 0.34f, 0.34f), Quaternion.identity, matArmor);
+        CreateBotPart(PrimitiveType.Cube, "Headset_Mic", head.transform, new Vector3(0.24f, -0.10f, 0.46f), new Vector3(0.28f, 0.05f, 0.05f), Quaternion.Euler(0f, 18f, 0f), matArmor);
 
-        // Detailed AK-47 in Bot Hands
+        // AK-47 in hands (kept procedural but more readable).
         GameObject gunRoot = new GameObject("BotAK47");
         gunRoot.transform.SetParent(botRoot.transform, false);
-        gunRoot.transform.localPosition = new Vector3(0.16f, 1.16f, 0.40f);
+        gunRoot.transform.localPosition = new Vector3(0.16f, 1.16f, 0.42f);
         gunRoot.transform.localRotation = Quaternion.Euler(0f, -8f, 0f);
-        CreateBotPart(PrimitiveType.Cube, "Receiver", gunRoot.transform, Vector3.zero, new Vector3(0.06f, 0.09f, 0.32f), Quaternion.identity, matSteelGun);
-        CreateBotPart(PrimitiveType.Cube, "Stock", gunRoot.transform, new Vector3(0f, -0.02f, -0.24f), new Vector3(0.05f, 0.09f, 0.22f), Quaternion.Euler(6f, 0f, 0f), matWoodGun);
-        CreateBotPart(PrimitiveType.Cube, "Handguard", gunRoot.transform, new Vector3(0f, 0.01f, 0.24f), new Vector3(0.055f, 0.07f, 0.20f), Quaternion.identity, matWoodGun);
-        CreateBotPart(PrimitiveType.Cylinder, "Barrel", gunRoot.transform, new Vector3(0f, 0.02f, 0.44f), new Vector3(0.025f, 0.18f, 0.025f), Quaternion.Euler(90f, 0f, 0f), matSteelGun);
-        CreateBotPart(PrimitiveType.Cube, "Mag", gunRoot.transform, new Vector3(0f, -0.11f, 0.08f), new Vector3(0.04f, 0.18f, 0.07f), Quaternion.Euler(18f, 0f, 0f), matWoodGun);
+        CreateBotPart(PrimitiveType.Cube, "Receiver", gunRoot.transform, Vector3.zero, new Vector3(0.06f, 0.09f, 0.34f), Quaternion.identity, matSteelGun);
+        CreateBotPart(PrimitiveType.Cube, "DustCover", gunRoot.transform, new Vector3(0f, 0.045f, 0.02f), new Vector3(0.05f, 0.02f, 0.26f), Quaternion.identity, matSteelGun);
+        CreateBotPart(PrimitiveType.Cube, "Stock", gunRoot.transform, new Vector3(0f, -0.02f, -0.25f), new Vector3(0.05f, 0.10f, 0.22f), Quaternion.Euler(6f, 0f, 0f), matWoodGun);
+        CreateBotPart(PrimitiveType.Cube, "StockButt", gunRoot.transform, new Vector3(0f, -0.03f, -0.36f), new Vector3(0.055f, 0.11f, 0.04f), Quaternion.identity, matArmor);
+        CreateBotPart(PrimitiveType.Cube, "Handguard", gunRoot.transform, new Vector3(0f, 0.01f, 0.24f), new Vector3(0.058f, 0.075f, 0.22f), Quaternion.identity, matWoodGun);
+        CreateBotPart(PrimitiveType.Cube, "Grip", gunRoot.transform, new Vector3(0f, -0.10f, -0.05f), new Vector3(0.04f, 0.11f, 0.07f), Quaternion.Euler(-12f, 0f, 0f), matArmor);
+        CreateBotPart(PrimitiveType.Cube, "Mag", gunRoot.transform, new Vector3(0f, -0.14f, 0.08f), new Vector3(0.042f, 0.20f, 0.075f), Quaternion.Euler(18f, 0f, 0f), matSteelGun);
+        CreateBotPart(PrimitiveType.Cylinder, "Barrel", gunRoot.transform, new Vector3(0f, 0.025f, 0.46f), new Vector3(0.024f, 0.19f, 0.024f), Quaternion.Euler(90f, 0f, 0f), matSteelGun);
+        CreateBotPart(PrimitiveType.Cube, "FrontSight", gunRoot.transform, new Vector3(0f, 0.07f, 0.36f), new Vector3(0.02f, 0.06f, 0.02f), Quaternion.identity, matSteelGun);
+        CreateBotPart(PrimitiveType.Cube, "RearSight", gunRoot.transform, new Vector3(0f, 0.07f, -0.02f), new Vector3(0.03f, 0.03f, 0.02f), Quaternion.identity, matSteelGun);
 
         GameObject savedPrefab = PrefabUtility.SaveAsPrefabAsset(botRoot, BotPrefabPath);
         Object.DestroyImmediate(botRoot);

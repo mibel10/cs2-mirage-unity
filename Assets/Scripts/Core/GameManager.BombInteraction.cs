@@ -52,7 +52,9 @@ namespace CS2Prototype.Core
                 else _hud?.SetInteractionPrompt("");
                 return;
             }
-            bool holding = CrossPlatformInput.GetInteractHeld() && _playerMovement.IsPhysicallyGrounded;
+            bool grounded = _playerMovement.IsPhysicallyGrounded;
+            bool holdingInteract = CrossPlatformInput.GetInteractHeld() && grounded;
+            bool holding = holdingInteract;
             if (_playerTeam == "CT")
             {
                 _playerPlantProgress = 0;
@@ -76,14 +78,19 @@ namespace CS2Prototype.Core
                 return;
             }
 
+            // T plantando: aceita E (interact) ou M1 (fire) quando C4 equipada — estilo CS2.
+            bool bombEquipped = false;
+            var grenade = FindFirstObjectByType<CS2Prototype.Combat.GrenadeThrowController>();
+            if (grenade != null) bombEquipped = grenade.IsBombEquipped;
+            bool holdingPlant = (holdingInteract || (CrossPlatformInput.GetFireHeld() && bombEquipped)) && grounded;
             string site = LocalPlantSite(_playerMovement.transform.position);
             if (_objectiveBusy && (!_objectivePlant || _objectiveSite != site)) _playerPlantProgress = 0;
-            _playerPlantProgress = BombInteractionRules.Advance(_playerPlantProgress,holding,Time.deltaTime,BombInteractionRules.PlantSeconds);
-            UpdateLocalObjective(holding,true,site,_playerPlantProgress);
+            _playerPlantProgress = BombInteractionRules.Advance(_playerPlantProgress,holdingPlant,Time.deltaTime,BombInteractionRules.PlantSeconds);
+            UpdateLocalObjective(holdingPlant,true,site,_playerPlantProgress);
             float remaining=(1-_playerPlantProgress)*BombInteractionRules.PlantSeconds;
             _hud?.SetInteractionPrompt(!holding ? $"SEGURE [E] / [X] PARA ARMAR NO {site} / 3.2s" :
                 _playerPlantProgress < 1 ? $"ARMANDO C4 / SITE {site} / {remaining:0.0}s" : "CONFIRMANDO COM O ANFITRIÃO…");
-            _hud?.SetDefuseProgress(holding,_playerPlantProgress);
+            _hud?.SetDefuseProgress(holdingPlant,_playerPlantProgress);
             if (_playerPlantProgress < 1) return;
             if (IsOnlineMatch)
             {
@@ -104,14 +111,22 @@ namespace CS2Prototype.Core
 
         public bool TryBuyDefuseKit()
         {
-            if (!CanBuyEquipment || _playerTeam != "CT" || HasDefuseKit) return false;
-            if (PlayerMoney < BombInteractionRules.DefuseKitPrice) return false;
-            PlayerMoney -= BombInteractionRules.DefuseKitPrice;
-            HasDefuseKit = true;
-            _hud?.UpdateMoney(PlayerMoney);
-            _hud?.ShowWarningToast("KIT DE DEFUSE COMPRADO", new Color(0.35f, 0.95f, 0.55f));
-            _audio?.PlaySound(SoundType.BuySuccess, 0.8f);
-            return true;
+            if (!BeginPurchase()) return false;
+            bool completed = false;
+            try
+            {
+                if (!CanBuyEquipment || _playerTeam != "CT" || HasDefuseKit) return false;
+                var net = OnlineMultiplayerManager.Instance;
+                if (IsOnlineMatch && net?.HasRoomRuntime == true) return false; // sem comando de kit no room runtime
+                if (LegacyOnlinePurchaseBlocked(net)) return false;
+                if (!SpendMoney(BombInteractionRules.DefuseKitPrice)) return false;
+                HasDefuseKit = true;
+                _hud?.ShowWarningToast("KIT DE DEFUSE COMPRADO", new Color(0.35f, 0.95f, 0.55f));
+                _audio?.PlaySound(SoundType.BuySuccess, 0.8f);
+                completed = true;
+                return true;
+            }
+            finally { FinishPurchase(completed); }
         }
 
         private void UpdateLocalObjective(bool held,bool plant,string site,float progress=0)

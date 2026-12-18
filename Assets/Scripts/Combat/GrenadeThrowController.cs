@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using CS2Prototype.Multiplayer;
 using UnityEngine;
@@ -6,6 +6,7 @@ using CS2Prototype.Audio;
 using CS2Prototype.Core;
 using CS2Prototype.Player;
 using CS2Prototype.UI;
+using CS2Prototype.Weapons;
 
 namespace CS2Prototype.Combat
 {
@@ -21,8 +22,21 @@ namespace CS2Prototype.Combat
         private PlayerMovement movement;
         private HUDController hud;
         private ProceduralAudio audio;
+        private WeaponController weapon;
         private float nextNotice, nextThrow;
         public event Action<GrenadeBehavior, UtilityType, int, float, Vector3, Vector3> PracticeLaunched;
+
+        private enum EquipSlotKind { None, Grenade, Bomb }
+        private EquipSlotKind _equippedKind = EquipSlotKind.None;
+        private UtilityType _equippedGrenade = UtilityType.Smoke;
+        private float _equipAnim;
+        private LineRenderer _trajectoryLine;
+        private readonly Vector3[] _trajPoints = new Vector3[28];
+        private Material _trajMat;
+
+        public bool IsUtilityEquipped => _equippedKind != EquipSlotKind.None;
+        public bool IsBombEquipped => _equippedKind == EquipSlotKind.Bomb;
+        public UtilityType EquippedGrenade => _equippedGrenade;
 
         private void Awake()
         {
@@ -30,6 +44,7 @@ namespace CS2Prototype.Combat
             inventory ??= new UtilityInventory();
             health = GetComponent<HealthSystem>();
             movement = GetComponent<PlayerMovement>();
+            weapon = GetComponent<WeaponController>() ?? GetComponentInChildren<WeaponController>() ?? FindFirstObjectByType<WeaponController>();
             if (throwOrigin == null)
                 throwOrigin = GetComponentInChildren<Camera>()?.transform;
         }
@@ -41,19 +56,219 @@ namespace CS2Prototype.Combat
             menu = FindFirstObjectByType<MainMenuController>();
             hud = FindFirstObjectByType<HUDController>();
             audio = FindFirstObjectByType<ProceduralAudio>();
+            if (weapon == null) weapon = FindFirstObjectByType<WeaponController>();
         }
 
         private void Update()
         {
             MaintainOnlineUtilityInventory();
+            if (weapon == null) weapon = FindFirstObjectByType<WeaponController>();
             if (!Application.isFocused || Time.timeScale == 0f || (menu != null && menu.IsInMenuOrPaused) ||
                 (shop != null && shop.IsOpen) || (health != null && health.IsDead))
                 return;
-            // G is the weapon-drop action, not a second smoke binding.
-            if (Input.GetKeyDown(KeyCode.Alpha4)) TryThrow(UtilityType.Smoke);
-            else if (Input.GetKeyDown(KeyCode.Alpha5)) TryThrow(UtilityType.Flash);
-            else if (Input.GetKeyDown(KeyCode.Alpha6)) TryThrow(UtilityType.HE);
-            else if (Input.GetKeyDown(KeyCode.Alpha7)) TryThrow(UtilityType.Molotov);
+
+            // Teclas 1/2/3/Q desequipam utilitário e deixam o WeaponController trocar arma.
+            if (IsUtilityEquipped && (KeybindManager.GetKeyDown(GameAction.Slot1) || KeybindManager.GetKeyDown(GameAction.Slot2) ||
+                KeybindManager.GetKeyDown(GameAction.Slot3) || CrossPlatformInput.GetQuickSwitchDown()))
+            {
+                UnequipUtility();
+            }
+
+            // 4 = ciclo de granadas (estilo CS2). 5 = C4. 6/7 atalhos diretos.
+            if (Input.GetKeyDown(KeyCode.Alpha4)) CycleOrEquipGrenade();
+            else if (Input.GetKeyDown(KeyCode.Alpha5)) EquipBomb();
+            else if (Input.GetKeyDown(KeyCode.Alpha6)) EquipGrenade(UtilityType.HE);
+            else if (Input.GetKeyDown(KeyCode.Alpha7)) EquipGrenade(UtilityType.Molotov);
+            // Atalho extra: F para flash (conveniência), sem conflitar com G (drop).
+            else if (Input.GetKeyDown(KeyCode.F)) EquipGrenade(UtilityType.Flash);
+
+            if (!IsUtilityEquipped) return;
+
+            // Animação simples de "puxar pino / preparar"
+            _equipAnim = Mathf.MoveTowards(_equipAnim, 1f, Time.deltaTime * 5f);
+
+            if (_equippedKind == EquipSlotKind.Bomb)
+            {
+                ShowTrajectoryPreview(false, false);
+                // C4: plantar é segurando M1 ou E no bombsite (GameManager.BombInteraction).
+                if (Input.GetMouseButtonDown(1))
+                    Notice("C4 equipada. Segure M1 ou E no bombsite para plantar.");
+                return;
+            }
+
+            // Preview de trajetória (M2 = curto, M1 = longo) enquanto equipada.
+            bool shortPreview = Input.GetMouseButton(1);
+            ShowTrajectoryPreview(true, shortPreview);
+
+            // Granada equipada: M1 = longe, M2 = perto (estilo CS2)
+            if (CrossPlatformInput.GetFireDown())
+                TryThrowEquipped(false);
+            else if (Input.GetMouseButtonDown(1))
+                TryThrowEquipped(true);
+        }
+
+        private void CycleOrEquipGrenade()
+        {
+            // Ordem estilo CS2: Flash/HE/Smoke/Molotov (ciclo prático)
+            UtilityType[] order = { UtilityType.Smoke, UtilityType.Flash, UtilityType.HE, UtilityType.Molotov, UtilityType.Incendiary };
+            if (_equippedKind == EquipSlotKind.Grenade)
+            {
+                // Já equipada: cicla para a próxima disponível
+                int idx = Array.IndexOf(order, _equippedGrenade);
+                for (int step = 1; step <= order.Length; step++)
+                {
+                    var cand = order[(idx + step + order.Length) % order.Length];
+                    if (HasGrenade(cand)) { EquipGrenade(cand); return; }
+                }
+                UnequipUtility();
+                Notice("Sem granadas.");
+                return;
+            }
+
+            // Não equipada: pega a primeira disponível (preferindo smoke)
+            foreach (var t in order)
+                if (HasGrenade(t)) { EquipGrenade(t); return; }
+            Notice("Sem granadas no inventário.");
+        }
+
+        private bool HasGrenade(UtilityType type)
+        {
+            inventory ??= new UtilityInventory();
+            return inventory.GetCount(type) > 0;
+        }
+
+        private void EquipGrenade(UtilityType type)
+        {
+            if (!HasGrenade(type))
+            {
+                Notice($"Sem {Label(type)}.");
+                return;
+            }
+            if (_equippedKind == EquipSlotKind.Grenade && _equippedGrenade == type)
+            {
+                UnequipUtility();
+                return;
+            }
+            _equippedKind = EquipSlotKind.Grenade;
+            _equippedGrenade = type;
+            _equipAnim = 0f;
+            weapon?.SetUtilityEquipped(true);
+            hud?.ShowWarningToast($"{Label(type)} equipada — M1 longe | M2 perto", new Color(1f, 0.9f, 0.45f));
+            audio?.PlaySound(SoundType.WeaponEquip, 0.45f);
+        }
+
+        private void EquipBomb()
+        {
+            // C4 só faz sentido para T com bomba no contexto; em treino/offline deixamos equipar para visual/consistência.
+            if (game != null && _playerTeamIsCT())
+            {
+                Notice("CT não carrega a C4.");
+                return;
+            }
+            if (_equippedKind == EquipSlotKind.Bomb)
+            {
+                UnequipUtility();
+                return;
+            }
+            _equippedKind = EquipSlotKind.Bomb;
+            _equipAnim = 0f;
+            weapon?.SetUtilityEquipped(true);
+            hud?.ShowWarningToast("C4 equipada — segure M1 ou E no bombsite para plantar", new Color(1f, 0.75f, 0.25f));
+            audio?.PlaySound(SoundType.WeaponEquip, 0.45f);
+        }
+
+        private bool _playerTeamIsCT()
+        {
+            try { return game != null && string.Equals(game.LocalPlayerTeam, "CT", StringComparison.OrdinalIgnoreCase); }
+            catch { return false; }
+        }
+
+        private void UnequipUtility()
+        {
+            if (_equippedKind == EquipSlotKind.None) return;
+            _equippedKind = EquipSlotKind.None;
+            _equipAnim = 0f;
+            ShowTrajectoryPreview(false, false);
+            weapon?.SetUtilityEquipped(false);
+        }
+
+        private static string Label(UtilityType type) => type switch
+        {
+            UtilityType.Smoke => "Smoke",
+            UtilityType.Flash => "Flashbang",
+            UtilityType.HE => "Granada HE",
+            UtilityType.Molotov => "Molotov",
+            UtilityType.Incendiary => "Incendiária",
+            UtilityType.Decoy => "Decoy",
+            _ => "Granada"
+        };
+
+        private void OnDisable()
+        {
+            if (_trajectoryLine != null) _trajectoryLine.enabled = false;
+            // Evita deixar a arma escondida/travada se o componente for desativado no meio da rodada.
+            if (_equippedKind != EquipSlotKind.None)
+            {
+                _equippedKind = EquipSlotKind.None;
+                _equipAnim = 0f;
+                weapon?.SetUtilityEquipped(false);
+            }
+        }
+
+        private void EnsureTrajectoryLine()
+        {
+            if (_trajectoryLine != null) return;
+            var go = new GameObject("GrenadeTrajectoryPreview");
+            go.transform.SetParent(transform, false);
+            _trajectoryLine = go.AddComponent<LineRenderer>();
+            _trajectoryLine.useWorldSpace = true;
+            _trajectoryLine.positionCount = _trajPoints.Length;
+            _trajectoryLine.widthMultiplier = 0.025f;
+            _trajectoryLine.numCornerVertices = 2;
+            _trajectoryLine.numCapVertices = 2;
+            _trajectoryLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _trajectoryLine.receiveShadows = false;
+            _trajMat = new Material(Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Hidden/Internal-Colored"));
+            _trajectoryLine.material = _trajMat;
+            _trajectoryLine.startColor = new Color(1f, 0.9f, 0.4f, 0.9f);
+            _trajectoryLine.endColor = new Color(1f, 0.5f, 0.2f, 0.15f);
+            _trajectoryLine.enabled = false;
+        }
+
+        private void ShowTrajectoryPreview(bool show, bool shortThrow)
+        {
+            if (!show)
+            {
+                if (_trajectoryLine != null) _trajectoryLine.enabled = false;
+                return;
+            }
+            EnsureTrajectoryLine();
+            if (_trajectoryLine == null) return;
+            Transform aim = throwOrigin != null ? throwOrigin : transform;
+            Vector3 origin = aim.position + aim.forward * 0.15f;
+            int mode = shortThrow ? (int)ThrowMode.Short : (int)ThrowMode.Long;
+            Vector3 velocity = LaunchVector(mode, aim.forward, throwForce, JumpThrowBonus(movement != null ? movement.Velocity : Vector3.zero, movement != null && movement.IsGrounded));
+            float dt = 0.08f;
+            Vector3 p = origin;
+            Vector3 v = velocity;
+            for (int i = 0; i < _trajPoints.Length; i++)
+            {
+                _trajPoints[i] = p;
+                v += Physics.gravity * dt;
+                Vector3 next = p + v * dt;
+                if (Physics.Linecast(p, next, out var hit, ~0, QueryTriggerInteraction.Ignore))
+                {
+                    _trajPoints[i] = hit.point;
+                    for (int j = i + 1; j < _trajPoints.Length; j++) _trajPoints[j] = hit.point;
+                    break;
+                }
+                p = next;
+            }
+            _trajectoryLine.positionCount = _trajPoints.Length;
+            _trajectoryLine.SetPositions(_trajPoints);
+            _trajectoryLine.startColor = shortThrow ? new Color(0.6f, 1f, 0.8f, 0.9f) : new Color(1f, 0.9f, 0.4f, 0.9f);
+            _trajectoryLine.endColor = shortThrow ? new Color(0.2f, 0.8f, 0.5f, 0.15f) : new Color(1f, 0.5f, 0.2f, 0.15f);
+            _trajectoryLine.enabled = true;
         }
 
         private enum ThrowMode { Short, Medium, Long }
@@ -61,15 +276,15 @@ namespace CS2Prototype.Combat
             shortThrow ? ThrowMode.Short : mediumThrow ? ThrowMode.Medium : ThrowMode.Long);
         private static float StrengthFor(ThrowMode mode) => mode switch
         {
-            ThrowMode.Short => .30f,
+            ThrowMode.Short => .35f,
             ThrowMode.Medium => .64f,
             _ => 1f
         };
         private static string ThrowModeLabel(ThrowMode mode) => mode switch
         {
-            ThrowMode.Short => "CURTO",
+            ThrowMode.Short => "CURTO (M2)",
             ThrowMode.Medium => "MÉDIO",
-            _ => "LONGO"
+            _ => "LONGO (M1)"
         };
         // Same arc contract in the authoritative launcher and offline practice.
         internal static Vector3 LaunchVector(int mode, Vector3 forward, float force) =>
@@ -83,10 +298,6 @@ namespace CS2Prototype.Combat
             return forward.normalized * Mathf.Max(1f, force) * StrengthFor(profile) + Vector3.up * arc + bonus;
         }
 
-        // Jumpthrow window: airborne near the jump apex (|vertical| small),
-        // where the player's own velocity is added to the throw so a running
-        // jump + release extends along the run direction (lineup jumpthrow).
-        // Grounded throws and throws well before/after the apex are untouched.
         internal const float JumpThrowApexVerticalWindow = 2.5f;
         internal const float JumpThrowMaxBonusSpeed = 12f;
 
@@ -106,38 +317,46 @@ namespace CS2Prototype.Combat
             hud?.ShowWarningToast(message, new Color(1f, 0.85f, 0.2f));
         }
 
-        private void TryThrow(UtilityType type)
+        private void TryThrowEquipped(bool shortThrow)
+        {
+            if (_equippedKind != EquipSlotKind.Grenade) return;
+            TryThrow(_equippedGrenade, shortThrow);
+        }
+
+        // Compat: ainda usado por treino/online paths internos.
+        private void TryThrow(UtilityType type) => TryThrow(type, false);
+
+        private void TryThrow(UtilityType type, bool shortThrow)
         {
             if (game == null || !game.CanPlayerFire || Time.time < nextThrow) return;
 
-            bool shortThrow = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
             bool mediumThrow = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             Transform aim = throwOrigin != null ? throwOrigin : transform;
             ThrowMode mode = shortThrow ? ThrowMode.Short : mediumThrow ? ThrowMode.Medium : ThrowMode.Long;
             if (game.IsOnlineMatch)
             {
-                TryOnlineThrow(type, (int)mode, aim.forward);
+                if (TryOnlineThrow(type, (int)mode, aim.forward))
+                    UnequipUtility();
                 return;
             }
-            if (game.IsTrainingMode && !game.IsOfflinePractice) return;
-            if (!game.IsTrainingMode && !inventory.Use(type))
+            inventory ??= new UtilityInventory();
+            if (!inventory.Use(type))
             {
-                Notice("Nenhum utilitário desse tipo.");
+                Notice($"Sem {Label(type)}.");
+                UnequipUtility();
                 return;
             }
 
-            // Offline only: the online path above sends aim+strength to the
-            // host, which recomputes the arc (see report). A jumpthrow adds
-            // the player's velocity at the jump apex to the offline launch.
             movement ??= GetComponentInParent<PlayerMovement>();
             Vector3 jumpBonus = movement != null
                 ? JumpThrowBonus(movement.Velocity, movement.IsGrounded) : Vector3.zero;
 
             nextThrow = Time.time + .32f;
-            hud?.ShowWarningToast(RadioCallouts.GetCallout(type) + " • " + ThrowModeLabel(mode) +
-                (jumpBonus.sqrMagnitude > .01f ? " • JUMPTHROW" : ""), new Color(1f, 0.85f, 0.2f));
+            hud?.ShowWarningToast(RadioCallouts.GetCallout(type) + " — " + ThrowModeLabel(mode) +
+                (jumpBonus.sqrMagnitude > .01f ? " — JUMPTHROW" : ""), new Color(1f, 0.85f, 0.2f));
             audio?.PlaySound(SoundType.WeaponDropPickup, 0.8f);
             LaunchOffline(type, (int)mode, aim.position, aim.forward, throwForce, jumpBonus);
+            UnequipUtility();
         }
 
         private void LaunchOffline(UtilityType type, int mode, Vector3 origin, Vector3 forward, float force,
@@ -253,7 +472,6 @@ namespace CS2Prototype.Combat
             nearest = default;
             int count = Physics.SphereCastNonAlloc(origin, CollisionRadius, direction, hits, length, ~0, QueryTriggerInteraction.Ignore);
             var candidates = hits;
-            // Crowded geometry must not make contact order random by truncating candidates.
             if (count == hits.Length)
             {
                 candidates = Physics.SphereCastAll(origin, CollisionRadius, direction, length, ~0, QueryTriggerInteraction.Ignore);
@@ -435,7 +653,6 @@ namespace CS2Prototype.Combat
         public static void Spawn(Vector3 position, string owner, bool visualOnly = false,
             Action<FireArea, float> fixedDamage = null)
         {
-            // Project onto a walkable surface below; do not float on a wall or fall through a floor.
             if (!TryGround(position, out var floor)) return;
             var node = new GameObject("Utility / Fire boundary");
             node.transform.position = floor.point + Vector3.up * .055f;
@@ -468,7 +685,6 @@ namespace CS2Prototype.Combat
                 rim.startWidth = rim.endWidth = .085f;
                 rim.startColor = rim.endColor = new Color(1f, .38f, .075f, .93f);
             }
-            // Graphics 9: simple incendiary visual pass (glow + flame quads).
             if (QualitySettings.GetQualityLevel() >= 1)
             {
                 var lightGo = new GameObject("FireGlow");
