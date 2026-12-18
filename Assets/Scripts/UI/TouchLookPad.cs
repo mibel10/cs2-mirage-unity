@@ -8,7 +8,7 @@ namespace CS2Prototype.UI
     /// Full-screen/right-side touch look pad. Tracks one pointer and accumulates look delta
     /// without fighting other simultaneous touches.
     /// </summary>
-    public class TouchLookPad : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IPointerCancelHandler
+    public class TouchLookPad : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
     {
         private int _activePointerId = -1;
 

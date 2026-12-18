@@ -25,7 +25,7 @@ namespace CS2Prototype.UI
     /// Mobile touch action button with polished press feedback, aim-while-holding-fire drag,
     /// and HUD edit-mode drag support. Visual behavior is code-driven so it works without prefab changes.
     /// </summary>
-    public class TouchActionButton : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IPointerCancelHandler
+    public class TouchActionButton : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
     {
         public TouchButtonAction action;
         public bool allowDragLook;

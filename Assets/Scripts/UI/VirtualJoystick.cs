@@ -9,7 +9,7 @@ namespace CS2Prototype.UI
     /// Dynamic/fixed floating joystick for mobile movement. Supports drag-to-reposition in edit mode,
     /// smooth visual feedback, and walk/run threshold based on push magnitude.
     /// </summary>
-    public class VirtualJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IPointerCancelHandler
+    public class VirtualJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
     {
         public RectTransform background;
         public RectTransform handle;
