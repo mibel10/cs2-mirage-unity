@@ -217,6 +217,8 @@ namespace CS2Prototype.Player
             Cursor.visible = !shouldLock;
         }
 
+        public bool IsInputEnabled => _inputEnabled;
+
         public void SetInputEnabled(bool enabled)
         {
             _inputEnabled = enabled;

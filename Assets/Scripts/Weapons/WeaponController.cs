@@ -384,6 +384,8 @@ namespace CS2Prototype.Weapons
             AnimateViewModel();
         }
 
+        public bool CanShoot => _canShoot;
+
         public void SetCanShoot(bool allowed)
         {
             if (_canShoot == allowed) return;
